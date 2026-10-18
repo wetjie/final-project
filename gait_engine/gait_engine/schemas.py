@@ -1,0 +1,168 @@
+"""Data contract between the gait engine, the backend and the app.
+
+Every measurement says *how* it was obtained, so the app can never show an
+estimate or a missing value as if it were a measurement:
+
+- MEASURED     derived directly from detected gait events (e.g. cadence)
+- ESTIMATED    needs an assumption such as the user's height; unvalidated
+- UNAVAILABLE  could not be computed from this recording (value is None)
+
+An assessment never claims a gait is "normal": when no rule or model flags
+it, the outcome is NO_FLAG_RAISED, which is not evidence of normal gait.
+"""
+from __future__ import annotations
+
+from dataclasses import asdict, dataclass, field
+from enum import Enum
+
+ENGINE_SCHEMA_VERSION = "1"
+
+DISCLAIMER = (
+    "Prototype for abnormal-gait awareness only. It does not diagnose, predict "
+    "or rule out stroke or any medical condition. Consult a healthcare professional."
+)
+
+
+class MeasurementStatus(str, Enum):
+    MEASURED = "measured"
+    ESTIMATED = "estimated"
+    UNAVAILABLE = "unavailable"
+
+
+class AssessmentMethod(str, Enum):
+    EXPERIMENTAL_RULES = "experimental_rules"
+    RANDOM_FOREST = "random_forest"
+
+
+class AssessmentOutcome(str, Enum):
+    FLAGGED = "flagged"                    # a rule/model raised concern
+    NO_FLAG_RAISED = "no_flag_raised"      # nothing flagged; NOT proof of normal gait
+    NOT_ASSESSED = "not_assessed"          # input quality too poor to assess
+
+
+class DataOrigin(str, Enum):
+    DEVICE = "device"          # real ESP32-S3-CAM capture
+    LOCAL_VIDEO = "local_video"  # developer-supplied recording
+    SIMULATED = "simulated"    # mock device / synthetic test input
+
+
+@dataclass(frozen=True)
+class Measurement:
+    value: float | None
+    unit: str
+    status: MeasurementStatus
+    note: str | None = None
+
+    def __post_init__(self):
+        if not isinstance(self.status, MeasurementStatus):
+            raise TypeError("status must be a MeasurementStatus")
+        if self.status is MeasurementStatus.UNAVAILABLE and self.value is not None:
+            raise ValueError("an unavailable measurement must have value=None")
+        if self.status is not MeasurementStatus.UNAVAILABLE and self.value is None:
+            raise ValueError(f"a {self.status.value} measurement needs a value")
+        if self.status is MeasurementStatus.ESTIMATED and not self.note:
+            raise ValueError("an estimated measurement must state its assumption in note")
+
+    @classmethod
+    def unavailable(cls, unit: str, reason: str) -> "Measurement":
+        return cls(None, unit, MeasurementStatus.UNAVAILABLE, reason)
+
+
+@dataclass(frozen=True)
+class QualityIssue:
+    code: str      # machine-readable, e.g. "too_dark", "no_person", "multiple_people"
+    message: str   # human-readable explanation for the app
+
+
+@dataclass(frozen=True)
+class QualityReport:
+    passed: bool
+    frames_total: int
+    frames_with_pose: int
+    fps: float | None
+    duration_s: float | None
+    mean_landmark_visibility: float | None
+    issues: tuple[QualityIssue, ...] = ()
+
+    def __post_init__(self):
+        if self.frames_with_pose > self.frames_total:
+            raise ValueError("frames_with_pose cannot exceed frames_total")
+        if not self.passed and not self.issues:
+            raise ValueError("a failed quality report must list at least one issue")
+
+    @property
+    def pose_coverage(self) -> float:
+        return self.frames_with_pose / self.frames_total if self.frames_total else 0.0
+
+
+# Metric names shared with the database and the app (ERD: GaitAnalysis).
+METRIC_UNITS = {
+    "cadence": "steps/min",
+    "stride_time": "s",
+    "step_time": "s",
+    "stance_pct_left": "%",
+    "stance_pct_right": "%",
+    "step_time_asymmetry": "%",
+    "stride_time_variability": "%",   # coefficient of variation
+    "stride_length": "m",
+    "step_width": "m",
+    "walking_speed": "m/s",
+}
+
+
+@dataclass(frozen=True)
+class GaitResult:
+    origin: DataOrigin
+    quality: QualityReport
+    metrics: dict[str, Measurement]
+    cycles_detected: int
+    engine_versions: dict[str, str] = field(default_factory=dict)
+    warnings: tuple[str, ...] = ()
+    schema_version: str = ENGINE_SCHEMA_VERSION
+
+    def __post_init__(self):
+        unknown = set(self.metrics) - set(METRIC_UNITS)
+        if unknown:
+            raise ValueError(f"unknown metrics: {sorted(unknown)}")
+        for name, m in self.metrics.items():
+            if m.unit != METRIC_UNITS[name]:
+                raise ValueError(f"{name} must be in {METRIC_UNITS[name]}, got {m.unit}")
+        if not self.quality.passed:
+            measured = [n for n, m in self.metrics.items() if m.status is not MeasurementStatus.UNAVAILABLE]
+            if measured:
+                raise ValueError("a recording that failed quality checks cannot carry measurements")
+
+    def to_dict(self) -> dict:
+        def convert(obj):
+            if isinstance(obj, Enum):
+                return obj.value
+            if isinstance(obj, dict):
+                return {k: convert(v) for k, v in obj.items()}
+            if isinstance(obj, (list, tuple)):
+                return [convert(v) for v in obj]
+            return obj
+
+        out = convert(asdict(self))
+        out["quality"]["pose_coverage"] = round(self.quality.pose_coverage, 4)
+        return out
+
+
+@dataclass(frozen=True)
+class AssessmentResult:
+    method: AssessmentMethod
+    outcome: AssessmentOutcome
+    reasons: tuple[str, ...]
+    model_version: str | None = None
+    # Random Forest output only: a model score, NOT a clinical probability.
+    model_score: float | None = None
+    disclaimer: str = DISCLAIMER
+
+    def __post_init__(self):
+        if self.method is AssessmentMethod.RANDOM_FOREST and not self.model_version:
+            raise ValueError("a Random Forest assessment must name its model version")
+        if self.method is AssessmentMethod.EXPERIMENTAL_RULES and self.model_score is not None:
+            raise ValueError("rule-based assessments have no model score")
+        if self.model_score is not None and not 0.0 <= self.model_score <= 1.0:
+            raise ValueError("model_score must be within [0, 1]")
+        if self.outcome is AssessmentOutcome.FLAGGED and not self.reasons:
+            raise ValueError("a flagged assessment must say why")

@@ -1,0 +1,13 @@
+# Backend runtime dependencies (Python 3.12).
+# Lower bounds exclude known CVEs: Werkzeug <3.0.6 (CVE-2024-49767),
+# requests <2.32.4 (CVE-2024-47081). Exact versions get locked in
+# requirements.lock.txt after the first successful install (Milestone 1 check).
+flask>=3.1,<4
+werkzeug>=3.1,<4
+flask-sqlalchemy>=3.1,<4
+flask-migrate>=4.0,<5
+sqlalchemy>=2.0,<3
+python-dotenv>=1.0,<2
+requests>=2.32.4,<3
+gunicorn>=23.0; sys_platform != "win32"
+waitress>=3.0; sys_platform == "win32"

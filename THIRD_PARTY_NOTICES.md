@@ -1,0 +1,30 @@
+# Third-party notices
+
+This repository is published as open access. Only components whose licences allow redistribution are used. Full licence texts ship with each package.
+
+## Used as dependencies (no code copied)
+
+| Component | Licence | Used for | Milestone |
+| --- | --- | --- | --- |
+| [Flask](https://github.com/pallets/flask), Werkzeug | BSD-3-Clause | Web API | 1 |
+| [Flask-SQLAlchemy](https://github.com/pallets-eco/flask-sqlalchemy), SQLAlchemy | BSD-3 / MIT | Database | 1 |
+| [Flask-Migrate](https://github.com/miguelgrinberg/Flask-Migrate) | MIT | Migrations | 1 |
+| [MediaPipe](https://github.com/google-ai-edge/mediapipe) + `pose_landmarker` model | Apache-2.0 (model card: Apache-2.0) | Pose estimation | 2 |
+| [myogait](https://github.com/IDMDataHub/myogait), [gaitkit](https://github.com/IDMDataHub/gaitkit) | MIT (gaitkit's optional ONNX/DeepEvent models have their own terms and are not used) | Gait events and cycles | 3 |
+| [OpenCV](https://github.com/opencv/opencv) | Apache-2.0 | Image decoding | 2 |
+| [scikit-learn](https://github.com/scikit-learn/scikit-learn) | BSD-3-Clause | Random Forest | 4 |
+| [espressif/esp32-camera](https://github.com/espressif/esp32-camera), arduino-esp32 core | Apache-2.0 / LGPL-2.1 | Camera driver, board core | 7 |
+| [fl_chart](https://github.com/imaNNeo/fl_chart) | MIT | App charts | 6 |
+| [flutter_local_notifications](https://github.com/MaikuB/flutter_local_notifications) | BSD-3-Clause | App notifications | 6/8 |
+
+## Patterns adapted (rewritten, with attribution)
+
+| Source | Licence | What was adapted |
+| --- | --- | --- |
+| [miguelgrinberg/microblog-api](https://github.com/miguelgrinberg/microblog-api) | MIT, © Miguel Grinberg | Revocable access/refresh token design, test layout (Milestone 5) |
+| [Azure-Samples/msdocs-flask-postgresql-sample-app](https://github.com/Azure-Samples/msdocs-flask-postgresql-sample-app) | MIT, © Microsoft | Bicep/azd layout, env-based config (Milestone 10) |
+| [flutter/samples `compass_app`](https://github.com/flutter/samples) | BSD-3-Clause, © The Flutter Authors | Repository/view-model layering (Milestone 6) |
+
+## Datasets (not redistributed)
+
+GAVD annotations (MIT) and the Van Criekinge et al. 2023 gait dataset are downloaded by the user into `training/data/` and are git-ignored. Cite both papers in the report.

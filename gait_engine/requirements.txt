@@ -1,0 +1,8 @@
+# Gait engine dependencies (Python 3.12). Used from Milestone 2.
+# myogait is pinned exactly: our regression tests lock its outputs.
+mediapipe>=1.1,<2
+opencv-python-headless>=4.10
+numpy>=1.26
+scipy>=1.11
+pandas>=2.0
+myogait==0.9.1

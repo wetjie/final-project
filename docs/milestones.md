@@ -70,9 +70,20 @@ Windows 11, **Python 3.11.9** (the only Python installed; the project targets 3.
 - myogait's `normalize()` accepts the pivot produced by `to_myogait_pivot()`.
 - Backend: 10/10 still pass.
 
-**Not tested — needs your recordings**
+**Clip test: `test_walk.mp4` (18 Oct 2026)**
 
-- **Pose detection on a real person has not been tested.** All recordings used so far are synthetic and contain no person. No real walking clip exists yet, so `RealClipTests` was skipped. Put 2–3 side-view clips in `gait_engine/tests/clips/` and run the tests again.
+The owner provided this clip from the old papa_go folder. It was copied into the git-ignored `tests/clips/` folder; the old project was not changed. The clip is **a 3D-animated mannequin, not a real person** (origin = simulated). The camera orbits the figure through front, side and three-quarter views, and the figure walks on a platform. Clip details: 640×360, 24 fps, 330 frames, 13.75 s.
+
+- `RealClipTests`: passed. With it, the full suite ran 49 tests and all 49 passed.
+- Quality report: passed with no issues. A person was detected in 330/330 frames, and mean landmark visibility was 0.897 (legs 0.891; the lowest single frame was 0.278).
+- Person count: 1 in 329 frames, 2 in 1 frame (0.3%, below the 10% `multiple_people` limit). That second detection is probably spurious; there is only one figure.
+- Landmarks drawn on frames 40, 160 and 280 sat on the figure's joints, head and feet. A few hip and wrist points had low visibility.
+- Speed: 30.7 s for 330 frames (10.7 frames/s) with the heavy model on this PC's CPU, including model loading.
+- Gap found: the quality checks do not test camera angle, so a front or three-quarter view passes. Add a side-view (sagittal) check in Milestone 3, because the gait-event detection relies on a side view.
+
+**Still not tested — needs real recordings**
+
+- **Pose detection on a real person has not been tested.** Every recording so far is synthetic or animated. Record 2–3 clips of a real person walking past the camera, side view, and put them in `gait_engine/tests/clips/`. The animated clip cannot serve as walking data for Milestone 3: the view changes and the figure does not walk across the scene.
 - The `multiple_people` and `low_leg_visibility` rules were tested only on constructed pose data, not on video with real people.
 - Quality thresholds have not been tuned on footage from the ESP32-S3-CAM.
 - Processing speed on long recordings was not measured. On the synthetic clips, the heavy model on this PC's CPU took about 1–2 s per 80 VGA frames, including model loading. Those frames had no person in view, so frames with a person may take longer.

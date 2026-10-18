@@ -13,7 +13,7 @@ PIR motion → ESP32-S3-CAM captures a JPEG burst → upload to Flask backend �
 | Folder | Contents | Status |
 | --- | --- | --- |
 | `backend/` | Flask REST API, config, tests | M1: app factory, health check, JSON envelope |
-| `gait_engine/` | Pose + gait analysis package | M2: video/burst input, MediaPipe pose, quality checks |
+| `gait_engine/` | Pose + gait analysis package | M3: input, pose, quality checks, gait timing metrics (`analyse()`) |
 | `training/` | Random Forest training/evaluation on real labelled data | M4 |
 | `mobile/` | Flutter app for family members (from your UI prototype) | UI only, static data; wired to API in M6 |
 | `firmware/` | ESP32-S3-CAM Arduino sketch | Your MJPEG + PIR code; upload in M7 |
@@ -68,15 +68,19 @@ Run the tests:
 python -m unittest discover -s tests -v
 ```
 
-Check a walking recording (prints the quality report as JSON; exit code 0 = passed, 1 = failed):
+Analyse a walking recording. This prints the full result as JSON: quality report, gait metrics with `measured` / `unavailable` status, and engine versions. Exit code 0 means the recording passed the quality checks; 1 means it did not.
 
 ```powershell
 python -m gait_engine path\to\clip.mp4
 python -m gait_engine path\to\frames_folder --fps 20
-python -m gait_engine path\to\clip.mp4 --pivot pose.json
+python -m gait_engine path\to\clip.mp4 --origin simulated
 ```
 
-To test with your own walking clips, put them in `gait_engine\tests\clips\`. Clips are git-ignored and never committed. Quality thresholds are engineering defaults in `gait_engine/config.py`, not clinical values. You can override them with environment variables such as `GAIT_QUALITY_MIN_FPS=12`.
+**How to record:** use a fixed camera beside the walking path, so the view is side-on. Keep the whole body in view, from head to feet, and walk 2–4 m across the picture. Walking towards the camera, on the spot, or with a moving camera fails the `not_side_view` / `not_walking_across` checks.
+
+Only timing metrics are measured: cadence, stride and step time, stance %, step-time asymmetry and stride-time variability. Stride length, step width and walking speed are always `unavailable`, because one uncalibrated camera cannot measure metres.
+
+To test with your own walking clips, put them in `gait_engine\tests\clips\`. Clips are git-ignored and never committed. Thresholds are engineering defaults in `gait_engine/config.py`, not clinical values. You can override them with environment variables such as `GAIT_QUALITY_MIN_FPS=12` or `GAIT_ANALYSIS_MIN_CYCLES=3`.
 
 ## Mobile app
 

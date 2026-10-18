@@ -84,6 +84,7 @@ def assess(seq: PoseSequence, t: QualityThresholds = QualityThresholds()) -> Qua
                 "body_not_in_frame",
                 f"Part of the body (head, shoulders, hips or feet) was outside the picture in {out:.0%} of frames. "
                 "Place the camera so the whole body is visible."))
+        issues.extend(_side_view_issues(seq, stacked, t))
 
     return QualityReport(
         passed=not issues,
@@ -94,6 +95,44 @@ def assess(seq: PoseSequence, t: QualityThresholds = QualityThresholds()) -> Qua
         mean_landmark_visibility=mean_vis,
         issues=tuple(issues),
     )
+
+
+def side_view_measures(seq: PoseSequence, stacked: np.ndarray) -> tuple[float, float]:
+    """(camera deviation from a pure side view in degrees, hip travel across the frame in body heights).
+
+    Deviation uses the hip-width / femur-length ratio of myogait's
+    detect_sagittal_alignment (in a side view the hips overlap), computed here
+    in pixels so a wide or tall frame does not distort the ratio.
+    """
+    w, h = seq.source.width or 1, seq.source.height or 1
+    px = stacked[:, :, [X, Y]] * [w, h]
+    hip_width = np.linalg.norm(px[:, 23] - px[:, 24], axis=1)
+    femur = (np.linalg.norm(px[:, 23] - px[:, 25], axis=1) + np.linalg.norm(px[:, 24] - px[:, 26], axis=1)) / 2
+    ok = femur > 1e-6
+    ratio = float(np.mean(hip_width[ok] / femur[ok])) if ok.any() else 0.0
+    deviation = float(np.degrees(np.arcsin(min(ratio, 1.0))))
+    hip_x = px[:, [23, 24], 0].mean(axis=1)
+    travel = float(np.percentile(hip_x, 95) - np.percentile(hip_x, 5))
+    feet_y = stacked[:, [27, 28], Y].max(axis=1)
+    body_h = float(np.median(feet_y - stacked[:, 0, Y])) * h   # nose to lower ankle
+    return deviation, (travel / body_h if body_h > 0 else 0.0)
+
+
+def _side_view_issues(seq, stacked, t: QualityThresholds) -> list[QualityIssue]:
+    deviation, travel = side_view_measures(seq, stacked)
+    issues = []
+    if deviation > t.max_side_view_deviation_deg:
+        issues.append(QualityIssue(
+            "not_side_view",
+            f"The camera sees the person about {deviation:.0f} degrees off a side view "
+            f"(at most {t.max_side_view_deviation_deg:g} allowed). Place the camera to the side of the walking path."))
+    if travel < t.min_walk_travel_body_heights:
+        issues.append(QualityIssue(
+            "not_walking_across",
+            "The person did not walk across the picture (moved "
+            f"{travel:.2f} body heights, needs {t.min_walk_travel_body_heights:g}). "
+            "Gait is measured from walking past the camera, not towards it or on the spot."))
+    return issues
 
 
 def from_input_error(err: InputError) -> QualityReport:

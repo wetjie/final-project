@@ -49,6 +49,17 @@ class QualityRuleTests(unittest.TestCase):
         self.assertTrue(assess(sequence(head_cut_every=20)).passed)                          # 5%, under 10%
         self.assertTrue(assess(sequence(head_cut_every=4), QualityThresholds(max_out_of_frame_fraction=0.3)).passed)
 
+    def test_side_view_required(self):
+        # hips 0.15 of the width apart with ~0.15-high femurs: a front/oblique view
+        r = assess(sequence(hip_width=0.15))
+        self.assertEqual(codes(r), ["not_side_view"])
+        self.assertTrue(assess(sequence(hip_width=0.15), QualityThresholds(max_side_view_deviation_deg=90)).passed)
+
+    def test_must_walk_across(self):
+        self.assertEqual(codes(assess(sequence(travel=0.0))), ["not_walking_across"])    # walking on the spot
+        self.assertEqual(codes(assess(sequence(travel=0.1))), ["not_walking_across"])
+        self.assertTrue(assess(sequence(travel=0.4)).passed)
+
     def test_corrupt_frames(self):
         seq = sequence()
         for i in range(0, 100, 5):   # 20% undecodable

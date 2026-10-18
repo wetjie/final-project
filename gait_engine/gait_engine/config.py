@@ -45,6 +45,18 @@ class QualityThresholds:
     max_multi_person_fraction: float = 0.1  # fail when >10% of frames show two or more people
     max_out_of_frame_fraction: float = 0.1  # fail when >10% of pose frames put a key landmark outside the image
     max_corrupt_fraction: float = 0.1    # undecodable frames in a burst
+    # Side view (Milestone 3). Not tuned: no real side-on clip from a fixed camera was available.
+    max_side_view_deviation_deg: float = 15.0   # myogait.detect_sagittal_alignment's own default
+    min_walk_travel_body_heights: float = 0.5   # hip travel across the frame; crossing 2-4 m is ~1-2 body heights
+
+
+@dataclass(frozen=True)
+class GaitSettings:
+    event_method: str = "zeni"           # myogait's default heel-strike / toe-off detector
+    min_cycles: int = 2                  # gait cycles (both sides together) needed for any timing metric
+    min_cycles_for_variability: int = 4  # a CV from fewer strides is not meaningful
+    min_steps_per_side: int = 2          # steps per side needed for step-time asymmetry
+    require_valid_events: bool = True    # publish no timing metric when myogait.validate_events finds any issue
 
 
 @dataclass(frozen=True)
@@ -52,6 +64,7 @@ class EngineConfig:
     limits: InputLimits = InputLimits()
     pose: PoseSettings = PoseSettings()
     quality: QualityThresholds = QualityThresholds()
+    gait: GaitSettings = GaitSettings()
 
     @classmethod
     def from_env(cls, environ: dict[str, str] | None = None) -> "EngineConfig":
@@ -65,6 +78,7 @@ class EngineConfig:
             limits=_override(cfg.limits, env, "GAIT_LIMIT_"),
             pose=pose,
             quality=_override(cfg.quality, env, "GAIT_QUALITY_"),
+            gait=_override(cfg.gait, env, "GAIT_ANALYSIS_"),
         )
 
 
@@ -73,8 +87,15 @@ def _override(obj, env, prefix):
     for f in fields(obj):
         key = prefix + f.name.upper()
         if key in env:
+            kind = type(getattr(obj, f.name))
+            if kind is bool:
+                value = env[key].strip().lower()
+                if value not in {"1", "true", "yes", "0", "false", "no"}:
+                    raise ValueError(f"{key} must be true or false, got {env[key]!r}")
+                changes[f.name] = value in {"1", "true", "yes"}
+                continue
             try:
-                changes[f.name] = type(getattr(obj, f.name))(env[key])
+                changes[f.name] = kind(env[key])
             except ValueError as exc:
-                raise ValueError(f"{key} must be a number, got {env[key]!r}") from exc
+                raise ValueError(f"{key} has an invalid value: {env[key]!r}") from exc
     return replace(obj, **changes)

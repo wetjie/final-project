@@ -71,6 +71,28 @@ class SyntheticRecordingTests(unittest.TestCase):
         self.assertEqual([f.timestamp_ms for f in r.pose.frames[:3]], [0, 67, 133])
 
 
+@unittest.skipUnless(HAVE_MODEL, "pose model missing: run scripts/download_pose_model.py")
+class AnalyseTests(unittest.TestCase):
+    def test_failed_recording_has_no_measurements(self):
+        import json
+        from gait_engine.pipeline import analyse
+        from gait_engine.schemas import DataOrigin, MeasurementStatus
+        with tempfile.TemporaryDirectory() as tmp:
+            r = analyse(open_video(write_video(Path(tmp) / "dark.avi", 80, value=8)), DataOrigin.SIMULATED, CONFIG)
+        self.assertFalse(r.quality.passed)
+        self.assertEqual(r.cycles_detected, 0)
+        self.assertTrue(all(m.status is MeasurementStatus.UNAVAILABLE for m in r.metrics.values()))
+        self.assertIn("too_dark", r.metrics["cadence"].note)
+        d = json.loads(json.dumps(r.to_dict()))
+        self.assertEqual(d["origin"], "simulated")
+        self.assertEqual(set(d["engine_versions"]), {"gait_engine", "mediapipe", "myogait", "pose_model"})
+
+    def test_origin_is_required(self):
+        from gait_engine.pipeline import analyse
+        with self.assertRaises(TypeError):
+            analyse(open_frame_burst([]), "device", CONFIG)
+
+
 class ModelPathTests(unittest.TestCase):
     def test_missing_model_is_a_clear_error(self):
         from gait_engine.config import PoseSettings

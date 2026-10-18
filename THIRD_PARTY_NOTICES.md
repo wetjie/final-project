@@ -28,3 +28,11 @@ This repository is published as open access. Only components whose licences allo
 ## Datasets (not redistributed)
 
 GAVD annotations (MIT) and the Van Criekinge et al. 2023 gait dataset are downloaded by the user into `training/data/` and are git-ignored. Cite both papers in the report.
+
+## Test data
+
+| Data | Licence | Use |
+| --- | --- | --- |
+| `gait_engine/tests/fixtures/beach_walk_pose.npz`: pose landmarks derived from "Walking in the sands" by sgu18ify ([Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Walking_in_the_sands.webm)) | CC BY 3.0. Only landmarks were derived; no images are included | Regression test for gait measurements |
+
+Other clips used in testing are downloaded into the git-ignored `gait_engine/tests/clips/` folder and are not redistributed. Their sources and licences are listed in `docs/milestones.md`.

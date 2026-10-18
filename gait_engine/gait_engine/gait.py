@@ -115,7 +115,11 @@ def step_time_asymmetry(events: dict, fps: float, min_steps_per_side: int) -> fl
             steps[s1].append((f1 - f0) / fps)
     if min(len(steps["left"]), len(steps["right"])) < min_steps_per_side:
         return None
-    left, right = float(np.mean(steps["left"])), float(np.mean(steps["right"]))
+    return symmetry_index(float(np.mean(steps["left"])), float(np.mean(steps["right"])))
+
+
+def symmetry_index(left: float, right: float) -> float:
+    """|L - R| / ((L + R) / 2) * 100 (Robinson et al. 1987); 0 = symmetric."""
     return abs(left - right) / ((left + right) / 2) * 100
 
 

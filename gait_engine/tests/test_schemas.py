@@ -49,6 +49,11 @@ class QualityTests(unittest.TestCase):
         self.assertAlmostEqual(good_quality().pose_coverage, 290 / 300)
         self.assertEqual(QualityReport(False, 0, 0, None, None, None, (QualityIssue("empty", "No frames"),)).pose_coverage, 0.0)
 
+    def test_view_values(self):
+        self.assertEqual(QualityReport(True, 10, 10, 15.0, 0.7, 0.9, view="front").view, "front")
+        with self.assertRaises(ValueError):
+            QualityReport(True, 10, 10, 15.0, 0.7, 0.9, view="top")
+
     def test_pose_frames_cannot_exceed_total(self):
         with self.assertRaises(ValueError):
             QualityReport(True, 10, 11, 15.0, 0.7, 0.9)

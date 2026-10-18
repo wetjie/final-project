@@ -153,3 +153,70 @@ New clip: "Side view of a professional walking on the streets", Pexels video 563
 - The side-view angle threshold (15°) is myogait's default. One real side-on view (Pexels, 12.2°) passes it. The 0.5 body-height travel threshold comes from physical reasoning and is not tuned.
 - No manual step count was done. The independent frequency check covers cadence only, not stance % or asymmetry.
 - myogait's `compute_angles` warns about uncalibrated ankle angles on clips that start mid-stride. Joint angles are not used for any published metric.
+
+## Developer tool: gait viewer (19 Oct 2026, between M3 and M4)
+
+`tools/gait_viewer/` is a local Flask page, bound to 127.0.0.1 with no login, for uploading a video and seeing what the engine produces: the skeleton overlay on the video, quality checks with Chinese explanations, metrics with their status, a heel-strike / toe-off timeline, and an optional diagnostic view of metrics for recordings that failed quality. To support it, `pipeline.analyse_detailed()` returns the pose frames and gait events alongside the `GaitResult`; `analyse()` is unchanged.
+
+**Tested**
+
+- `tools/gait_viewer/test_app.py`: 4 passed. Covers the bad-request errors, path traversal on `/video/`, and a synthetic dark video run through the real model, including deleting it.
+- In the in-app browser, with the beach clip (CC BY 3.0):
+  - The skeleton overlay lines up with the person.
+  - The timeline shows 11 heel strikes per side.
+  - Quality shows `not_side_view` with its Chinese explanation, and the official metrics are `unavailable`.
+  - The diagnostic panel shows cadence 75.5 steps/min, labelled as not a result.
+  - The frame-by-frame fallback works when the video can't be played.
+  - The narrow single-column layout works.
+- Analysis time through the page: 62–79 s for the 17.8 s, 1280×720 clip.
+
+**Not tested**: browsers other than the app's built-in Chromium pane; uploads larger than 13 MB.
+
+## Front view (corridor) support (19 Oct 2026, owner's decision: support both views)
+
+The owner plans to place the camera at the end of a corridor, so people walk towards or away from it. myogait's Zeni method only works for side views, so a second, **experimental** method was added. The system now chooses the method by view.
+
+**Done**
+
+- `gait_engine/views.py` decides the view:
+  - **side**: deviation ≤ 15° and hip travel ≥ 0.5 body heights, as in Milestone 3.
+  - **front**: at least 2 s of straight walking in depth. A stretch counts when the torso's size in the image changes by ≥ 8 %/s for ≥ 1 s, with the whole body in frame. Turns, standing still and too-close frames are left out.
+  - Anything else gets the new issue `unsupported_view`, which replaces `not_side_view` / `not_walking_across`. For front views, `body_not_in_frame` no longer applies: out-of-frame frames are excluded instead.
+- `gait_engine/frontal.py` detects stance from each foot's image speed. The speed is scaled by that frame's torso size, so distance doesn't matter. A foot slower than 30% of its 90th-percentile speed for ≥ 0.15 s is planted. Heel strike and toe-off times are interpolated between frames. Stances cut off by the start or end of a stretch are not events.
+  - Cycles are HS → HS of the same foot within one stretch. They use the same plausibility rules as myogait: 0.4–2.5 s, stance 35–80%, and left/right alternation.
+  - If any cycle is implausible, every timing metric is withheld, as for the side view.
+  - Every front-view value carries the note "front view: experimental event detector, not yet validated", and the viewer marks it 实验性 (experimental).
+- Contract: `QualityReport.view` (`side` / `front` / None); `ENGINE_SCHEMA_VERSION` 1 → 2.
+- `pipeline.measure_for_view()` picks the method. The gait viewer shows the view, the measures behind it, and the experimental labels.
+
+**Verification — simulated walker only** (a 3D figure projected through a pinhole camera; true values in brackets)
+
+| Case | Stride (s) | Cadence (steps/min) | Stance % L / R | Step-time asymmetry % |
+| --- | --- | --- | --- | --- |
+| Towards camera, symmetric | 1.109 [1.10] | 108.2 [109.1] | 56.8 / 58.4 [60 / 60] | 1.4 [0] |
+| Away from camera | 1.092 [1.10] | 109.9 [109.1] | 57.6 / 57.7 [60] | 2.3 [0] |
+| Asymmetric steps 0.6 / 0.5 s | 1.109 [1.10] | 108.2 | — | 16.4 [18.2] |
+| Asymmetric steps 0.65 / 0.45 s | 1.109 [1.10] | 108.2 | — | 34.0 [36.4] |
+| Slow: stride 1.4 s, stance 65 % | 1.406 [1.40] | 85.3 [85.7] | 62.3 / 62.7 [65] | 0.2 [0] |
+
+Known bias: stance % is 2–3 points low, and asymmetry about 10% (relative) low. The first version, which used one scale per stretch and whole-frame events, measured only 9% for the 18.2% case. Per-frame scaling and sub-frame timing fixed that.
+
+**Owner's corridor clip** (WhatsApp video, 478×850, 29.7 fps, 10.8 s; not copied into the repo):
+- It passes quality as a front view. Four straight stretches were found (1.2–3.2 s away, 3.8–4.9 s towards, 6.4–7.7 s away, 7.8–9.2 s towards), the left and right planted phases alternate, and double support is visible.
+- **No metrics were published**: one cycle right after a turn had a 33% stance, so the plausibility check withheld everything.
+- With that check switched off, the values disagree with each other (cadence 123 from stride time vs 141 from step time; asymmetry 42% from only 2 cycles), so withholding them was correct. The stretches are too short.
+
+**Tests actually run** (Windows 11, Python 3.11.9):
+- Gait engine: **79 tests, all passed** (297 s, including 5 git-ignored real clips).
+- Viewer: 4/4.
+
+With view detection, real-clip quality results changed:
+- **Beach clip:** now passes as a **front** view (the person walks away from the camera). Only one straight stretch (2.1 s) was found and one event in it was implausible, so the metrics were withheld. A real-person comparison with the side-view cadence (myogait 75.5 / frequency estimate 74.3) was therefore not possible.
+- **Other four clips:** fail with `unsupported_view`, plus `body_not_in_frame` / `low_pose_coverage` where those apply.
+
+**Not validated**
+
+- **No real front-view recording has been checked against a reference.** That needs corridor clips with the steps counted by hand (or timed against another system).
+- Front-view thresholds were set on one clip and the simulated walker.
+
+**Needed**: 3–5 corridor clips. Camera at the corridor end, about waist height, portrait is fine. Start walking about 5 m away, walk straight towards the camera at a normal pace, and stop about 1.5 m from it. One pass per clip, no turning in the clip. Plus 1–2 clips walking away. Count your steps or note them, so the counts can be compared.

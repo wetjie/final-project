@@ -1,0 +1,61 @@
+"""Gait viewer server tests. Run from papa_go_v2/:  python -m pytest tools/gait_viewer"""
+import io
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+import cv2
+import numpy as np
+
+sys.path.insert(0, str(Path(__file__).parent))
+import app as viewer  # noqa: E402
+
+
+def dark_video_bytes(frames=60, fps=20) -> bytes:
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "v.avi"
+        w = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*"MJPG"), fps, (320, 240))
+        for _ in range(frames):
+            w.write(np.full((240, 320, 3), 8, np.uint8))
+        w.release()
+        return path.read_bytes()
+
+
+class ViewerTests(unittest.TestCase):
+    def setUp(self):
+        self.client = viewer.app.test_client()
+
+    def test_page(self):
+        r = self.client.get("/")
+        self.assertEqual(r.status_code, 200)
+        self.assertIn("步态查看器".encode(), r.data)
+
+    def test_rejects_bad_requests(self):
+        self.assertEqual(self.client.post("/api/analyse").get_json()["error"]["code"], "no_file")
+        r = self.client.post("/api/analyse", data={"video": (io.BytesIO(b"x"), "notes.txt")})
+        self.assertEqual((r.status_code, r.get_json()["error"]["code"]), (400, "unsupported_type"))
+        r = self.client.post("/api/analyse", data={"video": (io.BytesIO(b"x"), "a.mp4"), "origin": "camera"})
+        self.assertEqual(r.get_json()["error"]["code"], "invalid_origin")
+
+    def test_video_names_cannot_escape_upload_folder(self):
+        self.assertEqual(self.client.get("/video/..%2F..%2Fapp.py").status_code, 404)
+
+    @unittest.skipUnless(viewer.CONFIG.pose.model_path.is_file(), "pose model missing")
+    def test_analyse_dark_video(self):
+        r = self.client.post("/api/analyse", data={
+            "video": (io.BytesIO(dark_video_bytes()), "dark.avi"), "origin": "simulated", "diagnostic": "1"})
+        self.assertEqual(r.status_code, 200)
+        d = r.get_json()
+        self.assertEqual(d["result"]["origin"], "simulated")
+        self.assertFalse(d["result"]["quality"]["passed"])
+        self.assertIn("too_dark", {i["code"] for i in d["result"]["quality"]["issues"]})
+        self.assertEqual(len(d["pose"]["frames"]), 60)
+        self.assertIsNone(d["diagnostic_metrics"])          # no person, nothing to measure
+        self.assertEqual(self.client.get(d["video_url"]).status_code, 200)
+        self.client.delete(f"/api/video/{d['id']}")
+        self.assertEqual(self.client.get(d["video_url"]).status_code, 404)
+
+
+if __name__ == "__main__":
+    unittest.main()

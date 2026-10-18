@@ -1,4 +1,4 @@
-"""Recording analysis: input -> pose -> quality (M2) -> gait measurements (M3).
+"""Recording analysis: input -> pose -> quality (M2) -> gait measurements (M3, side or front view).
 
 `check_recording()` stops after the quality checks. `analyse()` adds the gait
 measurements, only when the recording passed them, and returns a GaitResult.
@@ -39,11 +39,22 @@ def check_recording(open_source, config: EngineConfig | None = None) -> Recordin
     return RecordingCheck(quality.assess(seq, config.quality), seq)
 
 
+@dataclass(frozen=True)
+class AnalysisDetail:
+    result: GaitResult
+    check: RecordingCheck            # quality report + pose frames
+    measurement: object | None       # gait.GaitMeasurement (with events); None when quality failed
+
+
 def analyse(open_source, origin: DataOrigin, config: EngineConfig | None = None) -> GaitResult:
     """Full analysis of one recording. Never raises for a bad recording: it comes
     back with quality.passed = False and every metric UNAVAILABLE."""
+    return analyse_detailed(open_source, origin, config).result
+
+
+def analyse_detailed(open_source, origin: DataOrigin, config: EngineConfig | None = None) -> AnalysisDetail:
+    """`analyse()` plus the intermediate pose frames and gait events (for viewers and debugging)."""
     from . import __version__
-    from .gait import measure
 
     if not isinstance(origin, DataOrigin):
         raise TypeError("origin must be a DataOrigin")
@@ -56,10 +67,22 @@ def analyse(open_source, origin: DataOrigin, config: EngineConfig | None = None)
     if not check.quality.passed:
         reason = "recording failed quality checks: " + ", ".join(i.code for i in check.quality.issues)
         metrics = {name: Measurement.unavailable(unit, reason) for name, unit in METRIC_UNITS.items()}
-        return GaitResult(origin, check.quality, metrics, 0, versions)
+        return AnalysisDetail(GaitResult(origin, check.quality, metrics, 0, versions), check, None)
 
-    m = measure(check.pose, config.gait)
-    return GaitResult(origin, check.quality, m.metrics, m.cycles_detected, versions, tuple(m.warnings))
+    m = measure_for_view(check.pose, check.quality.view, config)
+    result = GaitResult(origin, check.quality, m.metrics, m.cycles_detected, versions, tuple(m.warnings))
+    return AnalysisDetail(result, check, m)
+
+
+def measure_for_view(seq: PoseSequence, view: str | None, config: EngineConfig):
+    """Side view (or unknown): myogait's Zeni pipeline. Front view: the experimental detector."""
+    from .gait import measure
+    from .views import FRONT, front_segments
+
+    if view == FRONT:
+        from .frontal import measure_front
+        return measure_front(seq, front_segments(seq, config.quality), config.gait)
+    return measure(seq, config.gait)
 
 
 def _library_versions() -> dict[str, str]:

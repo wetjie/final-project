@@ -1,0 +1,461 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Papa Go 步态查看器</title>
+<style>
+  :root {
+    --bg: #f5f6f8; --card: #ffffff; --text: #1d2330; --muted: #667085; --line: #e3e6eb;
+    --accent: #2f6fed; --ok: #1a7f4b; --ok-bg: #e5f5ec; --bad: #b42318; --bad-bg: #fdecea;
+    --na: #667085; --na-bg: #eef0f3; --warn: #9a5b00; --warn-bg: #fff4e0;
+    --left: #2f6fed; --right: #e8710a;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 14px/1.5 "Segoe UI", "Microsoft YaHei", system-ui, sans-serif; }
+  header { padding: 16px 24px; background: var(--card); border-bottom: 1px solid var(--line); }
+  header h1 { margin: 0; font-size: 18px; }
+  header p { margin: 2px 0 0; color: var(--muted); font-size: 13px; }
+  .disclaimer { margin: 0; padding: 8px 24px; background: var(--warn-bg); color: var(--warn); font-size: 13px; }
+  main { max-width: 1280px; margin: 0 auto; padding: 20px 24px 48px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 16px; margin-bottom: 16px; }
+  .card h2 { margin: 0 0 12px; font-size: 15px; }
+  .upload { display: flex; flex-wrap: wrap; gap: 12px 20px; align-items: center; }
+  .drop { flex: 1 1 320px; border: 2px dashed var(--line); border-radius: 8px; padding: 14px; text-align: center;
+          color: var(--muted); cursor: pointer; }
+  .drop.over { border-color: var(--accent); color: var(--accent); }
+  .drop strong { color: var(--text); }
+  label.inline { display: flex; align-items: center; gap: 6px; color: var(--muted); }
+  select, button { font: inherit; }
+  select { padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: #fff; }
+  button { padding: 8px 18px; border: 0; border-radius: 6px; background: var(--accent); color: #fff; cursor: pointer; }
+  button:disabled { opacity: .5; cursor: default; }
+  button.secondary { background: var(--na-bg); color: var(--text); }
+  .status { width: 100%; color: var(--muted); }
+  .status.error { color: var(--bad); }
+  .grid { display: grid; grid-template-columns: minmax(0, 3fr) minmax(320px, 2fr); gap: 16px; align-items: start; }
+  @media (max-width: 900px) { .grid { grid-template-columns: 1fr; } }
+  .stage { position: relative; background: #111; border-radius: 8px; overflow: hidden; }
+  .stage video, .stage canvas { display: block; width: 100%; height: auto; }
+  .stage canvas.overlay { position: absolute; inset: 0; height: 100%; pointer-events: none; }
+  .stage-msg { padding: 10px 12px; color: var(--warn); background: var(--warn-bg); font-size: 13px; }
+  .row { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; margin-top: 10px; color: var(--muted); font-size: 13px; }
+  .key { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 4px; vertical-align: -1px; }
+  .badge { display: inline-block; padding: 2px 10px; border-radius: 999px; font-weight: 600; font-size: 13px; }
+  .badge.ok { background: var(--ok-bg); color: var(--ok); }
+  .badge.bad { background: var(--bad-bg); color: var(--bad); }
+  .issues { margin: 10px 0 0; padding: 0; list-style: none; }
+  .issues li { padding: 8px 10px; border-radius: 6px; background: var(--bad-bg); margin-bottom: 6px; }
+  .issues code { font-weight: 600; color: var(--bad); }
+  dl.stats { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin: 12px 0 0; font-size: 13px; }
+  dl.stats dt { color: var(--muted); }
+  dl.stats dd { margin: 0; font-variant-numeric: tabular-nums; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { text-align: left; padding: 7px 6px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { color: var(--muted); font-weight: 500; }
+  td.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .chip { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 12px; white-space: nowrap; }
+  .chip.measured { background: var(--ok-bg); color: var(--ok); }
+  .chip.estimated { background: var(--warn-bg); color: var(--warn); }
+  .chip.unavailable { background: var(--na-bg); color: var(--na); }
+  .note { color: var(--muted); font-size: 12px; }
+  .diag { border-color: var(--bad); }
+  .diag h2 { color: var(--bad); }
+  .timeline svg { width: 100%; height: auto; display: block; cursor: pointer; }
+  .muted { color: var(--muted); }
+  .hidden { display: none !important; }
+  .spinner { display: inline-block; width: 14px; height: 14px; border: 2px solid var(--line); border-top-color: var(--accent);
+             border-radius: 50%; animation: spin .8s linear infinite; vertical-align: -2px; margin-right: 6px; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+</style>
+</head>
+<body>
+<header>
+  <h1>Papa Go v2 · 步态查看器</h1>
+  <p>开发工具：上传走路视频，查看骨架检测、质量检查和步态指标。仅在本机运行（127.0.0.1），不是给家属用的 App。</p>
+</header>
+<p class="disclaimer">原型系统，仅用于异常步态提醒，不能诊断、预测或排除中风。“未触发提醒”不代表步态正常。</p>
+
+<main>
+  <section class="card">
+    <h2>上传视频</h2>
+    <form id="form" class="upload">
+      <div id="drop" class="drop">
+        <input id="file" type="file" accept=".mp4,.mov,.avi,.webm,.ogv,.mkv" hidden>
+        <strong id="fileName">点击选择或拖入视频</strong><br>
+        <span>mp4 / mov / avi / webm / ogv / mkv，最大 200 MB，最长 60 秒</span>
+      </div>
+      <label class="inline">来源
+        <select id="origin">
+          <option value="local_video">本地视频 local_video</option>
+          <option value="device">设备拍摄 device</option>
+          <option value="simulated">模拟/合成 simulated</option>
+        </select>
+      </label>
+      <label class="inline"><input id="diagnostic" type="checkbox"> 质量未通过时也计算指标（仅诊断）</label>
+      <button id="submit" type="submit" disabled>分析</button>
+      <div id="status" class="status"></div>
+    </form>
+  </section>
+
+  <div id="results" class="hidden">
+    <div class="grid">
+      <div>
+        <section class="card">
+          <h2 id="videoTitle">视频</h2>
+          <div class="stage" id="stage">
+            <video id="video" controls playsinline muted></video>
+            <canvas id="overlay" class="overlay"></canvas>
+          </div>
+          <div id="stageMsg" class="stage-msg hidden"></div>
+          <div id="fallback" class="hidden">
+            <div class="stage"><canvas id="fallbackCanvas"></canvas></div>
+            <input id="scrub" type="range" min="0" value="0" step="1" style="width:100%">
+          </div>
+          <div class="row">
+            <label class="inline"><input id="showSkeleton" type="checkbox" checked> 显示骨架</label>
+            <span><span class="key" style="background:var(--left)"></span>左侧</span>
+            <span><span class="key" style="background:var(--right)"></span>右侧</span>
+            <span><span class="key" style="background:#fff;border:1px solid #999"></span>躯干/头部</span>
+            <span>暗淡的点 = 可见度 &lt; 0.5</span>
+            <span id="frameInfo"></span>
+          </div>
+        </section>
+
+        <section class="card timeline">
+          <h2>步态事件时间线</h2>
+          <div id="timeline"></div>
+          <p class="note" id="timelineNote">▼ 足跟着地（heel strike），△ 足尖离地（toe off）。点击时间线可跳转视频。</p>
+        </section>
+      </div>
+
+      <div>
+        <section class="card">
+          <h2>质量检查 <span id="qualityBadge" class="badge"></span></h2>
+          <ul id="issues" class="issues"></ul>
+          <dl id="qualityStats" class="stats"></dl>
+        </section>
+
+        <section class="card">
+          <h2>步态指标</h2>
+          <table>
+            <thead><tr><th>指标</th><th class="num">数值</th><th>状态</th></tr></thead>
+            <tbody id="metrics"></tbody>
+          </table>
+          <p class="note" id="cycles"></p>
+          <ul id="warnings" class="note"></ul>
+        </section>
+
+        <section id="diagCard" class="card diag hidden">
+          <h2>诊断：质量未通过时的计算结果</h2>
+          <p class="note">这段视频没有通过质量检查，下面的数字<strong>不是结果</strong>，只用来调试算法，系统不会保存或发送。</p>
+          <table>
+            <thead><tr><th>指标</th><th class="num">数值</th><th>状态</th></tr></thead>
+            <tbody id="diagMetrics"></tbody>
+          </table>
+          <p class="note" id="diagCycles"></p>
+        </section>
+
+        <section class="card">
+          <h2>其他</h2>
+          <dl id="versions" class="stats"></dl>
+          <div class="row"><button id="delete" class="secondary" type="button">删除视频</button><span id="deleteMsg"></span></div>
+        </section>
+      </div>
+    </div>
+  </div>
+</main>
+
+<script>
+const METRICS = {
+  cadence: "步频 Cadence",
+  stride_time: "跨步时间 Stride time",
+  step_time: "步时 Step time",
+  stance_pct_left: "支撑相 左 Stance L",
+  stance_pct_right: "支撑相 右 Stance R",
+  step_time_asymmetry: "步时不对称 Asymmetry",
+  stride_time_variability: "跨步变异 Variability (CV)",
+  stride_length: "跨步长 Stride length",
+  step_width: "步宽 Step width",
+  walking_speed: "步速 Walking speed",
+};
+const STATUS = { measured: "已测量", estimated: "估算", unavailable: "不可用" };
+const ISSUE_ZH = {
+  input_not_found: "找不到视频文件。",
+  unreadable_input: "无法读取：文件不是有效的视频。",
+  invalid_timestamps: "帧时间戳无效（必须是递增的毫秒数）。",
+  frame_too_large: "单帧图片太大。",
+  too_long: "视频太长（最多 60 秒）。",
+  no_frames: "视频里没有画面。",
+  corrupt_frames: "有太多帧无法解码。",
+  frame_rate_unknown: "无法确定帧率。",
+  low_frame_rate: "帧率太低（至少 10 fps）。",
+  too_short: "视频太短（至少 3 秒的行走）。",
+  too_dark: "画面太暗，请增加照明。",
+  too_bright: "画面过曝，请减少逆光或强光。",
+  no_person: "没有检测到人。",
+  low_pose_coverage: "检测到人的帧太少。",
+  multiple_people: "画面中有多于一人。",
+  low_leg_visibility: "腿和脚看不清楚，请让全身入镜。",
+  body_not_in_frame: "身体有部分在画面外（头、肩、髋或脚），请让全身入镜。",
+  not_side_view: "不是侧面拍摄：请把摄像头放在走路路线的侧面。",
+  not_walking_across: "人没有横向走过画面（例如朝摄像头走、原地走或摄像头跟拍）。",
+};
+// MediaPipe pose connections; side: 0 = centre, 1 = left, 2 = right
+const BONES = [
+  [11,12,0],[11,23,0],[12,24,0],[23,24,0],
+  [11,13,1],[13,15,1],[23,25,1],[25,27,1],[27,29,1],[29,31,1],[27,31,1],
+  [12,14,2],[14,16,2],[24,26,2],[26,28,2],[28,30,2],[30,32,2],[28,32,2],
+  [0,11,0],[0,12,0],
+];
+const LEFT_POINTS = new Set([11,13,15,23,25,27,29,31]);
+const RIGHT_POINTS = new Set([12,14,16,24,26,28,30,32]);
+
+const $ = id => document.getElementById(id);
+let file = null, data = null, frameTimes = [];
+
+// ---------- upload ----------
+const drop = $("drop");
+drop.addEventListener("click", () => $("file").click());
+$("file").addEventListener("change", e => pick(e.target.files[0]));
+["dragenter", "dragover"].forEach(t => drop.addEventListener(t, e => { e.preventDefault(); drop.classList.add("over"); }));
+["dragleave", "drop"].forEach(t => drop.addEventListener(t, e => { e.preventDefault(); drop.classList.remove("over"); }));
+drop.addEventListener("drop", e => pick(e.dataTransfer.files[0]));
+
+function pick(f) {
+  if (!f) return;
+  file = f;
+  $("fileName").textContent = `${f.name}（${(f.size / 1048576).toFixed(1)} MB）`;
+  $("submit").disabled = false;
+}
+
+$("form").addEventListener("submit", async e => {
+  e.preventDefault();
+  if (!file) return;
+  const body = new FormData();
+  body.append("video", file);
+  body.append("origin", $("origin").value);
+  if ($("diagnostic").checked) body.append("diagnostic", "1");
+  $("submit").disabled = true;
+  const started = Date.now();
+  const tick = () => setStatus(`<span class="spinner"></span>正在分析… ${Math.round((Date.now() - started) / 1000)} 秒（本机实测：每 10 秒 720p 视频约需 40–50 秒）`);
+  tick();
+  const timer = setInterval(tick, 1000);
+  try {
+    const res = await fetch("/api/analyse", { method: "POST", body });
+    const json = await res.json();
+    if (!res.ok) throw new Error(json.error ? `${json.error.message}（${json.error.code}）` : res.statusText);
+    setStatus(`分析完成，用时 ${Math.round((Date.now() - started) / 1000)} 秒。`);
+    show(json);
+  } catch (err) {
+    setStatus(`分析失败：${err.message}`, true);
+  } finally {
+    clearInterval(timer);
+    $("submit").disabled = false;
+  }
+});
+
+function setStatus(html, error = false) {
+  $("status").innerHTML = html;
+  $("status").classList.toggle("error", error);
+}
+
+// ---------- results ----------
+function show(json) {
+  data = json;
+  frameTimes = json.pose ? json.pose.frames.map(f => f.t) : [];
+  $("results").classList.remove("hidden");
+  $("videoTitle").textContent = `视频 · ${json.filename}`;
+  $("deleteMsg").textContent = "";
+  $("delete").disabled = false;
+  renderQuality(json);
+  renderMetrics($("metrics"), json.result.metrics);
+  const r = json.result;
+  $("cycles").textContent = `检测到的步态周期：${r.cycles_detected}`;
+  $("warnings").innerHTML = r.warnings.map(w => `<li>${esc(w)}</li>`).join("");
+  const diag = json.diagnostic_metrics;
+  $("diagCard").classList.toggle("hidden", !diag);
+  if (diag) {
+    const { _cycles, _warnings, ...m } = diag;
+    renderMetrics($("diagMetrics"), m);
+    $("diagCycles").textContent = `周期：${_cycles}` + (_warnings.length ? ` · ${_warnings.join("；")}` : "");
+  }
+  $("versions").innerHTML = Object.entries(r.engine_versions).map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join("")
+    + `<dt>来源 origin</dt><dd>${esc(r.origin)}</dd><dt>schema</dt><dd>${esc(r.schema_version)}</dd>`;
+  setupVideo(json);
+  renderTimeline();
+}
+
+function renderQuality(json) {
+  const q = json.result.quality;
+  const badge = $("qualityBadge");
+  badge.textContent = q.passed ? "通过" : "未通过";
+  badge.className = "badge " + (q.passed ? "ok" : "bad");
+  $("issues").innerHTML = q.issues.map(i =>
+    `<li><code>${esc(i.code)}</code> ${esc(ISSUE_ZH[i.code] || "")}<div class="note">${esc(i.message)}</div></li>`).join("");
+  const sv = json.side_view;
+  const rows = [
+    ["帧数", q.frames_total],
+    ["检测到人的帧", `${q.frames_with_pose}（${(q.pose_coverage * 100).toFixed(0)}%）`],
+    ["帧率", q.fps ? `${q.fps} fps` : "未知"],
+    ["时长", q.duration_s != null ? `${q.duration_s} s` : "未知"],
+    ["平均可见度", q.mean_landmark_visibility ?? "—"],
+    ["侧面角度偏差", sv ? `${sv.deviation_deg}°（≤ 15° 为侧面）` : "—"],
+    ["横向移动", sv ? `${sv.travel_body_heights} 个身高（≥ 0.5）` : "—"],
+  ];
+  $("qualityStats").innerHTML = rows.map(([k, v]) => `<dt>${k}</dt><dd>${esc(String(v))}</dd>`).join("");
+}
+
+function renderMetrics(tbody, metrics) {
+  tbody.innerHTML = Object.keys(METRICS).filter(k => k in metrics).map(k => {
+    const m = metrics[k];
+    const value = m.value == null ? "—" : `${fmt(m.value)} ${esc(m.unit)}`;
+    const note = m.note ? `<div class="note">${esc(m.note)}</div>` : "";
+    return `<tr><td>${METRICS[k]}${note}</td><td class="num">${value}</td>`
+         + `<td><span class="chip ${m.status}">${STATUS[m.status] || m.status}</span></td></tr>`;
+  }).join("");
+}
+
+// ---------- video + skeleton ----------
+const video = $("video"), overlay = $("overlay");
+
+function setupVideo(json) {
+  $("stageMsg").classList.add("hidden");
+  $("fallback").classList.add("hidden");
+  $("stage").classList.remove("hidden");
+  video.src = json.video_url;
+  video.load();
+}
+
+video.addEventListener("loadedmetadata", () => { sizeCanvas(overlay, video.videoWidth, video.videoHeight); draw(); });
+video.addEventListener("timeupdate", draw);
+video.addEventListener("seeked", draw);
+video.addEventListener("play", () => {
+  const loop = () => { draw(); if (!video.paused && !video.ended) requestAnimationFrame(loop); };
+  requestAnimationFrame(loop);
+});
+video.addEventListener("error", () => {
+  if (!data) return;
+  $("stage").classList.add("hidden");
+  $("stageMsg").textContent = "浏览器无法播放这种视频格式（常见于 .avi / .ogv）。下面只显示检测到的骨架，用滑块逐帧查看；分析结果不受影响。";
+  $("stageMsg").classList.remove("hidden");
+  if (data.pose && data.pose.frames.length) {
+    $("fallback").classList.remove("hidden");
+    const c = $("fallbackCanvas");
+    sizeCanvas(c, data.pose.width || 640, data.pose.height || 360);
+    $("scrub").max = data.pose.frames.length - 1;
+    $("scrub").value = 0;
+    drawFrame(c, 0, true);
+  }
+});
+$("scrub").addEventListener("input", e => drawFrame($("fallbackCanvas"), +e.target.value, true));
+$("showSkeleton").addEventListener("change", () => { draw(); if (!$("fallback").classList.contains("hidden")) drawFrame($("fallbackCanvas"), +$("scrub").value, true); });
+
+function sizeCanvas(c, w, h) {
+  const scale = Math.min(1, 1280 / w);
+  c.width = Math.round(w * scale);
+  c.height = Math.round(h * scale);
+}
+
+function frameAt(t) {
+  let lo = 0, hi = frameTimes.length - 1;
+  if (hi < 0) return -1;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    if (frameTimes[mid] <= t + 1e-3) lo = mid; else hi = mid - 1;
+  }
+  return lo;
+}
+
+function draw() {
+  if (!data || !data.pose) return;
+  const i = frameAt(video.currentTime);
+  drawFrame(overlay, i, false);
+  renderPlayhead(video.currentTime);
+}
+
+function drawFrame(c, i, darkBackground) {
+  const ctx = c.getContext("2d");
+  ctx.clearRect(0, 0, c.width, c.height);
+  if (darkBackground) { ctx.fillStyle = "#111"; ctx.fillRect(0, 0, c.width, c.height); }
+  const f = i >= 0 ? data.pose.frames[i] : null;
+  $("frameInfo").textContent = f ? `帧 ${i + 1}/${data.pose.frames.length} · ${f.t.toFixed(2)} s · ${f.people} 人` : "";
+  if (!f || !f.lm || !$("showSkeleton").checked) return;
+  const W = c.width, H = c.height, lw = Math.max(2, W / 320);
+  const color = side => side === 1 ? getVar("--left") : side === 2 ? getVar("--right") : "#ffffff";
+  ctx.lineCap = "round";
+  for (const [a, b, side] of BONES) {
+    const p = f.lm[a], q = f.lm[b];
+    ctx.globalAlpha = Math.min(p[2], q[2]) < 0.5 ? 0.35 : 0.95;
+    ctx.strokeStyle = color(side);
+    ctx.lineWidth = lw;
+    ctx.beginPath(); ctx.moveTo(p[0] * W, p[1] * H); ctx.lineTo(q[0] * W, q[1] * H); ctx.stroke();
+  }
+  f.lm.forEach((p, k) => {
+    if (k > 0 && k < 11) return;   // face points other than the nose
+    ctx.globalAlpha = p[2] < 0.5 ? 0.35 : 1;
+    ctx.fillStyle = color(LEFT_POINTS.has(k) ? 1 : RIGHT_POINTS.has(k) ? 2 : 0);
+    ctx.beginPath(); ctx.arc(p[0] * W, p[1] * H, lw * 1.6, 0, 2 * Math.PI); ctx.fill();
+  });
+  ctx.globalAlpha = 1;
+  if ($("fallback").classList.contains("hidden") === false) renderPlayhead(f.t);
+}
+
+// ---------- timeline ----------
+const TL = { w: 760, h: 120, pad: 70 };
+function renderTimeline() {
+  const ev = data.events;
+  const dur = frameTimes.length ? frameTimes[frameTimes.length - 1] : 0;
+  $("timelineNote").classList.toggle("hidden", !ev);
+  if (!ev || !dur) {
+    $("timeline").innerHTML = `<p class="muted">没有步态事件：${data.result.quality.passed ? "未检测到足够的步态周期。" : "质量检查未通过，所以没有计算（可勾选“仅诊断”再分析一次查看）。"}</p>`;
+    return;
+  }
+  const x = t => TL.pad + (t / dur) * (TL.w - TL.pad - 10);
+  const rows = [["左 L", ev.left_hs, ev.left_to, "var(--left)", 38], ["右 R", ev.right_hs, ev.right_to, "var(--right)", 82]];
+  let svg = `<svg viewBox="0 0 ${TL.w} ${TL.h}" id="tlsvg">`;
+  for (let s = 0; s <= dur; s += dur > 20 ? 5 : 1) {
+    svg += `<line x1="${x(s)}" x2="${x(s)}" y1="14" y2="${TL.h - 14}" stroke="#e3e6eb"/>`
+         + `<text x="${x(s)}" y="${TL.h - 2}" font-size="10" fill="#667085" text-anchor="middle">${s}s</text>`;
+  }
+  for (const [label, hs, to, col, y] of rows) {
+    svg += `<text x="4" y="${y + 4}" font-size="12" fill="#1d2330">${label}</text>`
+         + `<line x1="${TL.pad}" x2="${TL.w - 10}" y1="${y}" y2="${y}" stroke="${col}" stroke-opacity=".25" stroke-width="2"/>`;
+    hs.forEach(t => svg += `<path d="M${x(t) - 5},${y - 12} h10 l-5,9 z" fill="${col}"><title>足跟着地 ${t.toFixed(2)} s</title></path>`);
+    to.forEach(t => svg += `<path d="M${x(t) - 5},${y + 12} h10 l-5,-9 z" fill="none" stroke="${col}" stroke-width="1.5"><title>足尖离地 ${t.toFixed(2)} s</title></path>`);
+  }
+  svg += `<line id="playhead" x1="${TL.pad}" x2="${TL.pad}" y1="10" y2="${TL.h - 14}" stroke="#b42318" stroke-width="1.5"/></svg>`;
+  $("timeline").innerHTML = svg;
+  $("tlsvg").addEventListener("click", e => {
+    const box = e.currentTarget.getBoundingClientRect();
+    const px = (e.clientX - box.left) / box.width * TL.w;
+    const t = Math.max(0, Math.min(dur, (px - TL.pad) / (TL.w - TL.pad - 10) * dur));
+    if (!$("stage").classList.contains("hidden")) video.currentTime = t;
+    else { const i = frameAt(t); $("scrub").value = i; drawFrame($("fallbackCanvas"), i, true); }
+  });
+}
+
+function renderPlayhead(t) {
+  const ph = document.getElementById("playhead");
+  if (!ph || !frameTimes.length) return;
+  const dur = frameTimes[frameTimes.length - 1];
+  const px = TL.pad + Math.min(1, t / dur) * (TL.w - TL.pad - 10);
+  ph.setAttribute("x1", px); ph.setAttribute("x2", px);
+}
+
+// ---------- delete ----------
+$("delete").addEventListener("click", async () => {
+  if (!data) return;
+  await fetch(`/api/video/${data.id}`, { method: "DELETE" });
+  video.removeAttribute("src"); video.load();
+  $("delete").disabled = true;
+  $("deleteMsg").textContent = "视频已从临时文件夹删除（页面上的数据仍保留，直到刷新）。";
+});
+
+function getVar(name) { return getComputedStyle(document.documentElement).getPropertyValue(name).trim(); }
+function fmt(v) { return Math.abs(v) >= 100 ? v.toFixed(1) : Math.abs(v) >= 10 ? v.toFixed(1) : v.toFixed(3).replace(/0+$/, "").replace(/\.$/, ""); }
+function esc(s) { return String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])); }
+</script>
+</body>
+</html>

@@ -153,3 +153,21 @@ New clip: "Side view of a professional walking on the streets", Pexels video 563
 - The side-view angle threshold (15°) is myogait's default. One real side-on view (Pexels, 12.2°) passes it. The 0.5 body-height travel threshold comes from physical reasoning and is not tuned.
 - No manual step count was done. The independent frequency check covers cadence only, not stance % or asymmetry.
 - myogait's `compute_angles` warns about uncalibrated ankle angles on clips that start mid-stride. Joint angles are not used for any published metric.
+
+## Developer tool: gait viewer (19 Oct 2026, between M3 and M4)
+
+`tools/gait_viewer/` is a local Flask page, bound to 127.0.0.1 with no login, for uploading a video and seeing what the engine produces: the skeleton overlay on the video, quality checks with Chinese explanations, metrics with their status, a heel-strike / toe-off timeline, and an optional diagnostic view of metrics for recordings that failed quality. To support it, `pipeline.analyse_detailed()` returns the pose frames and gait events alongside the `GaitResult`; `analyse()` is unchanged.
+
+**Tested**
+
+- `tools/gait_viewer/test_app.py`: 4 passed. Covers the bad-request errors, path traversal on `/video/`, and a synthetic dark video run through the real model, including deleting it.
+- In the in-app browser, with the beach clip (CC BY 3.0):
+  - The skeleton overlay lines up with the person.
+  - The timeline shows 11 heel strikes per side.
+  - Quality shows `not_side_view` with its Chinese explanation, and the official metrics are `unavailable`.
+  - The diagnostic panel shows cadence 75.5 steps/min, labelled as not a result.
+  - The frame-by-frame fallback works when the video can't be played.
+  - The narrow single-column layout works.
+- Analysis time through the page: 62–79 s for the 17.8 s, 1280×720 clip.
+
+**Not tested**: browsers other than the app's built-in Chromium pane; uploads larger than 13 MB.

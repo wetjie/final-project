@@ -17,6 +17,7 @@ PIR motion → ESP32-S3-CAM captures a JPEG burst → upload to Flask backend �
 | `training/` | Random Forest training/evaluation on real labelled data | M4 |
 | `mobile/` | Flutter app for family members (from your UI prototype) | UI only, static data; wired to API in M6 |
 | `firmware/` | ESP32-S3-CAM Arduino sketch | Your MJPEG + PIR code; upload in M7 |
+| `tools/gait_viewer/` | Local developer page: upload a video, see skeleton, quality checks, metrics, gait events | Dev tool (after M3) |
 | `tools/mock_device/` | Simulated camera for development | M7 |
 | `migrations/` | Alembic migrations | M5 |
 | `deploy/azure/` | Azure configuration | M10 |
@@ -81,6 +82,26 @@ python -m gait_engine path\to\clip.mp4 --origin simulated
 Only timing metrics are measured: cadence, stride and step time, stance %, step-time asymmetry and stride-time variability. Stride length, step width and walking speed are always `unavailable`, because one uncalibrated camera cannot measure metres.
 
 To test with your own walking clips, put them in `gait_engine\tests\clips\`. Clips are git-ignored and never committed. Thresholds are engineering defaults in `gait_engine/config.py`, not clinical values. You can override them with environment variables such as `GAIT_QUALITY_MIN_FPS=12` or `GAIT_ANALYSIS_MIN_CYCLES=3`.
+
+## Gait viewer (developer tool)
+
+A local web page for inspecting the gait engine. It is **not** the family app: there's no login, and it listens on 127.0.0.1 only.
+
+```powershell
+cd papa_go_v2
+.venv\Scripts\python.exe tools\gait_viewerpp.py
+```
+
+Open <http://127.0.0.1:5050>, then choose or drag in a video (mp4 / mov / avi / webm / ogv / mkv, up to 200 MB and 60 s). The page shows:
+
+- the video with the detected skeleton overlaid (left side blue, right side orange). If the browser can't play the format, it shows a frame-by-frame skeleton view instead.
+- the quality checks, with the reason for each failure
+- the gait metrics with `measured` / `unavailable` status
+- a timeline of heel strikes and toe-offs; click it to jump the video to that moment.
+
+"Diagnostic" mode also computes metrics for a recording that failed the quality checks. These are labelled as not a result and are only for debugging.
+
+Uploaded videos stay in a temporary folder so they can be played back. They are deleted with **删除视频** (Delete video) or when the server stops. Analysis took about 45 s per 10 s of 720p video on the owner's PC. Tests: `python -m pytest tools/gait_viewer`.
 
 ## Mobile app
 

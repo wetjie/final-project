@@ -58,7 +58,7 @@ Windows 11, **Python 3.11.9** (the only Python installed; the project targets 3.
 
 - `gait_engine/video_input.py`: video files (OpenCV), timestamped JPEG bursts as the camera will upload them (uneven timing kept, undecodable frames marked, not dropped), and numbered frame folders. Unreadable input raises `InputError` with a code: `input_not_found`, `unreadable_input`, `invalid_timestamps`, `frame_too_large` or `too_long`.
 - `gait_engine/pose.py`: MediaPipe Tasks `PoseLandmarker` in VIDEO mode using the heavy model. It runs with `num_poses=2` so a second person can be reported; the larger person is kept. Each frame stores 33 landmarks (x, y, z, visibility), the person count and mean brightness. `to_myogait_pivot()` hands the frames to Milestone 3 in myogait's format.
-- `gait_engine/quality.py`: explicit failure reasons: `no_frames`, `corrupt_frames`, `frame_rate_unknown`, `low_frame_rate`, `too_short`, `too_dark`, `too_bright`, `no_person`, `low_pose_coverage`, `multiple_people` and `low_leg_visibility`. All problems found are reported together.
+- `gait_engine/quality.py`: explicit failure reasons: `no_frames`, `corrupt_frames`, `frame_rate_unknown`, `low_frame_rate`, `too_short`, `too_dark`, `too_bright`, `no_person`, `low_pose_coverage`, `multiple_people`, `low_leg_visibility` and `body_not_in_frame` (added after the clip tests below). All problems found are reported together.
 - `gait_engine/config.py`: input limits, model path and quality thresholds, overridable by environment variables. **The thresholds are engineering defaults, not clinical or validated values.** Tune them on clips from the installed camera.
 - `gait_engine.check_recording()` and the `python -m gait_engine <clip>` CLI. Unreadable input becomes a failed quality report, never a crash. A missing model raises a clear error.
 - `scripts/download_pose_model.py`: fetches `pose_landmarker_heavy.task` (30,664,242 bytes, sha256 `64437af8…fcbc7b`, Apache-2.0) into the git-ignored `gait_engine/models/`.
@@ -97,7 +97,7 @@ Full suite with all 4 clips: 49 tests, **all passed** (183 s). Speed with the he
 
 **Defects found**
 
-1. **No check that the whole body is in frame.** On the treadmill clip, MediaPipe placed head and leg landmarks with high visibility even where no body part was visible, so the quality check passed. In 23% of that clip's pose frames a key landmark (nose, shoulders, hips or ankles) lay outside the image; the beach and animated clips had 0%. Proposed fix: a `body_not_in_frame` issue when that fraction exceeds a configurable engineering default.
+1. **No check that the whole body is in frame.** On the treadmill clip, MediaPipe placed head and leg landmarks with high visibility even where no body part was visible, so the quality check passed. In 23% of that clip's pose frames a key landmark (nose, shoulders, hips or ankles) lay outside the image; the beach and animated clips had 0%. **Fixed (19 Oct 2026):** new `body_not_in_frame` issue when more than `max_out_of_frame_fraction` (default 10%, env `GAIT_QUALITY_MAX_OUT_OF_FRAME_FRACTION`) of pose frames have one of these landmarks outside the image. The 10% default is an engineering choice that separates these clips (23% vs 0%); it is not tuned on camera footage. Re-run: 50 tests, all passed. The treadmill clip now fails with `body_not_in_frame`; the other clips' results are unchanged.
 2. **No side-view check** (as noted above). Both the beach clip and the animated clip pass without being side-on.
 
 **Still needed**

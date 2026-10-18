@@ -10,7 +10,7 @@ from __future__ import annotations
 import numpy as np
 
 from .config import QualityThresholds
-from .pose import LEG_LANDMARKS, VIS, PoseSequence
+from .pose import FRAME_CHECK_LANDMARKS, LEG_LANDMARKS, VIS, X, Y, PoseSequence
 from .schemas import QualityIssue, QualityReport
 from .video_input import InputError
 
@@ -75,6 +75,15 @@ def assess(seq: PoseSequence, t: QualityThresholds = QualityThresholds()) -> Qua
                 "low_leg_visibility",
                 f"Legs and feet were not clearly visible (mean visibility {leg_vis:.2f}, "
                 f"needs {t.min_leg_visibility:.2f}). Keep the whole body in view."))
+        # MediaPipe extrapolates landmarks of cut-off body parts, often with high
+        # visibility, so a partly framed body is caught by position, not visibility.
+        xy = stacked[:, FRAME_CHECK_LANDMARKS][:, :, [X, Y]]
+        out = float(((xy < 0) | (xy > 1)).any(axis=(1, 2)).mean())
+        if out > t.max_out_of_frame_fraction:
+            issues.append(QualityIssue(
+                "body_not_in_frame",
+                f"Part of the body (head, shoulders, hips or feet) was outside the picture in {out:.0%} of frames. "
+                "Place the camera so the whole body is visible."))
 
     return QualityReport(
         passed=not issues,

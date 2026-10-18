@@ -39,16 +39,23 @@ def landmarks(visibility=0.9, leg_visibility=None, offset=0.0) -> np.ndarray:
     return lm
 
 
-def sequence(n=100, fps=20.0, luma=120.0, pose_every=1, people=1, leg_visibility=None, decoded=True) -> PoseSequence:
-    """A PoseSequence built directly, to test the quality rules without the model."""
+def sequence(n=100, fps=20.0, luma=120.0, pose_every=1, people=1, leg_visibility=None, decoded=True,
+             head_cut_every=None) -> PoseSequence:
+    """A PoseSequence built directly, to test the quality rules without the model.
+
+    head_cut_every=k puts the nose above the image (y < 0) in every k-th frame.
+    """
     info = SourceInfo("video", "synthetic", fps, n, 640, 480)
     frames = []
     for i in range(n):
         has_pose = decoded and people > 0 and i % pose_every == 0
+        lm = landmarks(leg_visibility=leg_visibility) if has_pose else None
+        if lm is not None and head_cut_every and i % head_cut_every == 0:
+            lm[0, 1] = -0.05
         frames.append(PoseFrame(
             i, round(i * 1000 / fps) if fps else i, decoded,
             luma if decoded else None,
             people if has_pose else 0,
-            landmarks(leg_visibility=leg_visibility) if has_pose else None,
+            lm,
         ))
     return PoseSequence(info, frames, model="test")

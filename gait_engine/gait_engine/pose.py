@@ -30,6 +30,8 @@ LANDMARK_NAMES = (
 )
 # Hip-to-foot landmarks: the ones gait events are detected from.
 LEG_LANDMARKS = tuple(range(23, 33))
+# Nose, shoulders, hips, ankles: all must be inside the image for a whole-body view.
+FRAME_CHECK_LANDMARKS = (0, 11, 12, 23, 24, 27, 28)
 
 X, Y, Z, VIS = range(4)
 

@@ -43,6 +43,7 @@ class QualityThresholds:
     min_pose_coverage: float = 0.6       # fraction of frames with a detected person
     min_leg_visibility: float = 0.5      # mean MediaPipe visibility of hip-to-foot landmarks
     max_multi_person_fraction: float = 0.1  # fail when >10% of frames show two or more people
+    max_out_of_frame_fraction: float = 0.1  # fail when >10% of pose frames put a key landmark outside the image
     max_corrupt_fraction: float = 0.1    # undecodable frames in a burst
 
 

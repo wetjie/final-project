@@ -44,6 +44,11 @@ class QualityRuleTests(unittest.TestCase):
         r = assess(sequence(leg_visibility=0.2))
         self.assertEqual(codes(r), ["low_leg_visibility"])
 
+    def test_body_must_be_in_frame(self):
+        self.assertEqual(codes(assess(sequence(head_cut_every=4))), ["body_not_in_frame"])   # 25%
+        self.assertTrue(assess(sequence(head_cut_every=20)).passed)                          # 5%, under 10%
+        self.assertTrue(assess(sequence(head_cut_every=4), QualityThresholds(max_out_of_frame_fraction=0.3)).passed)
+
     def test_corrupt_frames(self):
         seq = sequence()
         for i in range(0, 100, 5):   # 20% undecodable

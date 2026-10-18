@@ -3,8 +3,8 @@
 | # | Milestone | Status |
 | --- | --- | --- |
 | 1 | Project structure, dependencies, configuration, README | Done (tests run on Windows) |
-| 2 | Video/frame input, pose estimation, landmark quality checks | In review (not yet run on a real person) |
-| 3 | Step detection, cadence and supported gait measurements | Not started |
+| 2 | Video/frame input, pose estimation, landmark quality checks | Done (merged in PR #1) |
+| 3 | Step detection, cadence and supported gait measurements | In review (no real side-view walk across a fixed camera yet) |
 | 4 | Random Forest training and evaluation on real labelled data | Not started |
 | 5 | Flask API, authentication, database, persistent records | Not started |
 | 6 | Flutter app connected to the backend | Not started |
@@ -106,3 +106,50 @@ Full suite with all 4 clips: 49 tests, **all passed** (183 s). Speed with the he
 - The `multiple_people` and `low_leg_visibility` rules were tested only on constructed pose data, not on video with real people.
 - Quality thresholds have not been tuned on footage from the ESP32-S3-CAM.
 - Processing speed on long recordings was not measured. On the synthetic clips, the heavy model on this PC's CPU took about 1–2 s per 80 VGA frames, including model loading. Those frames had no person in view, so frames with a person may take longer.
+
+## Milestone 3 — results (19 Oct 2026)
+
+**Done**
+
+- `gait_engine/gait.py`: `measure(PoseSequence)` runs the pinned myogait 0.9.1 pipeline: left/right label correction → Butterworth filter → joint angles → Zeni heel-strike / toe-off events → gait cycles → spatio-temporal statistics.
+- Metrics, all `measured` from detected events:
+  - cadence = 2 × 60 / mean stride time
+  - stride time and step time
+  - stance % per side (myogait keeps only cycles with a plausible 35–80% stance)
+  - step-time asymmetry = |L − R| / ((L + R) / 2) × 100, from alternating heel strikes; computed here because myogait's `step_time_si` actually compares stride times
+  - stride-time variability = CV of cycle durations, only with at least 4 cycles
+- Stride length, step width and walking speed are always `unavailable` ("single uncalibrated camera").
+- **No numbers are published when the data is doubtful:**
+  - fewer than 2 cycles → every timing metric `unavailable` with the reason
+  - myogait's `validate_events` finds any implausible event → every timing metric `unavailable`; switch this off with `GAIT_ANALYSIS_REQUIRE_VALID_EVENTS=false`
+  - unknown fps → every timing metric `unavailable`
+- New quality checks:
+  - `not_side_view`: camera deviation above 15°, using myogait's hip-width / femur-length method but computed in pixels. myogait's version uses normalised coordinates, which distort wide frames: it rated the oblique beach clip 14.8° (side view), while the pixel version gives 26°.
+  - `not_walking_across`: hip travel under 0.5 body heights.
+- `analyse(source, origin)` → `GaitResult`. It never raises for a bad recording: every metric comes back `unavailable` with the failed quality codes. `engine_versions` records gait_engine, mediapipe, myogait and the pose model. The CLI now prints the full `GaitResult`.
+- Regression fixture: `tests/fixtures/beach_walk_pose.npz` holds only the pose landmarks of the CC BY 3.0 beach clip, with attribution in `THIRD_PARTY_NOTICES.md`.
+
+**Verification**
+
+- **Independent cadence check**: on the real-person beach clip, myogait gives 75.5 steps/min. The dominant frequency of the left–right ankle separation (no event detection involved) gives 74.3 ± 3.4 steps/min, so they agree. This is a test (`test_cadence_agrees_with_independent_estimate`).
+- On the animated clip, myogait's events failed its own plausibility check (6 issues) and the two cadence estimates disagreed (131.5 vs 104.7). This is why implausible events now publish nothing.
+- Regression values locked on the fixture (myogait 0.9.1): cadence 75.5 steps/min, stride time 1.59 s, step time 0.798 s, stance 65.4 % (left) / 64.2 % (right), step-time asymmetry 14.0 %, stride-time variability 6.5 %, 20 cycles. These lock behaviour; they are **not** reference values for normal gait.
+
+| Clip | Camera deviation | Hip travel (body heights) | Quality result |
+| --- | --- | --- | --- |
+| Beach (CC BY 3.0, real person, oblique) | 26.3° | 1.03 | `not_side_view` |
+| Pexels 5632039 (real person, side-on, tracking camera, feet cut off) | 12.2° | 0.08 | `body_not_in_frame`, `not_walking_across` |
+| Treadmill (CC BY 4.0) | 23.6° | 0.22 | `body_not_in_frame`, `not_side_view`, `not_walking_across` |
+| Parkinson patient (CC BY 2.5) | 25.8° | 0.36 | `low_pose_coverage`, `not_side_view`, `not_walking_across` |
+| Animated mannequin | 15.0° | 0.13 | `not_side_view`, `not_walking_across` |
+
+New clip: "Side view of a professional walking on the streets", Pexels video 5632039, Pexels free licence, 12.2 MB, downloaded with the owner's approval. It is git-ignored.
+
+**Tests actually run** (Windows 11, Python 3.11.9): gait engine **66 tests, all passed** (226 s, including the 5 git-ignored clips); backend 10/10.
+
+**Not tested / limitations**
+
+- **No clip yet shows what the system is built for: a real person walking side-on past a fixed camera.** Every clip above correctly fails at least one check, so `analyse()` has not yet produced metrics end-to-end on a real recording. Only the measurement step was run on the beach landmarks directly, bypassing quality.
+- The side-view angle threshold (15°) is myogait's default. One real side-on view (Pexels, 12.2°) passes it. The 0.5 body-height travel threshold comes from physical reasoning and is not tuned.
+- No manual step count was done. The independent frequency check covers cadence only, not stance % or asymmetry.
+- myogait's `compute_angles` warns about uncalibrated ankle angles on clips that start mid-stride. Joint angles are not used for any published metric.

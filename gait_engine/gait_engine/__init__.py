@@ -2,8 +2,8 @@
 
 Milestone 1: data contract (`schemas`).
 Milestone 2: recording input, MediaPipe pose estimation and quality checks
-(`check_recording`). Gait measurement (via myogait) arrives in Milestone 3,
-behind `analyse()`.
+(`check_recording`).
+Milestone 3: gait measurements via myogait; `analyse()` returns a GaitResult.
 
 The pose and input modules need OpenCV/MediaPipe; they are imported lazily so
 `gait_engine.schemas` stays importable on its own (e.g. by the backend).
@@ -21,7 +21,7 @@ from .schemas import (  # noqa: F401
     QualityReport,
 )
 
-__version__ = "0.2.0"
+__version__ = "0.3.0"
 
 
 def check_recording(*args, **kwargs):
@@ -30,6 +30,7 @@ def check_recording(*args, **kwargs):
     return _check(*args, **kwargs)
 
 
-def analyse(*_args, **_kwargs):
-    """Analyse a recording and return a GaitResult (gait measurements: Milestone 3)."""
-    raise NotImplementedError("gait_engine.analyse is completed in Milestone 3; use check_recording for now")
+def analyse(*args, **kwargs):
+    """Input -> pose -> quality -> gait measurements -> GaitResult; see `pipeline.analyse`."""
+    from .pipeline import analyse as _analyse
+    return _analyse(*args, **kwargs)

@@ -1,8 +1,7 @@
-"""Recording check: input -> pose -> quality (Milestone 2).
+"""Recording analysis: input -> pose -> quality (M2) -> gait measurements (M3).
 
-`check_recording()` is the first half of `analyse()`. Milestone 3 adds the
-gait measurements on top of the `PoseSequence` it returns, only when
-`quality.passed` is true.
+`check_recording()` stops after the quality checks. `analyse()` adds the gait
+measurements, only when the recording passed them, and returns a GaitResult.
 """
 from __future__ import annotations
 
@@ -11,7 +10,7 @@ from dataclasses import dataclass
 from . import quality
 from .config import EngineConfig
 from .pose import PoseEstimator, PoseSequence
-from .schemas import QualityReport
+from .schemas import METRIC_UNITS, DataOrigin, GaitResult, Measurement, QualityReport
 from .video_input import FrameSource, InputError
 
 
@@ -38,3 +37,36 @@ def check_recording(open_source, config: EngineConfig | None = None) -> Recordin
     except InputError as err:
         return RecordingCheck(quality.from_input_error(err), None)
     return RecordingCheck(quality.assess(seq, config.quality), seq)
+
+
+def analyse(open_source, origin: DataOrigin, config: EngineConfig | None = None) -> GaitResult:
+    """Full analysis of one recording. Never raises for a bad recording: it comes
+    back with quality.passed = False and every metric UNAVAILABLE."""
+    from . import __version__
+    from .gait import measure
+
+    if not isinstance(origin, DataOrigin):
+        raise TypeError("origin must be a DataOrigin")
+    config = config or EngineConfig.from_env()
+    check = check_recording(open_source, config)
+    versions = {"gait_engine": __version__, **_library_versions()}
+    if check.pose is not None:
+        versions["pose_model"] = check.pose.model
+
+    if not check.quality.passed:
+        reason = "recording failed quality checks: " + ", ".join(i.code for i in check.quality.issues)
+        metrics = {name: Measurement.unavailable(unit, reason) for name, unit in METRIC_UNITS.items()}
+        return GaitResult(origin, check.quality, metrics, 0, versions)
+
+    m = measure(check.pose, config.gait)
+    return GaitResult(origin, check.quality, m.metrics, m.cycles_detected, versions, tuple(m.warnings))
+
+
+def _library_versions() -> dict[str, str]:
+    out = {}
+    for name in ("mediapipe", "myogait"):
+        try:
+            out[name] = __import__(name).__version__
+        except (ImportError, AttributeError):
+            pass
+    return out

@@ -13,7 +13,7 @@ PIR motion → ESP32-S3-CAM captures a JPEG burst → upload to Flask backend �
 | Folder | Contents | Status |
 | --- | --- | --- |
 | `backend/` | Flask REST API, config, tests | M1: app factory, health check, JSON envelope |
-| `gait_engine/` | Pose + gait analysis package | M1: data contract only |
+| `gait_engine/` | Pose + gait analysis package | M2: video/burst input, MediaPipe pose, quality checks |
 | `training/` | Random Forest training/evaluation on real labelled data | M4 |
 | `mobile/` | Flutter app for family members (from your UI prototype) | UI only, static data; wired to API in M6 |
 | `firmware/` | ESP32-S3-CAM Arduino sketch | Your MJPEG + PIR code; upload in M7 |
@@ -52,12 +52,31 @@ python -m pytest
 pip-audit -r requirements.txt
 ```
 
-## Gait engine contract tests
+## Gait engine
+
+Install its requirements and download the MediaPipe pose model once (about 31 MB, git-ignored):
 
 ```powershell
 cd papa_go_v2\gait_engine
+pip install -r requirements.txt
+python scripts\download_pose_model.py
+```
+
+Run the tests:
+
+```powershell
 python -m unittest discover -s tests -v
 ```
+
+Check a walking recording (prints the quality report as JSON; exit code 0 = passed, 1 = failed):
+
+```powershell
+python -m gait_engine path\to\clip.mp4
+python -m gait_engine path\to\frames_folder --fps 20
+python -m gait_engine path\to\clip.mp4 --pivot pose.json
+```
+
+To test with your own walking clips, put them in `gait_engine\tests\clips\`. Clips are git-ignored and never committed. Quality thresholds are engineering defaults in `gait_engine/config.py`, not clinical values. You can override them with environment variables such as `GAIT_QUALITY_MIN_FPS=12`.
 
 ## Mobile app
 

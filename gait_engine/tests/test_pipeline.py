@@ -16,7 +16,7 @@ from helpers import jpeg, write_video
 
 CONFIG = EngineConfig.from_env()
 HAVE_MODEL = Path(CONFIG.pose.model_path).is_file()
-CLIPS = sorted(p for p in (Path(__file__).parent / "clips").glob("*") if p.suffix.lower() in {".mp4", ".avi", ".mov"})
+CLIPS = sorted(p for p in (Path(__file__).parent / "clips").glob("*") if p.suffix.lower() in {".mp4", ".avi", ".mov", ".webm", ".ogv", ".mkv"})
 
 
 def codes(result):

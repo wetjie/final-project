@@ -81,9 +81,28 @@ The owner provided this clip from the old papa_go folder. It was copied into the
 - Speed: 30.7 s for 330 frames (10.7 frames/s) with the heavy model on this PC's CPU, including model loading.
 - Gap found: the quality checks do not test camera angle, so a front or three-quarter view passes. Add a side-view (sagittal) check in Milestone 3, because the gait-event detection relies on a side view.
 
-**Still not tested — needs real recordings**
+**Clip test: openly licensed real-person videos from Wikimedia Commons (18 Oct 2026)**
 
-- **Pose detection on a real person has not been tested.** Every recording so far is synthetic or animated. Record 2–3 clips of a real person walking past the camera, side view, and put them in `gait_engine/tests/clips/`. The animated clip cannot serve as walking data for Milestone 3: the view changes and the figure does not walk across the scene.
+The owner approved downloading three clips into the git-ignored `tests/clips/` folder. They are not redistributed. The sizes match those Commons lists. The test now also picks up `.webm`, `.ogv` and `.mkv` files.
+
+| Clip (Commons file) | Licence, author | Content | Result |
+| --- | --- | --- | --- |
+| `Walking in the sands.webm` | CC BY 3.0 | One person walking in shallow waves, seen from behind / three-quarter, 1280×720, 30 fps, 533 frames | **Passed**: pose in 533/533 frames, 1 person in every frame. Landmarks checked on 3 frames: on the person's joints. |
+| `Reflex-Control-of-Robotic-Gait-Using-Human-Walking-Data-pone.0109959.s005.ogv` | CC BY 4.0, Macleod C, Meng L, Conway B, Porr B (PLoS ONE) | Treadmill walking with EMG sensors; only waist-down visible; EMG plots on the left half; 640×360, 25 fps | **Passed — wrongly.** Pose in 79% of frames, but with the head and torso out of view many landmarks were placed off the body. See the defect below. |
+| `Effect-of-Rhythmic-Auditory-Stimulation-on-Gait-in-Parkinsonian-Patients-with-and-without-Freezing-pone.0009675.s001.ogv` | CC BY 2.5 (PLoS ONE) | Patient walking with an assistant, small in frame, caption overlays, 352×288, 25 fps | **Failed, correctly**: `low_pose_coverage` (26%). Two people were in view most of the time, but because detection mostly failed, `multiple_people` fired on only 2.6% of frames. |
+
+Full suite with all 4 clips: 49 tests, **all passed** (183 s). Speed with the heavy model on this PC's CPU: 12–14 frames/s at 640×360 and 1280×720 with a person in view.
+
+**This is the first real-person check, and it confirms pose detection on one clip (the beach clip).** That clip is outdoor, hand-held and not side-on, so it is not yet representative of the indoor fixed camera.
+
+**Defects found**
+
+1. **No check that the whole body is in frame.** On the treadmill clip, MediaPipe placed head and leg landmarks with high visibility even where no body part was visible, so the quality check passed. In 23% of that clip's pose frames a key landmark (nose, shoulders, hips or ankles) lay outside the image; the beach and animated clips had 0%. Proposed fix: a `body_not_in_frame` issue when that fraction exceeds a configurable engineering default.
+2. **No side-view check** (as noted above). Both the beach clip and the animated clip pass without being side-on.
+
+**Still needed**
+
+- Clips of a real person walking past a fixed indoor camera, side-on, whole body in view. Ideally record them with the ESP32-S3-CAM itself, so the thresholds can be tuned on its footage.
 - The `multiple_people` and `low_leg_visibility` rules were tested only on constructed pose data, not on video with real people.
 - Quality thresholds have not been tuned on footage from the ESP32-S3-CAM.
 - Processing speed on long recordings was not measured. On the synthetic clips, the heavy model on this PC's CPU took about 1–2 s per 80 VGA frames, including model loading. Those frames had no person in view, so frames with a person may take longer.

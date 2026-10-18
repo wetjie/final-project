@@ -77,7 +77,14 @@ python -m gait_engine path\to\frames_folder --fps 20
 python -m gait_engine path\to\clip.mp4 --origin simulated
 ```
 
-**How to record:** use a fixed camera beside the walking path, so the view is side-on. Keep the whole body in view, from head to feet, and walk 2–4 m across the picture. Walking towards the camera, on the spot, or with a moving camera fails the `not_side_view` / `not_walking_across` checks.
+**How to record.** Use a fixed camera, never hand-held, keep the whole body in view, and use good light with one person. Two placements are supported:
+
+| View | Camera | Walk | Method |
+| --- | --- | --- | --- |
+| **Side** | Beside the walking path, about 3 m away | 2–4 m across the picture | myogait's Zeni method (published; cadence cross-checked) |
+| **Front** (corridor) | At the end of a corridor, about waist height | Straight towards or away from the camera, at least 2 s of straight walking | **Experimental** still-foot detector (`frontal.py`). Checked only on simulated walkers so far; every value carries the note "experimental, not yet validated" |
+
+Walking on the spot, diagonally, or with a moving camera fails with `unsupported_view`. In a front-view recording, frames where the person is too close to fit in the picture are left out of the analysis automatically.
 
 Only timing metrics are measured: cadence, stride and step time, stance %, step-time asymmetry and stride-time variability. Stride length, step width and walking speed are always `unavailable`, because one uncalibrated camera cannot measure metres.
 

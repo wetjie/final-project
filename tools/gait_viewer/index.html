@@ -199,8 +199,7 @@ const ISSUE_ZH = {
   multiple_people: "画面中有多于一人。",
   low_leg_visibility: "腿和脚看不清楚，请让全身入镜。",
   body_not_in_frame: "身体有部分在画面外（头、肩、髋或脚），请让全身入镜。",
-  not_side_view: "不是侧面拍摄：请把摄像头放在走路路线的侧面。",
-  not_walking_across: "人没有横向走过画面（例如朝摄像头走、原地走或摄像头跟拍）。",
+  unsupported_view: "没有找到支持的走路方向：请从摄像头前横向走过（侧面），或在走廊里朝摄像头/背向摄像头直线走（正面），全身入镜。",
 };
 // MediaPipe pose connections; side: 0 = centre, 1 = left, 2 = right
 const BONES = [
@@ -294,15 +293,18 @@ function renderQuality(json) {
   badge.className = "badge " + (q.passed ? "ok" : "bad");
   $("issues").innerHTML = q.issues.map(i =>
     `<li><code>${esc(i.code)}</code> ${esc(ISSUE_ZH[i.code] || "")}<div class="note">${esc(i.message)}</div></li>`).join("");
-  const sv = json.side_view;
+  const sv = json.view;
+  const VIEW_ZH = { side: "侧面（横向走过）", front: "正面（走廊，朝向/背向摄像头）· 实验性" };
   const rows = [
     ["帧数", q.frames_total],
     ["检测到人的帧", `${q.frames_with_pose}（${(q.pose_coverage * 100).toFixed(0)}%）`],
     ["帧率", q.fps ? `${q.fps} fps` : "未知"],
     ["时长", q.duration_s != null ? `${q.duration_s} s` : "未知"],
     ["平均可见度", q.mean_landmark_visibility ?? "—"],
-    ["侧面角度偏差", sv ? `${sv.deviation_deg}°（≤ 15° 为侧面）` : "—"],
-    ["横向移动", sv ? `${sv.travel_body_heights} 个身高（≥ 0.5）` : "—"],
+    ["拍摄视角", sv && sv.view ? VIEW_ZH[sv.view] : "不支持 / 未知"],
+    ["侧面角度偏差", sv ? `${sv.deviation_deg}°（侧面需 ≤ 15°）` : "—"],
+    ["横向移动", sv ? `${sv.travel_body_heights} 个身高（侧面需 ≥ 0.5）` : "—"],
+    ["正面直线行走", sv ? `${sv.front_walk_s} s（正面需 ≥ 2 s）` : "—"],
   ];
   $("qualityStats").innerHTML = rows.map(([k, v]) => `<dt>${k}</dt><dd>${esc(String(v))}</dd>`).join("");
 }
@@ -313,7 +315,7 @@ function renderMetrics(tbody, metrics) {
     const value = m.value == null ? "—" : `${fmt(m.value)} ${esc(m.unit)}`;
     const note = m.note ? `<div class="note">${esc(m.note)}</div>` : "";
     return `<tr><td>${METRICS[k]}${note}</td><td class="num">${value}</td>`
-         + `<td><span class="chip ${m.status}">${STATUS[m.status] || m.status}</span></td></tr>`;
+         + `<td><span class="chip ${experimental(m) ? "estimated" : m.status}">${STATUS[m.status] || m.status}${experimental(m) ? "（实验性）" : ""}</span></td></tr>`;
   }).join("");
 }
 
@@ -453,6 +455,7 @@ $("delete").addEventListener("click", async () => {
   $("deleteMsg").textContent = "视频已从临时文件夹删除（页面上的数据仍保留，直到刷新）。";
 });
 
+function experimental(m) { return m.status === "measured" && (m.note || "").includes("experimental"); }
 function getVar(name) { return getComputedStyle(document.documentElement).getPropertyValue(name).trim(); }
 function fmt(v) { return Math.abs(v) >= 100 ? v.toFixed(1) : Math.abs(v) >= 10 ? v.toFixed(1) : v.toFixed(3).replace(/0+$/, "").replace(/\.$/, ""); }
 function esc(s) { return String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])); }

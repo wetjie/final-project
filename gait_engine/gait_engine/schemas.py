@@ -15,7 +15,7 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass, field
 from enum import Enum
 
-ENGINE_SCHEMA_VERSION = "1"
+ENGINE_SCHEMA_VERSION = "2"   # 2: QualityReport.view (side / front)
 
 DISCLAIMER = (
     "Prototype for abnormal-gait awareness only. It does not diagnose, predict "
@@ -83,8 +83,11 @@ class QualityReport:
     duration_s: float | None
     mean_landmark_visibility: float | None
     issues: tuple[QualityIssue, ...] = ()
+    view: str | None = None    # "side" | "front": which measurement method applies
 
     def __post_init__(self):
+        if self.view not in (None, "side", "front"):
+            raise ValueError("view must be 'side', 'front' or None")
         if self.frames_with_pose > self.frames_total:
             raise ValueError("frames_with_pose cannot exceed frames_total")
         if not self.passed and not self.issues:

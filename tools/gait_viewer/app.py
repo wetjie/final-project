@@ -30,9 +30,8 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "gait_engine"))
 
 from gait_engine.config import EngineConfig  # noqa: E402
-from gait_engine.gait import measure  # noqa: E402
-from gait_engine.pipeline import analyse_detailed  # noqa: E402
-from gait_engine.quality import side_view_measures  # noqa: E402
+from gait_engine.pipeline import analyse_detailed, measure_for_view  # noqa: E402
+from gait_engine.views import assess_view  # noqa: E402
 from gait_engine.schemas import DataOrigin  # noqa: E402
 from gait_engine.video_input import open_video  # noqa: E402
 
@@ -81,7 +80,7 @@ def api_analyse():
         diagnostic_metrics = None
         if diagnostic and measurement is None and seq is not None and any(f.has_pose for f in seq.frames):
             # Developer view only: measurements of a recording that FAILED quality checks.
-            measurement = measure(seq, CONFIG.gait)
+            measurement = measure_for_view(seq, detail.result.quality.view, CONFIG)
             diagnostic_metrics = {k: _measurement(v) for k, v in measurement.metrics.items()}
             diagnostic_metrics["_cycles"] = measurement.cycles_detected
             diagnostic_metrics["_warnings"] = measurement.warnings
@@ -94,15 +93,22 @@ def api_analyse():
         "video_url": f"/video/{video_id}{suffix}",
         "result": detail.result.to_dict(),
         "diagnostic_metrics": diagnostic_metrics,
-        "side_view": None,
+        "view": None,
         "pose": None,
         "events": None,
     }
     if seq is not None:
         posed = [f.landmarks for f in seq.frames if f.has_pose]
         if posed:
-            deviation, travel = side_view_measures(seq, np.stack(posed))
-            payload["side_view"] = {"deviation_deg": round(deviation, 1), "travel_body_heights": round(travel, 2)}
+            v = assess_view(seq, np.stack(posed), CONFIG.quality)
+            payload["view"] = {
+                "view": v.view,
+                "deviation_deg": round(v.side_deviation_deg, 1),
+                "travel_body_heights": round(v.side_travel_body_heights, 2),
+                "front_walk_s": round(v.front_walk_s, 1),
+                "segments": [[seq.frames[g.start].timestamp_ms / 1000, seq.frames[g.end - 1].timestamp_ms / 1000,
+                              g.direction] for g in v.segments],
+            }
         payload["pose"] = {
             "fps": seq.source.fps,
             "width": seq.source.width,
@@ -116,7 +122,8 @@ def api_analyse():
         if measurement is not None and measurement.events:
             times = [f.timestamp_ms / 1000 for f in seq.frames]
             payload["events"] = {
-                key: [times[e["frame"]] for e in measurement.events.get(key, []) if 0 <= e["frame"] < len(times)]
+                key: [e.get("time", times[e["frame"]]) for e in measurement.events.get(key, [])
+                      if 0 <= e["frame"] < len(times)]
                 for key in ("left_hs", "right_hs", "left_to", "right_to")
             }
     return jsonify(payload)

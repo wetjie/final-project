@@ -1,0 +1,135 @@
+"""Which way was the person filmed? Side view, front view, or neither.
+
+- SIDE  the person walks across the picture, seen side-on (camera beside the
+        walking path). Measured with myogait's validated Zeni method.
+- FRONT the person walks straight towards or away from the camera (camera at
+        the end of a corridor). Measured with the experimental front-view
+        detector in `frontal.py`.
+
+Front-view walking is found as stretches where the body's size in the image
+changes steadily (approaching = growing, receding = shrinking). Turns and
+standing still are left out. Frames where part of the body is outside the
+picture are left out too, because a person walking up to the camera always
+ends up too close to it.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+import numpy as np
+from scipy.signal import butter, filtfilt
+
+from .config import QualityThresholds
+from .pose import FRAME_CHECK_LANDMARKS, X, Y, PoseSequence
+
+SIDE = "side"
+FRONT = "front"
+
+
+@dataclass(frozen=True)
+class WalkSegment:
+    start: int          # frame index, inclusive
+    end: int            # frame index, exclusive
+    direction: str      # "towards" | "away"
+
+
+@dataclass
+class ViewAssessment:
+    view: str | None                    # SIDE, FRONT or None (unsupported)
+    side_deviation_deg: float
+    side_travel_body_heights: float
+    front_walk_s: float                 # total front-view walking time found
+    segments: list[WalkSegment] = field(default_factory=list)   # front-view walking stretches
+
+
+def in_frame_mask(seq: PoseSequence) -> np.ndarray:
+    """Frames with a pose whose nose, shoulders, hips and ankles are all inside the image."""
+    mask = np.zeros(len(seq.frames), bool)
+    for i, f in enumerate(seq.frames):
+        if f.landmarks is not None:
+            xy = f.landmarks[list(FRAME_CHECK_LANDMARKS)][:, [X, Y]]
+            mask[i] = bool(((xy >= 0) & (xy <= 1)).all())
+    return mask
+
+
+def side_view_measures(seq: PoseSequence, stacked: np.ndarray) -> tuple[float, float]:
+    """(camera deviation from a pure side view in degrees, hip travel across the frame in body heights).
+
+    Deviation uses the hip-width / femur-length ratio of myogait's
+    detect_sagittal_alignment (in a side view the hips overlap), computed here
+    in pixels so a wide or tall frame does not distort the ratio.
+    """
+    w, h = seq.source.width or 1, seq.source.height or 1
+    px = stacked[:, :, [X, Y]] * [w, h]
+    hip_width = np.linalg.norm(px[:, 23] - px[:, 24], axis=1)
+    femur = (np.linalg.norm(px[:, 23] - px[:, 25], axis=1) + np.linalg.norm(px[:, 24] - px[:, 26], axis=1)) / 2
+    ok = femur > 1e-6
+    ratio = float(np.mean(hip_width[ok] / femur[ok])) if ok.any() else 0.0
+    deviation = float(np.degrees(np.arcsin(min(ratio, 1.0))))
+    hip_x = px[:, [23, 24], 0].mean(axis=1)
+    travel = float(np.percentile(hip_x, 95) - np.percentile(hip_x, 5))
+    feet_y = stacked[:, [27, 28], Y].max(axis=1)
+    body_h = float(np.median(feet_y - stacked[:, 0, Y])) * h   # nose to lower ankle
+    return deviation, (travel / body_h if body_h > 0 else 0.0)
+
+
+def torso_lengths(seq: PoseSequence) -> np.ndarray:
+    """Shoulder-midpoint to hip-midpoint distance in pixels per frame (NaN without pose).
+
+    Used as the scale for front-view walking: unlike full height it does not
+    depend on the feet being in view.
+    """
+    w, h = seq.source.width or 1, seq.source.height or 1
+    out = np.full(len(seq.frames), np.nan)
+    for i, f in enumerate(seq.frames):
+        if f.landmarks is not None:
+            px = f.landmarks[:, [X, Y]] * [w, h]
+            out[i] = np.linalg.norm(px[[11, 12]].mean(0) - px[[23, 24]].mean(0))
+    return out
+
+
+def front_segments(seq: PoseSequence, t: QualityThresholds) -> list[WalkSegment]:
+    fps = seq.source.fps
+    if not fps:
+        return []
+    usable = in_frame_mask(seq)
+    torso = torso_lengths(seq)
+    usable &= torso > 0
+    b, a = butter(2, min(t.front_size_filter_hz / (fps / 2), 0.99))
+    segments = []
+    for s, e in runs(usable):
+        if (e - s) / fps < t.front_min_segment_s or e - s <= 3 * max(len(a), len(b)):
+            continue
+        log_size = filtfilt(b, a, np.log(torso[s:e]))
+        rate = np.gradient(log_size) * fps          # relative size change per second
+        for s2, e2 in runs(np.abs(rate) > t.front_min_size_change_per_s):
+            if (e2 - s2) / fps >= t.front_min_segment_s:
+                direction = "towards" if rate[s2:e2].mean() > 0 else "away"
+                segments.append(WalkSegment(s + s2, s + e2, direction))
+    return segments
+
+
+def assess_view(seq: PoseSequence, stacked: np.ndarray, t: QualityThresholds) -> ViewAssessment:
+    deviation, travel = side_view_measures(seq, stacked)
+    segments = front_segments(seq, t)
+    fps = seq.source.fps or 1.0
+    front_s = sum(s.end - s.start for s in segments) / fps
+    if deviation <= t.max_side_view_deviation_deg and travel >= t.min_walk_travel_body_heights:
+        view = SIDE
+    elif front_s >= t.min_front_walk_s:
+        view = FRONT
+    else:
+        view = None
+    return ViewAssessment(view, deviation, travel, front_s, segments if view == FRONT else [])
+
+
+def runs(mask) -> list[tuple[int, int]]:
+    """[start, end) index pairs of consecutive True values."""
+    out, start = [], None
+    for i, m in enumerate(list(mask) + [False]):
+        if m and start is None:
+            start = i
+        elif not m and start is not None:
+            out.append((start, i))
+            start = None
+    return out

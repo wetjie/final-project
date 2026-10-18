@@ -48,6 +48,11 @@ class QualityThresholds:
     # Side view (Milestone 3). Not tuned: no real side-on clip from a fixed camera was available.
     max_side_view_deviation_deg: float = 15.0   # myogait.detect_sagittal_alignment's own default
     min_walk_travel_body_heights: float = 0.5   # hip travel across the frame; crossing 2-4 m is ~1-2 body heights
+    # Front view (walking towards / away from the camera). Set on one corridor clip; not tuned.
+    min_front_walk_s: float = 2.0               # total straight walking needed, all stretches together
+    front_min_segment_s: float = 1.0            # shortest straight stretch that counts (~2 steps)
+    front_min_size_change_per_s: float = 0.08   # body size must change >= 8 %/s to count as walking in depth
+    front_size_filter_hz: float = 1.0           # smoothing of the body-size signal (removes the step bounce)
 
 
 @dataclass(frozen=True)
@@ -57,6 +62,14 @@ class GaitSettings:
     min_cycles_for_variability: int = 4  # a CV from fewer strides is not meaningful
     min_steps_per_side: int = 2          # steps per side needed for step-time asymmetry
     require_valid_events: bool = True    # publish no timing metric when myogait.validate_events finds any issue
+    # Front-view detector (experimental): a planted foot stands still in the image.
+    front_foot_filter_hz: float = 6.0    # low-pass on foot positions (myogait uses 6 Hz for events too)
+    front_stance_speed_fraction: float = 0.3  # stance = foot slower than 30 % of its 90th-percentile speed
+    front_min_stance_s: float = 0.15     # shorter still periods are noise
+    min_cycle_s: float = 0.4             # same plausible cycle range as myogait
+    max_cycle_s: float = 2.5
+    min_stance_pct: float = 35.0         # cycles outside this stance range are dropped, as in myogait
+    max_stance_pct: float = 80.0
 
 
 @dataclass(frozen=True)

@@ -27,6 +27,8 @@ training/models/
 *.avi
 *.mov
 gait_engine/models/*.task
+gait_engine/tests/clips/*
+!gait_engine/tests/clips/README.md
 
 # Flutter
 mobile/.dart_tool/

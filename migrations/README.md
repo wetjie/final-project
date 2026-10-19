@@ -4,6 +4,7 @@ Alembic migrations managed by Flask-Migrate. The migration folder is configured 
 
 | Revision | Content |
 | --- | --- |
+| `8b7f6874af26` | Milestone 7: `devices.firmware_version`, `devices.last_heartbeat`, `gait_videos.frame_count` |
 | `4004da119483` | Initial schema (Milestone 5): accounts, refresh_tokens, family_members, settings, elderly_users, family_elderly, devices, monitoring_sessions, gait_videos, gait_analyses, gait_metrics, assessments, notifications |
 
 ```
@@ -14,4 +15,4 @@ flask --app wsgi db migrate -m "describe change"  # after changing app/models.py
 
 On Windows, if `db migrate` fails with `Template uri "../migrations/script.py.mako" is invalid`, pass the folder as an absolute path: `-d C:/…/papa_go_v2/migrations`.
 
-`tests/test_persistence.py::test_migration_matches_models` runs `db upgrade` on an empty database and checks that it creates exactly the tables the models define.
+`tests/test_persistence.py::test_migration_matches_models` runs `db upgrade` on an empty database and checks that it creates exactly the tables and columns the models define.

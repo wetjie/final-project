@@ -1,4 +1,4 @@
-# Papa Go v2 API (Milestone 5)
+# Papa Go v2 API (Milestones 5 and 7)
 
 Base URL: `http://127.0.0.1:5000/api/v1` (local). The full machine-readable description is at `/api/v1/openapi.json`, with a copy in `docs/openapi.json`.
 
@@ -39,6 +39,7 @@ Passwords are stored as scrypt hashes, refresh tokens and device keys as SHA-256
 | POST | `/recordings/{id}/retry` | Retry a failed analysis (only while the video is still stored) |
 | GET | `/elderly/{id}/trends?metric=&days=` | Per-walk values and daily pooled values |
 | GET | `/notifications`; POST `/notifications/{id}/read` | Notifications (created from Milestone 8) |
+| POST | `/device/heartbeat`, `/device/sessions`, `/device/sessions/{id}/frames?index=N`, `/device/sessions/{id}/finish` | **Camera only**, with the `X-Device-Key` header (see below) |
 
 ## Recording lifecycle
 
@@ -53,7 +54,27 @@ GET /recordings/{id}           ->  status "processing" -> "done" | "failed"
 - A recording that fails the quality checks is still **done**, with `quality.passed = false` and every metric `unavailable`. The video was readable; it just wasn't usable.
 - If the server stops mid-analysis, unfinished recordings are queued again at the next start (up to 3 attempts).
 - **Privacy**: the video file is deleted as soon as analysis finishes (`FRAME_RETENTION_HOURS=0`, the default), whatever the outcome. With a value above 0 it's kept that many hours, which allows retries, and then purged.
-- `origin` is `local_video` (default) or `simulated`. Camera uploads (`device`) arrive in Milestone 7.
+- Family uploads use `origin` `local_video` (default) or `simulated`. Camera uploads are `device`, or `simulated` from a mock device.
+
+## Camera protocol (Milestone 7)
+
+The camera authenticates with `X-Device-Key: <device_key>`. That's the key returned once by `POST /elderly/{id}/devices`; only its SHA-256 hash is stored. Every authenticated call updates the device's `last_seen_at`.
+
+| Step | Request | Notes |
+| --- | --- | --- |
+| Heartbeat | `POST /device/heartbeat` JSON `{firmware_version, uptime_s, rssi_dbm, free_heap, free_psram, last_burst_frames, last_burst_fps, temperature_c}` (all optional) | Stored as `last_heartbeat` on the device |
+| PIR fired | `POST /device/sessions` `{"motion_detected": true}` → `201 {session_id, chunk_max_frames: 60, frame_max_bytes, session_max_frames: 1800}` | Creates a recording with status `receiving` |
+| Frames | `POST /device/sessions/{id}/frames?index=N`, body `application/octet-stream` in **PGB1** format | Sending the same `index` again replaces that chunk, so retries are safe |
+| Done | `POST /device/sessions/{id}/finish` `{"frames": total}` → `202`, then analysis | Fails with 422 if the frame count doesn't match or timestamps aren't increasing |
+
+**PGB1 chunk**: the 4 bytes `PGB1`, then for each frame `uint32 LE timestamp_ms` (since the burst started), `uint32 LE length`, and the JPEG bytes. Frames keep their real capture times, so the analysed frame rate is the one actually achieved.
+
+**Device status** (`GET /elderly/{id}/devices`) is computed only from real contact:
+- `never_seen`: no call yet
+- `online`: in contact within `DEVICE_OFFLINE_AFTER_S` (default 180 s, i.e. three missed 60 s heartbeats)
+- `offline`: otherwise
+
+A session still `receiving` after `DEVICE_SESSION_TIMEOUT_MIN` (default 10) becomes `failed` / `upload_incomplete`, and its frames are deleted.
 
 ## Assessment
 

@@ -43,3 +43,7 @@ mobile/*.iml
 .idea/
 .DS_Store
 Thumbs.db
+
+# PlatformIO build output
+firmware/**/.pio/
+firmware/**/.vscode/

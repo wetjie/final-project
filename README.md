@@ -16,9 +16,9 @@ PIR motion → ESP32-S3-CAM captures a JPEG burst → upload to Flask backend �
 | `gait_engine/` | Pose + gait analysis package | M3: input, pose, quality checks, gait timing metrics (`analyse()`) |
 | `training/` | Random Forest training/evaluation on real labelled data | M4 |
 | `mobile/` | Flutter app for family members (from your UI prototype) | UI only, static data; wired to API in M6 |
-| `firmware/` | ESP32-S3-CAM Arduino sketch | Your MJPEG + PIR code; upload in M7 |
+| `firmware/` | ESP32-S3-CAM firmware (PlatformIO) | M7: PIR-triggered bursts, chunked upload, heartbeat, measured fps; compiled, not yet run on the board |
 | `tools/gait_viewer/` | Local developer page: upload a video, see skeleton, quality checks, metrics, gait events | Dev tool (after M3) |
-| `tools/mock_device/` | Simulated camera for development | M7 |
+| `tools/mock_device/` | Simulated camera (same protocol as the firmware) | M7: data labelled simulated |
 | `migrations/` | Alembic migrations | M5: initial schema (12 tables) |
 | `deploy/azure/` | Azure configuration | M10 |
 | `docs/` | Architecture, milestones, licence audit | Ongoing |
@@ -40,7 +40,8 @@ py -3.12 -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install --upgrade pip
 pip install -r requirements-dev.txt
-pip install -r ..\gait_engineequirements.txt
+pip install -r ..\gait_engine
+equirements.txt
 copy .env.example .env
 python -c "import secrets; print(secrets.token_urlsafe(48))"   # paste into SECRET_KEY in .env
 flask --app wsgi db upgrade        # creates / updates the database (SQLite in backend\instance\)
@@ -130,7 +131,9 @@ The screens still show built-in sample data; they are connected to the backend i
 
 ## Firmware
 
-See [`firmware/README.md`](firmware/README.md). Copy `secrets.h.example` to `secrets.h` before building.
+PlatformIO project in `firmware/papa_go_cam`. See `firmware/README.md` for setup (device key, `secrets.h`, PC address) and the `pio run` / `pio run -t upload` commands. The board needs to reach the backend, so start Flask with `--host 0.0.0.0`.
+
+To run without hardware, use the mock device (`tools/mock_device/README.md`). Its recordings are labelled simulated.
 
 ## Configuration
 

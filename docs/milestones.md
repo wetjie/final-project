@@ -6,9 +6,9 @@
 | 2 | Video/frame input, pose estimation, landmark quality checks | Done (merged in PR #1) |
 | 3 | Step detection, cadence and supported gait measurements | In review (no real side-view walk across a fixed camera yet) |
 | 4 | Random Forest training and evaluation on real labelled data | Not started |
-| 5 | Flask API, authentication, database, persistent records | In review |
+| 5 | Flask API, authentication, database, persistent records | Done (merged in PR #5) |
 | 6 | Flutter app connected to the backend | Not started |
-| 7 | PIR, ESP32-S3-CAM uploads, device status, mock device | Not started |
+| 7 | PIR, ESP32-S3-CAM uploads, device status, mock device | In review (firmware compiled, not yet run on the board) |
 | 8 | Event notifications, deduplication, failure recovery | Not started |
 | 9 | End-to-end tests and fixes | Not started |
 | 10 | Azure deployment configuration and documentation | Not started |
@@ -264,3 +264,32 @@ Contract: schema version 3.
 - Device uploads (frame bursts with `X-Device-Key`), heartbeats and real device status come in Milestone 7. Notifications are created in Milestone 8.
 - No rate limiting on login yet; no account deletion endpoint yet.
 - The background worker is a single in-process thread, which suits a single-instance prototype. Scaling out would need a real job queue.
+
+## Milestone 7 — results (19 Oct 2026)
+
+**Done**
+
+- **Camera protocol** (backend, `X-Device-Key`): heartbeat; open session; frame chunks in the **PGB1** binary format (re-sending an index replaces that chunk); finish, which checks the frame count and that timestamps increase. Sessions that never finish become `failed` / `upload_incomplete` after 10 min, and their frames are deleted. Camera bursts go through the gait engine via `open_frame_burst`, so the frame rate comes from real capture times.
+- **Device status from real contact only**: `never_seen`, `online` (contact within 180 s) or `offline`, plus the last heartbeat (firmware, RSSI, heap/PSRAM, temperature, last burst frames and **measured fps**). Migration `8b7f6874af26`.
+- **Firmware** moved to **PlatformIO** using the owner's `platformio.ini` from `PIR_Test`:
+  - same pin map, camera tuning and PIR pin
+  - PIR debounce (200 ms), burst capture into PSRAM at full camera speed, stopped 1.5 s after the PIR goes LOW (max 10 s / 4 MB)
+  - upload **after** capture in chunks of 20 frames with 3 retries; 20 s cooldown
+  - heartbeat every 60 s; Wi-Fi with a timeout and reconnection
+  - the original MJPEG preview kept as an option (`ENABLE_PREVIEW`)
+  - Wi-Fi details, server address and device key in a git-ignored `include/secrets.h`
+- **Mock device** (`tools/mock_device/mock_device.py`): same protocol; resamples a video to the camera's rate and VGA width; retries with back-off; recordings from devices registered as simulated are labelled `simulated`.
+- Fixed while testing: the chunk endpoint read the request body twice (the second read was empty), and `load_engine()` could pick up the outer `gait_engine/` folder as an empty namespace package when run from the repository root.
+
+**Tests actually run** (Windows, Python 3.11.9)
+
+- Backend **47/47** (11 new): the device protocol (key required, real status online/offline, full burst → analysis, simulated labelling, chunk retry, frame-count and timestamp checks, malformed chunks, sessions bound to their device, expiry of unfinished uploads), a 4-chunk burst through the **real** MediaPipe engine (analysed at 20.0 fps), and a migration test that now compares every table's **columns**. `pip-audit`: no known vulnerabilities.
+- Mock device 2/2 against a real HTTP server; gait viewer 4/4.
+- **Firmware compiled** with PlatformIO 6.2: RAM 15.2%, flash 28.0% (28.9% with the preview); no warnings from `src/main.cpp`.
+- **Live run on the running server with the mock device**: the device went `never_seen` → `online`; the beach clip went up as 355 frames in 18 chunks in 5.8 s, was analysed in 66 s at 20.0 fps and labelled `simulated`, and the frames were deleted afterwards. The test account was removed.
+
+**Not tested — needs the board**
+
+- **The firmware has not been flashed or run.** PIR triggering, the real burst frame rate, upload over Wi-Fi, heartbeats and heat under burst load are all untested on hardware.
+- Camera orientation: `vflip = 1, hmirror = 0` may mirror the picture left–right if the camera is upside down, which would swap the LEFT/RIGHT labels. Check it in the preview.
+- HTTPS (needed for Azure) is not in the firmware yet; that's Milestone 10.

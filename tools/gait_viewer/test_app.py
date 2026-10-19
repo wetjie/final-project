@@ -1,4 +1,5 @@
 """Gait viewer server tests. Run from papa_go_v2/:  python -m pytest tools/gait_viewer"""
+import importlib.util
 import io
 import sys
 import tempfile
@@ -8,8 +9,10 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-sys.path.insert(0, str(Path(__file__).parent))
-import app as viewer  # noqa: E402
+# Loaded by file path under its own name: "app" would clash with the backend's app package.
+_spec = importlib.util.spec_from_file_location("gait_viewer_app", Path(__file__).parent / "app.py")
+viewer = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(viewer)
 
 
 def dark_video_bytes(frames=60, fps=20) -> bytes:

@@ -27,3 +27,11 @@ def health():
         },
         status=200 if status == "ok" else 503,
     )
+
+
+@api_v1.get("/openapi.json")
+def openapi():
+    from flask import jsonify
+
+    from ..openapi import spec
+    return jsonify(spec())

@@ -37,4 +37,15 @@ def create_app(overrides: dict | None = None) -> Flask:
 
     register_error_handlers(app)
     app.register_blueprint(api_v1)
+
+    from . import models  # noqa: F401  (register tables with SQLAlchemy / Alembic)
+    if app.config["ANALYSIS_MODE"] == "thread" and not app.config["TESTING"]:
+        from .analysis import start_worker
+        from sqlalchemy import inspect
+        with app.app_context():
+            ready = inspect(db.engine).has_table("monitoring_sessions")
+        if ready:
+            start_worker(app)
+        else:
+            app.logger.warning("Database tables missing: run `flask --app wsgi db upgrade`. Analysis worker not started.")
     return app

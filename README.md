@@ -12,14 +12,14 @@ PIR motion → ESP32-S3-CAM captures a JPEG burst → upload to Flask backend �
 
 | Folder | Contents | Status |
 | --- | --- | --- |
-| `backend/` | Flask REST API, config, tests | M1: app factory, health check, JSON envelope |
+| `backend/` | Flask REST API, database, auth, background analysis | M5: accounts, elderly profiles, devices, upload → analysis → stored results, trends |
 | `gait_engine/` | Pose + gait analysis package | M3: input, pose, quality checks, gait timing metrics (`analyse()`) |
 | `training/` | Random Forest training/evaluation on real labelled data | M4 |
 | `mobile/` | Flutter app for family members (from your UI prototype) | UI only, static data; wired to API in M6 |
 | `firmware/` | ESP32-S3-CAM Arduino sketch | Your MJPEG + PIR code; upload in M7 |
 | `tools/gait_viewer/` | Local developer page: upload a video, see skeleton, quality checks, metrics, gait events | Dev tool (after M3) |
 | `tools/mock_device/` | Simulated camera for development | M7 |
-| `migrations/` | Alembic migrations | M5 |
+| `migrations/` | Alembic migrations | M5: initial schema (12 tables) |
 | `deploy/azure/` | Azure configuration | M10 |
 | `docs/` | Architecture, milestones, licence audit | Ongoing |
 
@@ -32,23 +32,31 @@ PIR motion → ESP32-S3-CAM captures a JPEG burst → upload to Flask backend �
 
 ## Backend — first run (PowerShell)
 
+The backend analyses uploads with the gait engine, so it needs the gait engine's requirements and pose model too (see [Gait engine](#gait-engine)).
+
 ```powershell
-cd papa_go_v2\backend
+cd papa_go_v2ackend
 py -3.12 -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install --upgrade pip
 pip install -r requirements-dev.txt
+pip install -r ..\gait_engineequirements.txt
 copy .env.example .env
 python -c "import secrets; print(secrets.token_urlsafe(48))"   # paste into SECRET_KEY in .env
-flask --app wsgi run --debug
+flask --app wsgi db upgrade        # creates / updates the database (SQLite in backend\instance\)
+flask --app wsgi run --port 5000
 ```
 
-Check it: open <http://127.0.0.1:5000/api/v1/health> — expect `"status": "ok"` and `"database": "ok"`.
+Check it:
+- <http://127.0.0.1:5000/api/v1/health> should show `"status": "ok"` and `"database": "ok"`.
+- The API description is at <http://127.0.0.1:5000/api/v1/openapi.json>, and the guide is in `docs/api.md`.
+
+Uploads are analysed by a background worker. The upload returns at once with `202` and `status: queued`; poll `GET /api/v1/recordings/<id>` until the status is `done` or `failed`. Videos are deleted as soon as analysis finishes (`FRAME_RETENTION_HOURS=0`).
 
 Run the tests:
 
 ```powershell
-cd papa_go_v2\backend
+cd papa_go_v2ackend
 python -m pytest
 pip-audit -r requirements.txt
 ```

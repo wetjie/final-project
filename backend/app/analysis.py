@@ -1,0 +1,197 @@
+"""Analysis jobs: uploaded recording -> gait engine -> stored results.
+
+- ANALYSIS_MODE=thread (default): one background worker thread processes the
+  queue, so uploads return immediately (202). The pose model is CPU-heavy, so
+  one job runs at a time.
+- ANALYSIS_MODE=sync: processed inside the request (tests, debugging).
+- Failure recovery: at start-up, sessions left "queued" or "processing" (e.g.
+  the server stopped mid-analysis) are queued again, up to MAX_ATTEMPTS.
+- Privacy: the video file is deleted as soon as analysis finishes when
+  FRAME_RETENTION_HOURS=0 (default); otherwise it is purged after that many hours.
+"""
+from __future__ import annotations
+
+import logging
+import os
+import queue
+import sys
+import threading
+from datetime import timedelta
+from pathlib import Path
+
+from flask import Flask, current_app
+
+from .extensions import db
+from .models import Assessment, GaitAnalysis, GaitMetric, GaitVideo, MonitoringSession, utcnow
+
+log = logging.getLogger(__name__)
+MAX_ATTEMPTS = 3
+ALLOWED_VIDEO_SUFFIXES = {".mp4", ".mov", ".avi", ".webm", ".mkv"}
+NO_RULES_REASON = "assessment rules are not configured yet (Milestone 8); measurements only"
+
+_queue: "queue.Queue[str]" = queue.Queue()
+_worker: threading.Thread | None = None
+
+
+def load_engine():
+    """Import gait_engine from the repository (it is not pip-installed)."""
+    try:
+        import gait_engine  # noqa: F401
+    except ImportError:
+        sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "gait_engine"))
+    import gait_engine
+    return gait_engine
+
+
+def default_analyzer(path: str, origin: str):
+    """Real analysis with the gait engine. Returns (GaitResult, video info dict)."""
+    load_engine()
+    from gait_engine.pipeline import analyse
+    from gait_engine.schemas import DataOrigin
+    from gait_engine.video_input import InputError, open_video
+
+    info = {}
+    try:
+        src_info = open_video(path).info
+        info = {"width": src_info.width, "height": src_info.height, "duration_s": src_info.duration_s}
+    except InputError:
+        pass   # analyse() reports it as a failed quality check
+    return analyse(lambda: open_video(path), DataOrigin(origin)), info
+
+
+def submit(app: Flask, session_id: str) -> None:
+    if app.config["ANALYSIS_MODE"] == "sync":
+        process(app, session_id)
+    else:
+        _queue.put(session_id)
+
+
+def requeue_unfinished(app: Flask) -> list[str]:
+    """Sessions left queued/processing (server stopped mid-way) go back to "queued"."""
+    with app.app_context():
+        pending = MonitoringSession.query.filter(MonitoringSession.status.in_(("queued", "processing")))             .order_by(MonitoringSession.created_at).all()
+        for s in pending:
+            s.status = "queued"
+        db.session.commit()
+        purge_expired_videos()
+        return [s.id for s in pending]
+
+
+def start_worker(app: Flask) -> None:
+    """Start the worker thread once per process and re-queue unfinished sessions."""
+    global _worker
+    if _worker is not None and _worker.is_alive():
+        return
+    ids = requeue_unfinished(app)
+    for sid in ids:
+        _queue.put(sid)
+    if ids:
+        log.info("Re-queued %d unfinished recording(s) after restart", len(ids))
+
+    def run():
+        while True:
+            sid = _queue.get()
+            try:
+                process(app, sid)
+            except Exception:   # keep the worker alive whatever happens
+                log.exception("Analysis worker error for %s", sid)
+
+    _worker = threading.Thread(target=run, name="analysis-worker", daemon=True)
+    _worker.start()
+
+
+def process(app: Flask, session_id: str) -> None:
+    with app.app_context():
+        session = db.session.get(MonitoringSession, session_id)
+        if session is None or session.status not in ("queued", "processing"):
+            return
+        if session.attempts >= MAX_ATTEMPTS:
+            _fail(session, "too_many_attempts", f"Analysis failed {MAX_ATTEMPTS} times.")
+            return
+        session.status = "processing"
+        session.attempts += 1
+        db.session.commit()
+
+        video = session.video
+        if video is None or not video.stored_path or not os.path.isfile(video.stored_path):
+            _fail(session, "video_missing", "The uploaded video file is no longer available.")
+            return
+        analyzer = app.extensions.get("gait_analyzer", default_analyzer)
+        try:
+            result, info = analyzer(video.stored_path, session.origin)
+        except FileNotFoundError as exc:      # e.g. pose model not downloaded
+            _fail(session, "engine_unavailable", str(exc)[:500])
+            return
+        except Exception as exc:
+            log.exception("Analysis failed for %s", session_id)
+            _fail(session, "analysis_error", f"{type(exc).__name__}: {exc}"[:500])
+            return
+
+        store_result(session, result, info)
+        if app.config["FRAME_RETENTION_HOURS"] == 0:
+            delete_video_file(video)
+        session.status = "done"
+        session.finished_at = utcnow()
+        db.session.commit()
+
+
+def store_result(session: MonitoringSession, result, info: dict) -> None:
+    load_engine()
+    from gait_engine.schemas import AssessmentMethod, AssessmentOutcome, AssessmentResult
+
+    q = result.quality
+    analysis = GaitAnalysis(
+        session=session, schema_version=result.schema_version, quality_passed=q.passed, view=q.view,
+        frames_total=q.frames_total, frames_with_pose=q.frames_with_pose, fps=q.fps, duration_s=q.duration_s,
+        mean_landmark_visibility=q.mean_landmark_visibility, cycles_detected=result.cycles_detected,
+        quality_issues=[{"code": i.code, "message": i.message} for i in q.issues],
+        warnings=list(result.warnings), engine_versions=dict(result.engine_versions),
+    )
+    for name, m in result.metrics.items():
+        analysis.metrics.append(GaitMetric(name=name, value=m.value, unit=m.unit, status=m.status.value, note=m.note))
+    if q.passed:
+        reasons = (NO_RULES_REASON,)
+    else:
+        reasons = ("recording failed quality checks: " + ", ".join(i.code for i in q.issues),)
+    a = AssessmentResult(AssessmentMethod.EXPERIMENTAL_RULES, AssessmentOutcome.NOT_ASSESSED, reasons)
+    analysis.assessment = Assessment(method=a.method.value, outcome=a.outcome.value, reasons=list(a.reasons),
+                                     disclaimer=a.disclaimer)
+    v = session.video
+    if v is not None:
+        v.duration_s = info.get("duration_s") or q.duration_s
+        v.width, v.height = info.get("width"), info.get("height")
+    db.session.add(analysis)
+
+
+def _fail(session: MonitoringSession, code: str, message: str) -> None:
+    session.status = "failed"
+    session.error_code = code
+    session.error_message = message
+    session.finished_at = utcnow()
+    if session.video is not None and current_app.config["FRAME_RETENTION_HOURS"] == 0:
+        delete_video_file(session.video)
+    db.session.commit()
+
+
+def delete_video_file(video: GaitVideo) -> None:
+    if video.stored_path:
+        try:
+            os.remove(video.stored_path)
+        except FileNotFoundError:
+            pass
+        video.stored_path = None
+        video.deleted_at = utcnow()
+
+
+def purge_expired_videos() -> int:
+    hours = current_app.config["FRAME_RETENTION_HOURS"]
+    if hours <= 0:
+        return 0
+    cutoff = utcnow() - timedelta(hours=hours)
+    old = GaitVideo.query.join(MonitoringSession).filter(
+        GaitVideo.stored_path.isnot(None), MonitoringSession.finished_at.isnot(None),
+        MonitoringSession.finished_at < cutoff).all()
+    for v in old:
+        delete_video_file(v)
+    db.session.commit()
+    return len(old)

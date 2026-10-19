@@ -1,0 +1,151 @@
+"""OpenAPI 3.0 description of /api/v1, served at /api/v1/openapi.json.
+
+Kept in code next to the routes; tests/test_openapi.py fails if a route is
+missing here. Export a static copy with:  python -m app.openapi > ../docs/openapi.json
+"""
+from __future__ import annotations
+
+import json
+
+from . import __version__
+
+BEARER = [{"bearerAuth": []}]
+
+
+def _envelope(data_schema: dict | None = None) -> dict:
+    return {"type": "object", "properties": {
+        "data": data_schema or {}, "error": {"$ref": "#/components/schemas/Error"},
+        "meta": {"type": "object", "properties": {"request_id": {"type": "string"},
+                                                   "timestamp": {"type": "string", "format": "date-time"}}}}}
+
+
+def _op(summary: str, *, auth=True, body=None, ok_status="200", data=None, params=None, multipart=None,
+        errors=("401", "404", "422")) -> dict:
+    op = {"summary": summary, "responses": {ok_status: {"description": "Success", "content": {
+        "application/json": {"schema": _envelope(data)}}}}}
+    for code in errors:
+        op["responses"][code] = {"$ref": f"#/components/responses/E{code}"}
+    if auth:
+        op["security"] = BEARER
+    if body:
+        op["requestBody"] = {"required": True, "content": {"application/json": {"schema": body}}}
+    if multipart:
+        op["requestBody"] = {"required": True, "content": {"multipart/form-data": {"schema": multipart}}}
+    if params:
+        op["parameters"] = params
+    return op
+
+
+def _ref(name):
+    return {"$ref": f"#/components/schemas/{name}"}
+
+
+def _q(name, schema, desc=""):
+    return {"name": name, "in": "query", "required": False, "schema": schema, "description": desc}
+
+
+def spec() -> dict:
+    s = {"type": "string"}
+    page = [_q("limit", {"type": "integer", "minimum": 1, "maximum": 100, "default": 20}),
+            _q("offset", {"type": "integer", "minimum": 0, "default": 0})]
+    paths = {
+        "/health": {"get": _op("Service and database status (never a fabricated ok)", auth=False, errors=())},
+        "/openapi.json": {"get": _op("This document", auth=False, errors=())},
+        "/auth/register": {"post": _op("Create a family-member account", auth=False, ok_status="201", body=_ref("Register"),
+                                       errors=("409", "422"))},
+        "/auth/login": {"post": _op("Log in; returns access + refresh tokens", auth=False, body=_ref("Login"),
+                                    errors=("401", "422"))},
+        "/auth/refresh": {"post": _op("Exchange a refresh token (single use) for new tokens", auth=False,
+                                      body=_ref("RefreshBody"), errors=("401", "422"))},
+        "/auth/logout": {"post": _op("Revoke a refresh token", body=_ref("RefreshBody"), errors=("401", "422"))},
+        "/me": {"get": _op("Signed-in family member", errors=("401",)),
+                "patch": _op("Update name / phone / relationship", body=_ref("FamilyMemberUpdate"), errors=("401", "422"))},
+        "/me/settings": {"get": _op("Settings", errors=("401",)),
+                         "put": _op("Update settings", body=_ref("Settings"), errors=("401", "422"))},
+        "/elderly": {"get": _op("Elderly users linked to me", errors=("401",)),
+                     "post": _op("Create an elderly profile (linked to me)", ok_status="201", body=_ref("Elderly"),
+                                 errors=("401", "422"))},
+        "/elderly/{elderly_id}": {"get": _op("Elderly profile"), "patch": _op("Update", body=_ref("Elderly")),
+                                  "delete": _op("Delete profile and ALL its recordings and devices")},
+        "/elderly/{elderly_id}/members": {"post": _op("Share with another registered family member", ok_status="201",
+                                                      body={"type": "object", "required": ["email"],
+                                                            "properties": {"email": s}},
+                                                      errors=("401", "404", "409", "422"))},
+        "/elderly/{elderly_id}/devices": {
+            "get": _op("Devices (status is 'never_seen' until the device makes contact)"),
+            "post": _op("Register a camera; the device_key is returned once", ok_status="201", body=_ref("DeviceCreate"),
+                        errors=("401", "403", "404", "422"))},
+        "/elderly/{elderly_id}/devices/{device_id}": {"delete": _op("Remove a device")},
+        "/elderly/{elderly_id}/recordings": {
+            "get": _op("Recordings, newest first", params=page + [_q("status", {"type": "string",
+                       "enum": ["queued", "processing", "done", "failed"]})]),
+            "post": _op("Upload a walking video; analysed in the background (202)", ok_status="202",
+                        multipart={"type": "object", "required": ["video"], "properties": {
+                            "video": {"type": "string", "format": "binary",
+                                      "description": "mp4 / mov / avi / webm / mkv, up to MAX_UPLOAD_MB"},
+                            "origin": {"type": "string", "enum": ["local_video", "simulated"], "default": "local_video"}}})},
+        "/recordings/{session_id}": {
+            "get": _op("Recording with quality report, metrics (measured / unavailable) and assessment"),
+            "delete": _op("Delete a recording and its results", errors=("401", "404", "409"))},
+        "/recordings/{session_id}/retry": {"post": _op("Retry a failed analysis (only if the video is still stored)",
+                                                       ok_status="202", errors=("401", "404", "409"))},
+        "/elderly/{elderly_id}/trends": {"get": _op(
+            "Measured values per walk, and walks pooled per day (reliable when >= 10 cycles)",
+            params=[_q("metric", {"type": "string", "default": "cadence", "enum": [
+                "cadence", "stride_time", "step_time", "stance_pct_left", "stance_pct_right",
+                "swing_time_symmetry_ratio", "stance_time_symmetry_ratio", "stride_time_variability"]}),
+                _q("days", {"type": "integer", "minimum": 1, "maximum": 365, "default": 30})])},
+        "/notifications": {"get": _op("My notifications (created by alert logic, Milestone 8)", params=page,
+                                      errors=("401", "422"))},
+        "/notifications/{notification_id}/read": {"post": _op("Mark a notification as read")},
+    }
+    for path, ops in paths.items():
+        names = [p.strip("{}") for p in path.split("/") if p.startswith("{")]
+        for op in ops.values():
+            op.setdefault("parameters", [])
+            op["parameters"] = [{"name": n, "in": "path", "required": True, "schema": s} for n in names] + op["parameters"]
+
+    def err(code, desc):
+        return {"description": desc, "content": {"application/json": {"schema": _envelope()}}}
+
+    return {
+        "openapi": "3.0.3",
+        "info": {"title": "Papa Go v2 API", "version": __version__,
+                 "description": "Abnormal-gait awareness prototype. It does not diagnose, predict or rule out stroke. "
+                                "Every response uses the envelope {data, error, meta}; timestamps are UTC ISO 8601 "
+                                "with 'Z'; ids are UUID4 strings. Metrics carry status measured / estimated / "
+                                "unavailable; distances and speed are always unavailable (one uncalibrated camera)."},
+        "servers": [{"url": "/api/v1"}],
+        "paths": paths,
+        "components": {
+            "securitySchemes": {"bearerAuth": {"type": "http", "scheme": "bearer", "bearerFormat": "JWT"}},
+            "responses": {"E401": err(401, "Missing, invalid or expired token"), "E403": err(403, "Not allowed"),
+                          "E404": err(404, "Not found, or not linked to your account"),
+                          "E409": err(409, "Conflict with the current state"),
+                          "E422": err(422, "Validation error; error.details lists each field")},
+            "schemas": {
+                "Error": {"type": "object", "nullable": True, "properties": {
+                    "code": {"type": "string", "example": "validation_error"}, "message": s,
+                    "details": {"type": "object", "additionalProperties": s}}},
+                "Register": {"type": "object", "required": ["email", "password", "full_name"], "properties": {
+                    "email": {"type": "string", "format": "email"}, "password": {"type": "string", "minLength": 8},
+                    "full_name": s, "phone_number": s, "relationship": s}},
+                "Login": {"type": "object", "required": ["email", "password"], "properties": {"email": s, "password": s}},
+                "RefreshBody": {"type": "object", "required": ["refresh_token"], "properties": {"refresh_token": s}},
+                "FamilyMemberUpdate": {"type": "object", "properties": {"full_name": s, "phone_number": s,
+                                                                         "relationship": s}},
+                "Settings": {"type": "object", "required": ["notification_enabled"],
+                             "properties": {"notification_enabled": {"type": "boolean"}}},
+                "Elderly": {"type": "object", "properties": {"full_name": s, "age": {"type": "integer", "minimum": 0,
+                                                                                      "maximum": 130},
+                                                              "gender": {"type": "string",
+                                                                         "enum": ["female", "male", "other"]}}},
+                "DeviceCreate": {"type": "object", "required": ["name"], "properties": {
+                    "name": s, "is_simulated": {"type": "boolean", "description": "demo mode only"}}},
+            },
+        },
+    }
+
+
+if __name__ == "__main__":
+    print(json.dumps(spec(), indent=2))

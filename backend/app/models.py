@@ -1,0 +1,272 @@
+"""Database models, based on the FYP1 ERD (Figure 4.5.1).
+
+Deviations from the ERD, and why (see docs/api.md):
+- Gait metrics are stored one row each with value, unit and status
+  (measured / estimated / unavailable): stride length, step width and speed
+  cannot be measured with one uncalibrated camera, so they cannot be plain
+  numeric columns.
+- StrokeRiskAssessment has no risk score or confidence: no validated model
+  exists. `assessments` holds method / outcome / reasons / disclaimer.
+- GaitRecord and HistoricalTrend are computed from stored metrics by the
+  trends endpoint instead of being stored copies.
+- Setting.alertThreshold is omitted: no validated threshold exists (alerts: M8).
+- `devices` is added (not in the ERD) for the ESP32 camera (M7).
+
+IDs are UUID4 strings; times are stored as naive UTC and serialised with "Z".
+"""
+from __future__ import annotations
+
+import uuid
+from datetime import datetime, timezone
+
+from .extensions import db
+
+
+def new_id() -> str:
+    return str(uuid.uuid4())
+
+
+def utcnow() -> datetime:
+    return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+def iso(dt: datetime | None) -> str | None:
+    if dt is None:
+        return None
+    return dt.replace(tzinfo=timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+
+family_elderly = db.Table(
+    "family_elderly",
+    db.Column("family_member_id", db.String(36), db.ForeignKey("family_members.id", ondelete="CASCADE"), primary_key=True),
+    db.Column("elderly_id", db.String(36), db.ForeignKey("elderly_users.id", ondelete="CASCADE"), primary_key=True),
+    db.Column("created_at", db.DateTime, nullable=False, default=utcnow),
+)
+
+
+class Account(db.Model):
+    __tablename__ = "accounts"
+    id = db.Column(db.String(36), primary_key=True, default=new_id)
+    email = db.Column(db.String(254), unique=True, nullable=False, index=True)
+    password_hash = db.Column(db.String(255), nullable=False)
+    status = db.Column(db.String(16), nullable=False, default="active")   # active | disabled
+    created_at = db.Column(db.DateTime, nullable=False, default=utcnow)
+    family_member = db.relationship("FamilyMember", back_populates="account", uselist=False,
+                                    cascade="all, delete-orphan")
+
+
+class RefreshToken(db.Model):
+    __tablename__ = "refresh_tokens"
+    id = db.Column(db.String(36), primary_key=True, default=new_id)
+    account_id = db.Column(db.String(36), db.ForeignKey("accounts.id", ondelete="CASCADE"), nullable=False, index=True)
+    token_hash = db.Column(db.String(64), unique=True, nullable=False)    # sha256 of the token; token itself never stored
+    expires_at = db.Column(db.DateTime, nullable=False)
+    revoked_at = db.Column(db.DateTime)
+    created_at = db.Column(db.DateTime, nullable=False, default=utcnow)
+
+
+class FamilyMember(db.Model):
+    __tablename__ = "family_members"
+    id = db.Column(db.String(36), primary_key=True, default=new_id)
+    account_id = db.Column(db.String(36), db.ForeignKey("accounts.id", ondelete="CASCADE"), unique=True, nullable=False)
+    full_name = db.Column(db.String(120), nullable=False)
+    phone_number = db.Column(db.String(32))
+    relationship = db.Column(db.String(64))
+    account = db.relationship("Account", back_populates="family_member")
+    setting = db.relationship("Setting", back_populates="family_member", uselist=False, cascade="all, delete-orphan")
+    elderly = db.relationship("ElderlyUser", secondary=family_elderly, back_populates="family_members")
+
+    def to_dict(self):
+        return {"id": self.id, "email": self.account.email, "full_name": self.full_name,
+                "phone_number": self.phone_number, "relationship": self.relationship}
+
+
+class Setting(db.Model):
+    __tablename__ = "settings"
+    id = db.Column(db.String(36), primary_key=True, default=new_id)
+    family_member_id = db.Column(db.String(36), db.ForeignKey("family_members.id", ondelete="CASCADE"),
+                                 unique=True, nullable=False)
+    notification_enabled = db.Column(db.Boolean, nullable=False, default=True)
+    family_member = db.relationship("FamilyMember", back_populates="setting")
+
+    def to_dict(self):
+        return {"notification_enabled": self.notification_enabled}
+
+
+class ElderlyUser(db.Model):
+    __tablename__ = "elderly_users"
+    id = db.Column(db.String(36), primary_key=True, default=new_id)
+    full_name = db.Column(db.String(120), nullable=False)
+    age = db.Column(db.Integer)
+    gender = db.Column(db.String(16))
+    created_at = db.Column(db.DateTime, nullable=False, default=utcnow)
+    family_members = db.relationship("FamilyMember", secondary=family_elderly, back_populates="elderly")
+    sessions = db.relationship("MonitoringSession", back_populates="elderly", cascade="all, delete-orphan")
+    devices = db.relationship("Device", back_populates="elderly", cascade="all, delete-orphan")
+
+    def to_dict(self):
+        return {"id": self.id, "full_name": self.full_name, "age": self.age, "gender": self.gender,
+                "created_at": iso(self.created_at)}
+
+
+class Device(db.Model):
+    __tablename__ = "devices"
+    id = db.Column(db.String(36), primary_key=True, default=new_id)
+    elderly_id = db.Column(db.String(36), db.ForeignKey("elderly_users.id", ondelete="CASCADE"), nullable=False, index=True)
+    name = db.Column(db.String(64), nullable=False)
+    key_hash = db.Column(db.String(64), unique=True, nullable=False)     # sha256 of the device key
+    is_simulated = db.Column(db.Boolean, nullable=False, default=False)  # mock device (demo mode)
+    last_seen_at = db.Column(db.DateTime)                                # only set by real contact (M7)
+    created_at = db.Column(db.DateTime, nullable=False, default=utcnow)
+    elderly = db.relationship("ElderlyUser", back_populates="devices")
+
+    def to_dict(self):
+        return {"id": self.id, "elderly_id": self.elderly_id, "name": self.name, "is_simulated": self.is_simulated,
+                "last_seen_at": iso(self.last_seen_at), "created_at": iso(self.created_at),
+                # never invented: a device that has not been in contact is "never_seen"
+                "status": "never_seen" if self.last_seen_at is None else "seen"}
+
+
+class MonitoringSession(db.Model):
+    """ERD GaitMonitoring: one captured walk and its processing state."""
+    __tablename__ = "monitoring_sessions"
+    id = db.Column(db.String(36), primary_key=True, default=new_id)
+    elderly_id = db.Column(db.String(36), db.ForeignKey("elderly_users.id", ondelete="CASCADE"), nullable=False, index=True)
+    device_id = db.Column(db.String(36), db.ForeignKey("devices.id", ondelete="SET NULL"))
+    uploaded_by_id = db.Column(db.String(36), db.ForeignKey("family_members.id", ondelete="SET NULL"))
+    origin = db.Column(db.String(16), nullable=False)          # device | local_video | simulated
+    status = db.Column(db.String(16), nullable=False, default="queued")   # queued | processing | done | failed
+    error_code = db.Column(db.String(64))
+    error_message = db.Column(db.String(500))
+    attempts = db.Column(db.Integer, nullable=False, default=0)
+    motion_detected = db.Column(db.Boolean)                    # PIR trigger (device uploads, M7)
+    captured_at = db.Column(db.DateTime, nullable=False, default=utcnow)
+    created_at = db.Column(db.DateTime, nullable=False, default=utcnow, index=True)
+    finished_at = db.Column(db.DateTime)
+    elderly = db.relationship("ElderlyUser", back_populates="sessions")
+    video = db.relationship("GaitVideo", back_populates="session", uselist=False, cascade="all, delete-orphan")
+    analysis = db.relationship("GaitAnalysis", back_populates="session", uselist=False, cascade="all, delete-orphan")
+
+    def summary(self):
+        a = self.analysis
+        return {
+            "id": self.id, "elderly_id": self.elderly_id, "origin": self.origin, "status": self.status,
+            "captured_at": iso(self.captured_at), "created_at": iso(self.created_at),
+            "finished_at": iso(self.finished_at),
+            "quality_passed": None if a is None else a.quality_passed,
+            "view": None if a is None else a.view,
+            "assessment_outcome": None if a is None or a.assessment is None else a.assessment.outcome,
+        }
+
+
+class GaitVideo(db.Model):
+    __tablename__ = "gait_videos"
+    id = db.Column(db.String(36), primary_key=True, default=new_id)
+    session_id = db.Column(db.String(36), db.ForeignKey("monitoring_sessions.id", ondelete="CASCADE"),
+                           unique=True, nullable=False)
+    stored_path = db.Column(db.String(500))       # NULL once deleted (privacy)
+    original_filename = db.Column(db.String(255))
+    video_format = db.Column(db.String(16))
+    file_size = db.Column(db.Integer)
+    duration_s = db.Column(db.Float)
+    width = db.Column(db.Integer)
+    height = db.Column(db.Integer)
+    deleted_at = db.Column(db.DateTime)
+    session = db.relationship("MonitoringSession", back_populates="video")
+
+    def to_dict(self):
+        return {"original_filename": self.original_filename, "video_format": self.video_format,
+                "file_size": self.file_size, "duration_s": self.duration_s, "width": self.width,
+                "height": self.height, "stored": self.stored_path is not None, "deleted_at": iso(self.deleted_at)}
+
+
+class GaitAnalysis(db.Model):
+    __tablename__ = "gait_analyses"
+    id = db.Column(db.String(36), primary_key=True, default=new_id)
+    session_id = db.Column(db.String(36), db.ForeignKey("monitoring_sessions.id", ondelete="CASCADE"),
+                           unique=True, nullable=False)
+    schema_version = db.Column(db.String(8), nullable=False)
+    quality_passed = db.Column(db.Boolean, nullable=False)
+    view = db.Column(db.String(8))                 # side | front | NULL
+    frames_total = db.Column(db.Integer, nullable=False)
+    frames_with_pose = db.Column(db.Integer, nullable=False)
+    fps = db.Column(db.Float)
+    duration_s = db.Column(db.Float)
+    mean_landmark_visibility = db.Column(db.Float)
+    cycles_detected = db.Column(db.Integer, nullable=False, default=0)
+    quality_issues = db.Column(db.JSON, nullable=False, default=list)   # [{code, message}]
+    warnings = db.Column(db.JSON, nullable=False, default=list)
+    engine_versions = db.Column(db.JSON, nullable=False, default=dict)
+    analysed_at = db.Column(db.DateTime, nullable=False, default=utcnow)
+    session = db.relationship("MonitoringSession", back_populates="analysis")
+    metrics = db.relationship("GaitMetric", back_populates="analysis", cascade="all, delete-orphan",
+                              order_by="GaitMetric.name")
+    assessment = db.relationship("Assessment", back_populates="analysis", uselist=False, cascade="all, delete-orphan")
+
+    def to_dict(self):
+        return {
+            "schema_version": self.schema_version,
+            "quality": {"passed": self.quality_passed, "view": self.view, "frames_total": self.frames_total,
+                        "frames_with_pose": self.frames_with_pose, "fps": self.fps, "duration_s": self.duration_s,
+                        "mean_landmark_visibility": self.mean_landmark_visibility, "issues": self.quality_issues},
+            "cycles_detected": self.cycles_detected,
+            "metrics": {m.name: m.to_dict() for m in self.metrics},
+            "warnings": self.warnings,
+            "engine_versions": self.engine_versions,
+            "analysed_at": iso(self.analysed_at),
+            "assessment": None if self.assessment is None else self.assessment.to_dict(),
+        }
+
+
+class GaitMetric(db.Model):
+    __tablename__ = "gait_metrics"
+    id = db.Column(db.String(36), primary_key=True, default=new_id)
+    analysis_id = db.Column(db.String(36), db.ForeignKey("gait_analyses.id", ondelete="CASCADE"), nullable=False, index=True)
+    name = db.Column(db.String(48), nullable=False)
+    value = db.Column(db.Float)
+    unit = db.Column(db.String(16), nullable=False)
+    status = db.Column(db.String(16), nullable=False)    # measured | estimated | unavailable
+    note = db.Column(db.String(500))
+    analysis = db.relationship("GaitAnalysis", back_populates="metrics")
+    __table_args__ = (db.UniqueConstraint("analysis_id", "name"),)
+
+    def to_dict(self):
+        return {"value": self.value, "unit": self.unit, "status": self.status, "note": self.note}
+
+
+class Assessment(db.Model):
+    """ERD StrokeRiskAssessment, without a risk score: awareness only, never a diagnosis."""
+    __tablename__ = "assessments"
+    id = db.Column(db.String(36), primary_key=True, default=new_id)
+    analysis_id = db.Column(db.String(36), db.ForeignKey("gait_analyses.id", ondelete="CASCADE"), unique=True, nullable=False)
+    method = db.Column(db.String(24), nullable=False)    # experimental_rules | random_forest
+    outcome = db.Column(db.String(24), nullable=False)   # flagged | no_flag_raised | not_assessed
+    reasons = db.Column(db.JSON, nullable=False, default=list)
+    model_version = db.Column(db.String(64))
+    model_score = db.Column(db.Float)                    # RF only; a model score, not a probability
+    disclaimer = db.Column(db.String(300), nullable=False)
+    assessed_at = db.Column(db.DateTime, nullable=False, default=utcnow)
+    analysis = db.relationship("GaitAnalysis", back_populates="assessment")
+
+    def to_dict(self):
+        return {"method": self.method, "outcome": self.outcome, "reasons": self.reasons,
+                "model_version": self.model_version, "model_score": self.model_score,
+                "disclaimer": self.disclaimer, "assessed_at": iso(self.assessed_at)}
+
+
+class Notification(db.Model):
+    """ERD AlertNotification. Created by the alert logic in Milestone 8."""
+    __tablename__ = "notifications"
+    id = db.Column(db.String(36), primary_key=True, default=new_id)
+    family_member_id = db.Column(db.String(36), db.ForeignKey("family_members.id", ondelete="CASCADE"),
+                                 nullable=False, index=True)
+    session_id = db.Column(db.String(36), db.ForeignKey("monitoring_sessions.id", ondelete="SET NULL"))
+    alert_type = db.Column(db.String(32), nullable=False)
+    message = db.Column(db.String(500), nullable=False)
+    status = db.Column(db.String(16), nullable=False, default="pending")   # pending | sent | failed
+    is_read = db.Column(db.Boolean, nullable=False, default=False)
+    created_at = db.Column(db.DateTime, nullable=False, default=utcnow, index=True)
+
+    def to_dict(self):
+        return {"id": self.id, "session_id": self.session_id, "alert_type": self.alert_type, "message": self.message,
+                "status": self.status, "is_read": self.is_read, "created_at": iso(self.created_at)}

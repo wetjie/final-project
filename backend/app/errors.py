@@ -24,6 +24,12 @@ _CODES = {
 
 
 def register_error_handlers(app) -> None:
+    from .validation import ValidationError
+
+    @app.errorhandler(ValidationError)
+    def handle_validation(exc: ValidationError):
+        return fail("validation_error", "Some fields are invalid.", 422, exc.details)
+
     @app.errorhandler(HTTPException)
     def handle_http(exc: HTTPException):
         status = exc.code or 500

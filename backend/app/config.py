@@ -93,7 +93,11 @@ def load_config(instance_path: str | os.PathLike, overrides: dict | None = None)
         "DEMO_MODE": _bool("DEMO_MODE", app_env != "production"),
         "ACCESS_TOKEN_MINUTES": _int("ACCESS_TOKEN_MINUTES", 60, minimum=1),
         "REFRESH_TOKEN_DAYS": _int("REFRESH_TOKEN_DAYS", 7, minimum=1),
+        # thread = background worker (uploads return 202); sync = analyse inside the request
+        "ANALYSIS_MODE": os.environ.get("ANALYSIS_MODE", "thread").strip().lower(),
         "JSON_SORT_KEYS": False,
     }
     config.update(overrides)
+    if config["ANALYSIS_MODE"] not in ("thread", "sync"):
+        raise ConfigError(f"ANALYSIS_MODE must be 'thread' or 'sync', got {config['ANALYSIS_MODE']!r}")
     return config

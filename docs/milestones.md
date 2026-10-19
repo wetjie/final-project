@@ -6,7 +6,7 @@
 | 2 | Video/frame input, pose estimation, landmark quality checks | Done (merged in PR #1) |
 | 3 | Step detection, cadence and supported gait measurements | In review (no real side-view walk across a fixed camera yet) |
 | 4 | Random Forest training and evaluation on real labelled data | Not started |
-| 5 | Flask API, authentication, database, persistent records | Not started |
+| 5 | Flask API, authentication, database, persistent records | In review |
 | 6 | Flutter app connected to the backend | Not started |
 | 7 | PIR, ESP32-S3-CAM uploads, device status, mock device | Not started |
 | 8 | Event notifications, deduplication, failure recovery | Not started |
@@ -239,3 +239,28 @@ Contract: schema version 3.
 - The ESP32-S3-CAM streams ~18–20 fps, below every validated setting (30 fps or more).
 - The 6 Hz landmark filter is a convention: Winter's residual analysis is inconclusive at 30 fps.
 - Most quality thresholds remain engineering defaults until tuned on recordings from the installed camera.
+
+## Milestone 5 — results (19 Oct 2026)
+
+**Done**
+
+- **Database** (SQLAlchemy + Alembic, SQLite locally): 12 tables based on the FYP1 ERD, with documented deviations (`docs/api.md`). Metrics are stored one row each with value, unit, status and note; assessments have no risk score; trends are computed instead of stored; a `devices` table was added. Migration `4004da119483`.
+- **Authentication**: scrypt password hashes; JWT access tokens (60 min); single-use, revocable refresh tokens (only SHA-256 hashes stored); identical error for wrong email and wrong password.
+- **Access control**: every elderly user, recording, device and trend request is checked against the signed-in family member. Data that isn't theirs returns 404. Profiles can be shared by email.
+- **Recordings**: multipart video upload → 202 → background worker → gait engine → stored quality report, metrics and assessment. Failures are stored with an error code. Recordings left unfinished by a server stop are queued again (up to 3 attempts). Failed analyses can be retried while the video is kept.
+- **Privacy**: the video is deleted as soon as analysis finishes (default `FRAME_RETENTION_HOURS=0`) or purged after the configured hours. Deleting a profile removes all its recordings, results, devices and files.
+- **Assessment**: `experimental_rules` / `not_assessed` with the reason "rules not configured yet (Milestone 8)". No "normal" label, no risk score.
+- **Trends**: measured values per walk, plus walks pooled per day and weighted by cycles; a day is `reliable` at ≥ 10 cycles (Commandeur et al. 2024). Variability and symmetry ratios are not pooled.
+- **Devices**: registration with a key shown once and stored hashed; status is `never_seen` until real contact (Milestone 7). Simulated devices are allowed only in demo mode.
+- **Docs**: OpenAPI 3.0 at `/api/v1/openapi.json` (a test checks every route is documented), `docs/openapi.json` and `docs/api.md`.
+
+**Tests actually run** (Windows, Python 3.11.9):
+
+- Backend **36/36 passed**. That's 26 new tests, covering auth, access control, profiles and devices, recordings, failure recovery, trends, persistence across restart, migration vs models and OpenAPI coverage, plus one upload through the **real** MediaPipe engine. The other 10 are from M1. `pip-audit`: no known vulnerabilities.
+- **End to end on the live server** (thread mode): register → elderly profile → upload of the 7.6 MB beach clip. The upload returned in 0.1 s (202), and analysis finished in 88 s. Quality passed (front view), but the metrics were withheld because the events failed the plausibility check, the same as the engine alone. The video was deleted after analysis. The test account was removed afterwards.
+
+**Not done / limits**
+
+- Device uploads (frame bursts with `X-Device-Key`), heartbeats and real device status come in Milestone 7. Notifications are created in Milestone 8.
+- No rate limiting on login yet; no account deletion endpoint yet.
+- The background worker is a single in-process thread, which suits a single-instance prototype. Scaling out would need a real job queue.

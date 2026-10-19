@@ -7,6 +7,7 @@ detection (Zeni) -> gait cycles -> spatio-temporal statistics.
 Only timing metrics are MEASURED: they come straight from detected gait events.
 Distances (stride length, step width) and walking speed need metres, which one
 uncalibrated camera cannot give, so they are always UNAVAILABLE here.
+Sources for every formula: docs/metric-evidence.md.
 """
 from __future__ import annotations
 
@@ -22,9 +23,11 @@ from .schemas import METRIC_UNITS, Measurement, MeasurementStatus
 log = logging.getLogger(__name__)
 
 NO_METRES = "single uncalibrated camera: distances in metres cannot be measured"
+LOW_RELIABILITY = ("fewer than {n} strides: low reliability "
+                   "(about {n} are needed for a reliable mean; Commandeur et al. 2024)")
 TIMING_METRICS = (
     "cadence", "stride_time", "step_time", "stance_pct_left", "stance_pct_right",
-    "step_time_asymmetry", "stride_time_variability",
+    "swing_time_symmetry_ratio", "stance_time_symmetry_ratio", "stride_time_variability",
 )
 
 
@@ -69,8 +72,13 @@ def measure(seq: PoseSequence, settings: GaitSettings = GaitSettings()) -> GaitM
     if n_cycles < settings.min_cycles:
         return _no_timing(metrics, n_cycles, warnings + [f"only {n_cycles} gait cycle(s) detected"], events)
 
-    def measured(name, value):
-        metrics[name] = Measurement(round(float(value), 3), METRIC_UNITS[name], MeasurementStatus.MEASURED)
+    low = (LOW_RELIABILITY.format(n=settings.min_strides_reliable_mean)
+           if n_cycles < settings.min_strides_reliable_mean else None)
+    if low:
+        warnings.append(low)
+
+    def measured(name, value, note=low):
+        metrics[name] = Measurement(round(float(value), 3), METRIC_UNITS[name], MeasurementStatus.MEASURED, note)
 
     measured("cadence", st["cadence_steps_per_min"])
     measured("stride_time", st["stride_time_mean_s"])
@@ -82,45 +90,49 @@ def measure(seq: PoseSequence, settings: GaitSettings = GaitSettings()) -> GaitM
         else:
             metrics[name] = Measurement.unavailable("%", f"no {side} cycle with a plausible stance phase (35-80%)")
 
-    asym = step_time_asymmetry(events, seq.source.fps, settings.min_steps_per_side)
-    if asym is None:
-        metrics["step_time_asymmetry"] = Measurement.unavailable(
-            "%", f"fewer than {settings.min_steps_per_side} alternating steps per side")
-    else:
-        measured("step_time_asymmetry", asym)
+    phases = phase_times(cycles.get("cycles", []), settings)
+    for phase in ("swing", "stance"):
+        name = f"{phase}_time_symmetry_ratio"
+        left, right = phases[phase]["left"], phases[phase]["right"]
+        if min(len(left), len(right)) < settings.min_cycles_per_side_for_symmetry:
+            metrics[name] = Measurement.unavailable(
+                "ratio", f"fewer than {settings.min_cycles_per_side_for_symmetry} plausible cycles per side")
+        else:
+            measured(name, symmetry_ratio(float(np.mean(left)), float(np.mean(right))))
 
     if n_cycles >= settings.min_cycles_for_variability:
-        measured("stride_time_variability", report["variability"]["cycle_duration_cv"])
+        measured("stride_time_variability", report["variability"]["cycle_duration_cv"], note=None)
     else:
         metrics["stride_time_variability"] = Measurement.unavailable(
-            "%", f"{n_cycles} cycles; at least {settings.min_cycles_for_variability} needed for a variability value")
+            "%", f"{n_cycles} cycles; at least {settings.min_cycles_for_variability} needed for a reliable "
+                 "variability value (Kroneberg et al. 2019; Commandeur et al. 2024)")
 
     warnings += [str(w) for w in report.get("warnings", [])]
     return GaitMeasurement(metrics, n_cycles, warnings, events)
 
 
-def step_time_asymmetry(events: dict, fps: float, min_steps_per_side: int) -> float | None:
-    """Step-time symmetry index in %: |L - R| / ((L + R) / 2) * 100.
+def phase_times(cycles: list[dict], settings: GaitSettings) -> dict:
+    """Stance and swing time (s) per side from myogait cycles, plausible cycles only.
 
-    A left step runs from a right heel strike to the next left heel strike, and
-    vice versa (Robinson et al. 1987 symmetry index). 0 = perfectly symmetric.
+    Stance time = stance % x cycle duration; swing time = duration - stance time
+    (definitions as in Beauchet et al. 2017).
     """
-    strikes = sorted(
-        [(e["frame"], "left") for e in events.get("left_hs", [])]
-        + [(e["frame"], "right") for e in events.get("right_hs", [])]
-    )
-    steps = {"left": [], "right": []}
-    for (f0, s0), (f1, s1) in zip(strikes, strikes[1:]):
-        if s0 != s1:
-            steps[s1].append((f1 - f0) / fps)
-    if min(len(steps["left"]), len(steps["right"])) < min_steps_per_side:
-        return None
-    return symmetry_index(float(np.mean(steps["left"])), float(np.mean(steps["right"])))
+    out = {"stance": {"left": [], "right": []}, "swing": {"left": [], "right": []}}
+    for c in cycles:
+        pct = c.get("stance_pct")
+        if pct is None or not settings.min_stance_pct <= pct <= settings.max_stance_pct:
+            continue
+        stance = pct / 100 * c["duration"]
+        out["stance"][c["side"]].append(stance)
+        out["swing"][c["side"]].append(c["duration"] - stance)
+    return out
 
 
-def symmetry_index(left: float, right: float) -> float:
-    """|L - R| / ((L + R) / 2) * 100 (Robinson et al. 1987); 0 = symmetric."""
-    return abs(left - right) / ((left + right) / 2) * 100
+def symmetry_ratio(left: float, right: float) -> float:
+    """Symmetry ratio (Patterson et al. 2010), as larger / smaller so it does not
+    depend on which side is affected (unknown here); 1.0 = symmetric."""
+    lo, hi = sorted((left, right))
+    return hi / lo
 
 
 def _no_timing(metrics, n_cycles, warnings, events=None) -> GaitMeasurement:

@@ -1,11 +1,14 @@
-"""Engine settings: input limits, pose model and quality thresholds.
+"""Engine settings: input limits, pose model, quality thresholds and gait rules.
 
-The quality thresholds below are ENGINEERING DEFAULTS chosen so that a
-recording has enough frames, light and leg visibility for the gait-event
-detection in Milestone 3. They are not clinical thresholds, they have not
-been validated, and they should be tuned on real clips from the installed
-camera. Each one can be overridden in code or through an environment
-variable named in `from_env`.
+Every default is tagged with where it comes from (see docs/metric-evidence.md):
+
+  [evidence]    taken from a published source, cited inline
+  [library]     the pinned library's own default (MediaPipe, myogait)
+  [engineering] our choice; not clinical, not validated - tune it on
+                recordings from the installed camera
+
+Each value can be overridden in code or through an environment variable
+named in `from_env`.
 """
 from __future__ import annotations
 
@@ -35,40 +38,46 @@ class PoseSettings:
 
 @dataclass(frozen=True)
 class QualityThresholds:
-    min_duration_s: float = 3.0          # >= ~2 strides at slow walking (stride ~0.8-1.6 s)
-    min_fps: float = 10.0                # event timing resolution ~100 ms or better
-    dark_luma: float = 40.0              # mean luma (0-255) below this = dark frame
-    bright_luma: float = 235.0           # mean luma above this = washed-out frame
-    max_bad_light_fraction: float = 0.5  # fail when more than half the frames are dark/washed out
-    min_pose_coverage: float = 0.6       # fraction of frames with a detected person
-    min_leg_visibility: float = 0.5      # mean MediaPipe visibility of hip-to-foot landmarks
-    max_multi_person_fraction: float = 0.1  # fail when >10% of frames show two or more people
-    max_out_of_frame_fraction: float = 0.1  # fail when >10% of pose frames put a key landmark outside the image
-    max_corrupt_fraction: float = 0.1    # undecodable frames in a burst
-    # Side view (Milestone 3). Not tuned: no real side-on clip from a fixed camera was available.
-    max_side_view_deviation_deg: float = 15.0   # myogait.detect_sagittal_alignment's own default
-    min_walk_travel_body_heights: float = 0.5   # hip travel across the frame; crossing 2-4 m is ~1-2 body heights
-    # Front view (walking towards / away from the camera). Set on one corridor clip; not tuned.
-    min_front_walk_s: float = 2.0               # total straight walking needed, all stretches together
-    front_min_segment_s: float = 1.0            # shortest straight stretch that counts (~2 steps)
-    front_min_size_change_per_s: float = 0.08   # body size must change >= 8 %/s to count as walking in depth
-    front_size_filter_hz: float = 1.0           # smoothing of the body-size signal (removes the step bounce)
+    min_duration_s: float = 3.0          # [engineering] ~2 slow strides; see GaitSettings for reliability
+    min_fps: float = 10.0                # [engineering] hard floor; below 30 fps a warning is added (D)
+    validated_min_fps: float = 30.0      # [evidence] lowest rate in the validation studies found
+                                         #   (Stenum et al. 2024; Mehdizadeh et al. 2021 used 30 fps)
+    dark_luma: float = 40.0              # [engineering] mean luma (0-255) below this = dark frame
+    bright_luma: float = 235.0           # [engineering] mean luma above this = washed-out frame
+    max_bad_light_fraction: float = 0.5  # [engineering] fail when more than half the frames are dark/washed out
+    min_pose_coverage: float = 0.6       # [engineering] fraction of frames with a detected person
+    min_leg_visibility: float = 0.5      # [engineering] mean MediaPipe visibility of hip-to-foot landmarks
+    max_multi_person_fraction: float = 0.1  # [engineering] fail when >10% of frames show two or more people
+    max_out_of_frame_fraction: float = 0.1  # [engineering] fail when >10% of pose frames put a key landmark outside the image
+    max_corrupt_fraction: float = 0.1    # [engineering] undecodable frames in a burst
+    # Side view.
+    max_side_view_deviation_deg: float = 15.0   # [library] myogait.detect_sagittal_alignment default
+    min_walk_travel_body_heights: float = 0.5   # [engineering] crossing 2-4 m is ~1-2 body heights
+    # Front view (walking towards / away from the camera). Set on one corridor clip.
+    min_front_walk_s: float = 2.0               # [engineering] total straight walking needed
+    front_min_segment_s: float = 1.0            # [engineering] shortest straight stretch that counts (~2 steps)
+    front_min_size_change_per_s: float = 0.08   # [engineering] body size must change >= 8 %/s
+    front_size_filter_hz: float = 1.0           # [engineering] smoothing of the body-size signal
 
 
 @dataclass(frozen=True)
 class GaitSettings:
-    event_method: str = "zeni"           # myogait's default heel-strike / toe-off detector
-    min_cycles: int = 2                  # gait cycles (both sides together) needed for any timing metric
-    min_cycles_for_variability: int = 4  # a CV from fewer strides is not meaningful
-    min_steps_per_side: int = 2          # steps per side needed for step-time asymmetry
-    require_valid_events: bool = True    # publish no timing metric when myogait.validate_events finds any issue
+    event_method: str = "zeni"           # [evidence] Zeni et al. 2008 (myogait's default detector)
+    min_cycles: int = 2                  # [engineering] floor below which nothing is computed at all
+    min_strides_reliable_mean: int = 10  # [evidence] ~10 strides for reliable mean cadence / stride time
+                                         #   (Commandeur et al. 2024); fewer -> "low reliability" note (C)
+    min_cycles_for_variability: int = 20  # [evidence] stride-time CV needs ~15-20 strides (Kroneberg et
+                                         #   al. 2019) or 20-30 (Commandeur et al. 2024) (B)
+    min_cycles_per_side_for_symmetry: int = 2  # [engineering] cycles per side for a symmetry ratio
+    require_valid_events: bool = True    # [library] publish nothing when myogait.validate_events finds any issue
     # Front-view detector (experimental): a planted foot stands still in the image.
-    front_foot_filter_hz: float = 6.0    # low-pass on foot positions (myogait uses 6 Hz for events too)
-    front_stance_speed_fraction: float = 0.3  # stance = foot slower than 30 % of its 90th-percentile speed
-    front_min_stance_s: float = 0.15     # shorter still periods are noise
-    min_cycle_s: float = 0.4             # same plausible cycle range as myogait
+    front_foot_filter_hz: float = 6.0    # [library] myogait's event filter cutoff; not confirmed for video
+    front_stance_speed_fraction: float = 0.3  # [engineering] same idea as the Taati lab's 35 % of peak
+                                         #   ankle vertical velocity (Sabo et al. 2022); our value
+    front_min_stance_s: float = 0.15     # [engineering] shorter still periods are noise
+    min_cycle_s: float = 0.4             # [library] myogait's plausible cycle range
     max_cycle_s: float = 2.5
-    min_stance_pct: float = 35.0         # cycles outside this stance range are dropped, as in myogait
+    min_stance_pct: float = 35.0         # [library] myogait drops cycles outside this stance range
     max_stance_pct: float = 80.0
 
 

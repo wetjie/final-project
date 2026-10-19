@@ -15,7 +15,7 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass, field
 from enum import Enum
 
-ENGINE_SCHEMA_VERSION = "2"   # 2: QualityReport.view (side / front)
+ENGINE_SCHEMA_VERSION = "3"   # 2: QualityReport.view; 3: symmetry ratios replace step_time_asymmetry
 
 DISCLAIMER = (
     "Prototype for abnormal-gait awareness only. It does not diagnose, predict "
@@ -105,7 +105,9 @@ METRIC_UNITS = {
     "step_time": "s",
     "stance_pct_left": "%",
     "stance_pct_right": "%",
-    "step_time_asymmetry": "%",
+    # Symmetry ratios (Patterson et al. 2010): larger side / smaller side, 1.0 = symmetric.
+    "swing_time_symmetry_ratio": "ratio",
+    "stance_time_symmetry_ratio": "ratio",
     "stride_time_variability": "%",   # coefficient of variation
     "stride_length": "m",
     "step_width": "m",

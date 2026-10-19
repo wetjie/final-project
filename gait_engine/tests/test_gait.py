@@ -12,7 +12,7 @@ import numpy as np
 from scipy.signal import butter, filtfilt
 
 from gait_engine.config import EngineConfig, GaitSettings
-from gait_engine.gait import NO_METRES, measure, step_time_asymmetry
+from gait_engine.gait import LOW_RELIABILITY, NO_METRES, measure, phase_times, symmetry_ratio
 from gait_engine.schemas import DataOrigin, GaitResult, MeasurementStatus
 from helpers import load_pose_fixture
 
@@ -26,7 +26,8 @@ LOCKED = {
     "step_time": 0.798,
     "stance_pct_left": 65.4,
     "stance_pct_right": 64.2,
-    "step_time_asymmetry": 14.014,
+    "swing_time_symmetry_ratio": 1.027,
+    "stance_time_symmetry_ratio": 1.018,
     "stride_time_variability": 6.5,
 }
 LOCKED_CYCLES = 20
@@ -109,23 +110,47 @@ class NotEnoughDataTests(unittest.TestCase):
             EngineConfig.from_env({"GAIT_ANALYSIS_REQUIRE_VALID_EVENTS": "maybe"})
 
 
-class AsymmetryTests(unittest.TestCase):
-    @staticmethod
-    def events(left, right):
-        return {"left_hs": [{"frame": f} for f in left], "right_hs": [{"frame": f} for f in right]}
+class ReliabilityTests(unittest.TestCase):
+    def test_long_walk_has_no_low_reliability_note(self):
+        m = measure(load_pose_fixture())                      # 20 cycles
+        self.assertIsNone(m.metrics["cadence"].note)
 
-    def test_symmetric_steps(self):
-        # strikes every 15 frames, alternating R, L, R, L ...
-        ev = self.events(left=[15, 45, 75, 105], right=[0, 30, 60, 90])
-        self.assertAlmostEqual(step_time_asymmetry(ev, 30.0, 2), 0.0)
+    def test_short_walk_is_labelled_low_reliability(self):
+        m = measure(load_pose_fixture(first_frames=200))      # 7 cycles
+        self.assertEqual(m.cycles_detected, 7)
+        note = LOW_RELIABILITY.format(n=10)
+        for name in ("cadence", "stride_time", "step_time"):
+            self.assertIs(m.metrics[name].status, MEASURED)
+            self.assertEqual(m.metrics[name].note, note)
+        self.assertIn(note, m.warnings)
+        self.assertIs(m.metrics["stride_time_variability"].status, UNAVAILABLE)   # needs 20
 
-    def test_asymmetric_steps(self):
-        # left steps 0.6 s, right steps 0.4 s -> |0.6-0.4| / 0.5 = 40 %
-        ev = self.events(left=[18, 48, 78], right=[0, 30, 60, 90])
-        self.assertAlmostEqual(step_time_asymmetry(ev, 30.0, 2), 40.0)
+    def test_variability_needs_twenty_cycles(self):
+        m = measure(load_pose_fixture(first_frames=300))      # 11 cycles
+        self.assertIs(m.metrics["stride_time_variability"].status, UNAVAILABLE)
+        self.assertIn("Kroneberg", m.metrics["stride_time_variability"].note)
 
-    def test_too_few_steps(self):
-        self.assertIsNone(step_time_asymmetry(self.events([15], [0]), 30.0, 2))
+
+class SymmetryRatioTests(unittest.TestCase):
+    def test_ratio_is_larger_over_smaller(self):
+        self.assertAlmostEqual(symmetry_ratio(0.6, 0.4), 1.5)
+        self.assertAlmostEqual(symmetry_ratio(0.4, 0.6), 1.5)
+        self.assertAlmostEqual(symmetry_ratio(0.5, 0.5), 1.0)
+
+    def test_phase_times_use_plausible_cycles_only(self):
+        cycles = [
+            {"side": "left", "duration": 1.0, "stance_pct": 60.0},
+            {"side": "right", "duration": 1.0, "stance_pct": 70.0},
+            {"side": "right", "duration": 1.0, "stance_pct": 20.0},     # implausible: dropped
+        ]
+        ph = phase_times(cycles, GaitSettings())
+        self.assertEqual(ph["stance"]["left"], [0.6])
+        self.assertAlmostEqual(ph["swing"]["right"][0], 0.3)
+        self.assertEqual(len(ph["stance"]["right"]), 1)
+
+    def test_needs_cycles_on_both_sides(self):
+        m = measure(load_pose_fixture(), GaitSettings(min_cycles_per_side_for_symmetry=50))
+        self.assertIs(m.metrics["swing_time_symmetry_ratio"].status, UNAVAILABLE)
 
 
 if __name__ == "__main__":

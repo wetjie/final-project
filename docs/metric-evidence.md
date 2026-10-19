@@ -1,0 +1,73 @@
+# Evidence behind every gait formula (checked 19 Oct 2026)
+
+Each formula in the gait engine is checked against a source that was opened and read: a paper, a guideline, or library documentation. Nothing here is cited from memory. Status:
+
+- ✅ **supported**: the formula or method matches a published definition or validated method.
+- ⚠️ **partly supported**: the method is published, but our setting differs (view, frame rate, population) or a parameter is a convention.
+- ❌ **no evidence found**: an engineering default. It is labelled as such and needs validation, or a change.
+
+## 1. Definitions and formulas
+
+| Item | Our formula | Status | Source (opened) |
+| --- | --- | --- | --- |
+| Stride / gait cycle | Heel strike → next heel strike of the **same** foot | ✅ | [Beauchet et al. 2017](https://doi.org/10.3389/fnhum.2017.00353): stride time = "time elapsed from the first contact of two consecutive footsteps of the same foot" |
+| Stride time | Mean cycle duration | ✅ | Beauchet et al. 2017 (same definition, averaged) |
+| Cadence | 120 / mean stride time (steps/min, 2 steps per stride) | ✅ | Follows from the stride definition (2 steps per stride); it is also how [myogait](https://github.com/IDMDataHub/myogait) computes it (`analysis.py`). Cadence is reported in steps/min in all the validation studies below. |
+| Step time | Mean interval between alternating left/right heel strikes | ✅ | Standard alternating-contact definition, as used by myogait's `_ordered_heel_strikes` and by [Stenum et al. 2024](https://journals.plos.org/digitalhealth/article?id=10.1371/journal.pdig.0000467) |
+| Stance % | (toe-off − heel strike) / cycle duration × 100 | ✅ | Beauchet et al. 2017: stance time = initial to last contact of the same foot |
+| Plausible stance 35–80 %, cycle 0.4–2.5 s | Cycles outside are dropped | ⚠️ | myogait's built-in bounds (code comment: implausible values "indicate event detection errors"); no paper cited for these exact numbers |
+| Step-time asymmetry | Symmetry index \|L − R\| / ((L + R)/2) × 100 | ⚠️ | The symmetry index is from Robinson, Herzog & Nigg 1987, *J Manipulative Physiol Ther* 10(4):172–176. The citation was confirmed through secondary sources; the full text was not opened. **But** for stroke, [Patterson et al. 2010](https://experts.mcmaster.ca/scholarly-works/1644239) (161 people post-stroke) recommends the **symmetry ratio** for **step length, swing time and stance time** as the standard. [Herzog et al. 1989](https://www.bisp-surf.de/Record/PU198910038039/Details) warns that the index inflates for small values. |
+| Stride-time variability | CV = SD / mean × 100 of cycle durations | ✅ formula | Beauchet et al. 2017: CoV = (SD / mean) × 100. [Hausdorff 2005](https://pmc.ncbi.nlm.nih.gov/articles/PMC1185560/): variability may relate to falls more closely than mean values do. |
+| Distances / speed | Always `unavailable` | ✅ | One uncalibrated camera has no metric scale. Front-view step-length asymmetry correlated only r = 0.23 with motion capture ([Stenum et al. 2024](https://journals.plos.org/digitalhealth/article?id=10.1371/journal.pdig.0000467)). |
+
+## 2. How many strides are needed
+
+| Our rule | Status | Evidence |
+| --- | --- | --- |
+| Any timing metric from **≥ 2 cycles** | ❌ | [Commandeur et al. 2024](https://pmc.ncbi.nlm.nih.gov/articles/PMC11645060/) (40 older adults, GAITRite, ICC > 0.80): **about 10 strides** needed for reliable **mean** cadence and stride time |
+| Variability from **≥ 4 cycles** | ❌ | [Kroneberg et al. 2019](https://doi.org/10.3389/fnagi.2018.00435): stride-time CoV needs **about 15–20 strides** (20 healthy older adults, 19 PD, 18 essential tremor, 8 ataxia), and strides next to turns differ. Commandeur et al. 2024: **20–30 strides** for stride-time variability. |
+| Results averaged over the walk, not step-to-step | ✅ | [Mehdizadeh et al. 2021](https://pmc.ncbi.nlm.nih.gov/articles/PMC8443117/): better agreement when averaged; step-to-step values not recommended for clinical decisions |
+
+## 3. Gait-event detection
+
+| Method | Status | Evidence |
+| --- | --- | --- |
+| Side view: Zeni (heel/toe relative to pelvis) via myogait | ✅ for marker data, ⚠️ for video | [Zeni et al. 2008, Gait & Posture 27(4)](https://pmc.ncbi.nlm.nih.gov/articles/PMC2384115): validated against force plates (healthy treadmill: 94% of events within 1 frame at 60 Hz; overground: 98% within 2 frames). Validated on **3D markers**, not 2D video. On our real-person clip, Zeni's cadence (75.5) agreed with an independent frequency estimate (74.3 ± 3.4), while 8 other methods did not (`gait-methods-review.md`). |
+| 6 Hz low-pass on landmarks | ⚠️ convention | myogait's default (`detect_events(cutoff_freq=6.0)`). Winter's residual analysis (myogait `residual_analysis`) on our real-person clip gave 1.5–2 Hz, but that result is unreliable: at 30 fps the residual curve has no linear noise region, and 1.5 Hz would remove the step signal (~1.25 Hz). No source confirmed 6 Hz for walking video. |
+| Front view: still-foot detector (`frontal.py`) | ⚠️ | Same principle as the Taati lab's hallway method: heel strike at **35% of peak ankle vertical velocity** ([`gait_features_from_pose` README](https://github.com/TaatiTeam/gait_features_from_pose), validated against a Zeno walkway by [Sabo et al. 2022](https://www.ncbi.nlm.nih.gov/pmc/articles/PMC9252334/)). Our threshold (30% of the 90th-percentile foot speed) is our own choice, checked only on simulated walkers. |
+| Front view: which metrics are trustworthy | ⚠️ | [Stenum et al. 2024](https://journals.plos.org/digitalhealth/article?id=10.1371/journal.pdig.0000467) (44 people post-stroke): front-view step-time error 0.05 s (side view 0.01 s); walking **towards** the camera is more precise. Mehdizadeh et al. 2021: cadence R ≈ 0.97–1.00; step time R ≈ 0.71 at eye level; **variability weak**. Front-view stance %, asymmetry and variability are not supported. |
+
+## 4. Quality checks
+
+| Threshold | Status | Evidence / note |
+| --- | --- | --- |
+| Frame rate ≥ 10 fps | ❌ | No study found below 30 fps. Validation studies used 30 Hz tablets and phones (Stenum 2024, Mehdizadeh 2021) or 60 Hz. **The ESP32-S3-CAM streams ~18–20 fps, which is below every validated setting.** |
+| Duration ≥ 3 s | ❌ | Engineering default; see §2 (about 10 strides ≈ 10–14 s of walking) |
+| Camera at eye level | ✅ | Mehdizadeh 2021: step time R ≈ 0.71 at eye level (111 cm) vs 0.31–0.48 at 205 cm |
+| Side-view deviation ≤ 15° (hip width / femur length) | ⚠️ | Ratio and 15° are myogait's `detect_sagittal_alignment` defaults; no paper cited. We compute it in pixels. |
+| Hip travel ≥ 0.5 body heights; front stretch ≥ 8 %/s size change, ≥ 1 s | ❌ | Engineering defaults, set on our clips |
+| Darkness, pose coverage, leg visibility, multiple people, out-of-frame | ❌ | Engineering defaults; they protect pose quality and make no clinical claim |
+
+## 5. Changes the evidence called for (all applied 19 Oct 2026)
+
+| # | Change | Based on |
+| --- | --- | --- |
+| A | Asymmetry: replace the step-time symmetry index with **symmetry ratios of swing time and stance time** (side view). Not reported for the front view. | Patterson 2010; Stenum 2024 |
+| B | Variability: require **≥ 20 strides** (stride-time CV) | Kroneberg 2019; Commandeur 2024 |
+| C | Mean timing metrics: require **≥ 10 strides**. One corridor walk is usually shorter, so either combine several walks (e.g. per day, in the backend, Milestone 5) or label single-walk values "fewer than 10 strides: low reliability". | Commandeur 2024 |
+| D | Frame rate: flag recordings under **30 fps** as "below validated frame rate"; test the ESP32 at its highest stable rate | Stenum 2024; Mehdizadeh 2021 |
+| E | Front view: publish only cadence, step time and stride time | Stenum 2024; Mehdizadeh 2021 |
+| F | Keep engineering defaults labelled as such in `config.py`; tune them on recordings from the installed camera | — |
+
+### What was changed in the code
+
+| # | Applied as | Where |
+| --- | --- | --- |
+| A | `step_time_asymmetry` removed. New `swing_time_symmetry_ratio` and `stance_time_symmetry_ratio` = larger side / smaller side (1.0 = symmetric), from myogait cycles with plausible stance. Larger/smaller is used because the affected side is unknown; Patterson et al. use paretic / non-paretic. Contract `ENGINE_SCHEMA_VERSION` 2 → 3. | `schemas.py`, `gait.py` (`phase_times`, `symmetry_ratio`) |
+| B | `min_cycles_for_variability` 4 → **20** | `config.py` |
+| C | Fewer than **10** cycles: values stay `measured`, but carry the note "fewer than 10 strides: low reliability (… Commandeur et al. 2024)", plus a warning. Combining walks to reach 10 is left to the backend (Milestone 5). | `gait.py`, `frontal.py` |
+| D | Recordings under **30 fps** get the warning "below the 30 fps used in the validation studies" (not a failure) | `pipeline.measure_for_view` |
+| E | Front view reports only cadence, stride time and step time. Stance %, symmetry ratios and variability are `unavailable` with the literature reason. | `frontal.py` (`FRONT_METRICS`, `FRONT_UNSUPPORTED`) |
+| F | Every default in `config.py` is tagged `[evidence]`, `[library]` or `[engineering]` | `config.py` |
+
+Counting note: our cycle count includes left and right cycles together, as GAITRite stride counts do. Commandeur et al. 2024 describe one 6.4 m mat pass as "~10 strides".

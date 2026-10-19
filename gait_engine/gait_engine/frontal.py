@@ -14,6 +14,12 @@ stretches.
 
 This method has NOT been validated against a reference system or manual
 counts. Every value it produces carries FRONT_NOTE.
+
+Only cadence, stride time and step time are reported: published front-view
+studies support averaged temporal measures (Stenum et al. 2024; Mehdizadeh et
+al. 2021), not stance %, symmetry or variability. Those stay UNAVAILABLE
+(FRONT_UNSUPPORTED); stance % is still computed internally as a plausibility
+check on the detected cycles.
 """
 from __future__ import annotations
 
@@ -23,12 +29,15 @@ import numpy as np
 from scipy.signal import butter, filtfilt
 
 from .config import GaitSettings
-from .gait import NO_METRES, TIMING_METRICS, GaitMeasurement, symmetry_index
+from .gait import LOW_RELIABILITY, NO_METRES, TIMING_METRICS, GaitMeasurement
 from .pose import X, Y, PoseSequence
 from .schemas import METRIC_UNITS, Measurement, MeasurementStatus
 from .views import WalkSegment, runs, torso_lengths
 
 FRONT_NOTE = "front view: experimental event detector, not yet validated"
+FRONT_UNSUPPORTED = ("not reported for front view: published studies support only averaged "
+                     "temporal measures (Stenum et al. 2024; Mehdizadeh et al. 2021)")
+FRONT_METRICS = ("cadence", "stride_time", "step_time")
 FOOT = {"left": (27, 29, 31), "right": (28, 30, 32)}   # ankle, heel, toe
 
 
@@ -135,11 +144,16 @@ def measure_front(seq: PoseSequence, segments: list[WalkSegment], s: GaitSetting
     if len(cycles) < s.min_cycles:
         return _no_timing(metrics, len(cycles), warnings + [f"only {len(cycles)} gait cycle(s) detected"], events)
 
-    def measured(name, value):
-        metrics[name] = Measurement(round(float(value), 3), METRIC_UNITS[name], MeasurementStatus.MEASURED, FRONT_NOTE)
+    note = FRONT_NOTE
+    if len(cycles) < s.min_strides_reliable_mean:
+        low = LOW_RELIABILITY.format(n=s.min_strides_reliable_mean)
+        note = f"{FRONT_NOTE}; {low}"
+        warnings.append(low)
 
-    durations = [c[1] for c in cycles]
-    stride = float(np.mean(durations))
+    def measured(name, value):
+        metrics[name] = Measurement(round(float(value), 3), METRIC_UNITS[name], MeasurementStatus.MEASURED, note)
+
+    stride = float(np.mean([c[1] for c in cycles]))
     measured("stride_time", stride)
     measured("cadence", 120.0 / stride)      # 2 steps per stride, as myogait computes it
     all_steps = steps["left"] + steps["right"]
@@ -147,23 +161,9 @@ def measure_front(seq: PoseSequence, segments: list[WalkSegment], s: GaitSetting
         measured("step_time", np.mean(all_steps))
     else:
         metrics["step_time"] = Measurement.unavailable("s", "no alternating steps detected")
-    for side in ("left", "right"):
-        pcts = [c[2] for c in cycles if c[0] == side and c[2] is not None]
-        name = f"stance_pct_{side}"
-        if pcts:
-            measured(name, np.mean(pcts))
-        else:
-            metrics[name] = Measurement.unavailable("%", f"no complete {side} stance phase")
-    if min(len(steps["left"]), len(steps["right"])) >= s.min_steps_per_side:
-        measured("step_time_asymmetry", symmetry_index(np.mean(steps["left"]), np.mean(steps["right"])))
-    else:
-        metrics["step_time_asymmetry"] = Measurement.unavailable(
-            "%", f"fewer than {s.min_steps_per_side} alternating steps per side")
-    if len(cycles) >= s.min_cycles_for_variability:
-        measured("stride_time_variability", np.std(durations) / stride * 100)
-    else:
-        metrics["stride_time_variability"] = Measurement.unavailable(
-            "%", f"{len(cycles)} cycles; at least {s.min_cycles_for_variability} needed for a variability value")
+    for name in TIMING_METRICS:
+        if name not in FRONT_METRICS:
+            metrics[name] = Measurement.unavailable(METRIC_UNITS[name], FRONT_UNSUPPORTED)
     return GaitMeasurement(metrics, len(cycles), warnings, events)
 
 

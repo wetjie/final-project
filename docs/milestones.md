@@ -220,3 +220,22 @@ With view detection, real-clip quality results changed:
 - Front-view thresholds were set on one clip and the simulated walker.
 
 **Needed**: 3–5 corridor clips. Camera at the corridor end, about waist height, portrait is fine. Start walking about 5 m away, walk straight towards the camera at a normal pace, and stop about 1.5 m from it. One pass per clip, no turning in the clip. Plus 1–2 clips walking away. Count your steps or note them, so the counts can be compared.
+
+## Evidence-based metric changes (19 Oct 2026)
+
+Every formula was checked against opened sources (`docs/metric-evidence.md`), and the code was changed where the evidence called for it:
+- symmetry ratios of swing and stance time replace the step-time symmetry index (Patterson et al. 2010)
+- variability needs ≥ 20 cycles (Kroneberg et al. 2019; Commandeur et al. 2024)
+- fewer than 10 cycles gives a "low reliability" note (Commandeur et al. 2024)
+- recordings under 30 fps get a warning
+- the front view reports only cadence, stride time and step time (Stenum et al. 2024; Mehdizadeh et al. 2021)
+- every default is tagged evidence / library / engineering
+
+Contract: schema version 3.
+
+**Tests** (Windows, Python 3.11.9): gait engine **84/84 passed** (including 5 git-ignored real clips), viewer 4/4, backend 10/10.
+
+**Open issues found by the review**
+- The ESP32-S3-CAM streams ~18–20 fps, below every validated setting (30 fps or more).
+- The 6 Hz landmark filter is a convention: Winter's residual analysis is inconclusive at 30 fps.
+- Most quality thresholds remain engineering defaults until tuned on recordings from the installed camera.

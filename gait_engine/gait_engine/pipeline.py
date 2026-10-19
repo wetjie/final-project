@@ -81,8 +81,15 @@ def measure_for_view(seq: PoseSequence, view: str | None, config: EngineConfig):
 
     if view == FRONT:
         from .frontal import measure_front
-        return measure_front(seq, front_segments(seq, config.quality), config.gait)
-    return measure(seq, config.gait)
+        m = measure_front(seq, front_segments(seq, config.quality), config.gait)
+    else:
+        m = measure(seq, config.gait)
+    fps = seq.source.fps
+    if fps and fps < config.quality.validated_min_fps:
+        m.warnings.append(
+            f"frame rate {fps:.1f} fps is below the {config.quality.validated_min_fps:g} fps used in the "
+            "validation studies (Stenum et al. 2024; Mehdizadeh et al. 2021): event timing is less certain")
+    return m
 
 
 def _library_versions() -> dict[str, str]:

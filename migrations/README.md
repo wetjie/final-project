@@ -1,10 +1,17 @@
 # Database migrations
 
-Alembic migrations managed by Flask-Migrate. They are generated in Milestone 5, when the database models (users, elderly profiles, devices, monitoring sessions, gait analyses, assessments, notifications) are added:
+Alembic migrations managed by Flask-Migrate. The migration folder is configured in `create_app()`, so no `-d` flag is needed.
+
+| Revision | Content |
+| --- | --- |
+| `4004da119483` | Initial schema (Milestone 5): accounts, refresh_tokens, family_members, settings, elderly_users, family_elderly, devices, monitoring_sessions, gait_videos, gait_analyses, gait_metrics, assessments, notifications |
 
 ```
 cd backend
-flask --app wsgi db init -d ../migrations     # once
-flask --app wsgi db migrate -d ../migrations -m "describe change"
-flask --app wsgi db upgrade -d ../migrations
+flask --app wsgi db upgrade                       # create / update the database
+flask --app wsgi db migrate -m "describe change"  # after changing app/models.py
 ```
+
+On Windows, if `db migrate` fails with `Template uri "../migrations/script.py.mako" is invalid`, pass the folder as an absolute path: `-d C:/…/papa_go_v2/migrations`.
+
+`tests/test_persistence.py::test_migration_matches_models` runs `db upgrade` on an empty database and checks that it creates exactly the tables the models define.

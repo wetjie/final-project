@@ -1,0 +1,92 @@
+# Papa Go v2 API (Milestone 5)
+
+Base URL: `http://127.0.0.1:5000/api/v1` (local). The full machine-readable description is at `/api/v1/openapi.json`, with a copy in `docs/openapi.json`.
+
+> Abnormal-gait awareness prototype. It does not diagnose, predict or rule out stroke.
+
+## Conventions
+
+- **Envelope**: every response is `{"data": …, "error": null | {"code", "message", "details"?}, "meta": {"request_id", "timestamp"}}`. Errors are always JSON, never HTML.
+- **Errors**: `401 unauthorized`, `403 forbidden`, `404 not_found`, `409 conflict`, `413 payload_too_large`, `422 validation_error`. A 422 lists every bad field in `error.details`.
+- **IDs**: UUID4 strings. **Times**: UTC ISO 8601 ending in `Z`.
+- **Pagination**: `?limit=` (1–100, default 20) and `?offset=`. The total is in `meta.total`.
+- **Access**: a family member sees only elderly users linked to them. Anything else returns **404**, so other families' ids can't be probed.
+
+## Authentication
+
+1. `POST /auth/register` or `POST /auth/login` returns `tokens.access_token` (a JWT, valid for `ACCESS_TOKEN_MINUTES`, default 60) and `tokens.refresh_token` (valid for `REFRESH_TOKEN_DAYS`, default 7).
+2. Send `Authorization: Bearer <access_token>` on every other request.
+3. When the access token expires (401 "Access token expired."), call `POST /auth/refresh` with the refresh token. Each refresh token works **once**, and the response contains a new pair.
+4. `POST /auth/logout` revokes the refresh token.
+
+Passwords are stored as scrypt hashes, refresh tokens and device keys as SHA-256 hashes. A wrong email and a wrong password give the same error.
+
+## Endpoints
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| GET | `/health` | Real service and database status |
+| POST | `/auth/register`, `/auth/login`, `/auth/refresh`, `/auth/logout` | Accounts and tokens |
+| GET / PATCH | `/me` | My profile (name, phone, relationship) |
+| GET / PUT | `/me/settings` | `notification_enabled` |
+| GET / POST | `/elderly` | Elderly users linked to me / create one |
+| GET / PATCH / DELETE | `/elderly/{id}` | Profile; DELETE removes **all** its recordings, results and devices |
+| POST | `/elderly/{id}/members` | Share with another registered family member (by email) |
+| GET / POST | `/elderly/{id}/devices` | Cameras; POST returns `device_key` **once** |
+| DELETE | `/elderly/{id}/devices/{device_id}` | Remove a camera |
+| GET / POST | `/elderly/{id}/recordings` | List (newest first, `?status=`) / upload a video (multipart `video`, optional `origin`) |
+| GET / DELETE | `/recordings/{id}` | Full result / delete |
+| POST | `/recordings/{id}/retry` | Retry a failed analysis (only while the video is still stored) |
+| GET | `/elderly/{id}/trends?metric=&days=` | Per-walk values and daily pooled values |
+| GET | `/notifications`; POST `/notifications/{id}/read` | Notifications (created from Milestone 8) |
+
+## Recording lifecycle
+
+```
+POST /elderly/{id}/recordings  ->  202 {status: "queued"}
+        background worker: gait engine (pose -> quality -> gait metrics)
+GET /recordings/{id}           ->  status "processing" -> "done" | "failed"
+```
+
+- **done**: `analysis` holds the quality report (`passed`, `view`, `issues`), `metrics` (each with `value`, `unit`, `status`, `note`), `cycles_detected`, `warnings`, `engine_versions` and `assessment`.
+- **failed**: `error.code` is `engine_unavailable` (e.g. pose model missing), `analysis_error`, `video_missing` or `too_many_attempts`.
+- A recording that fails the quality checks is still **done**, with `quality.passed = false` and every metric `unavailable`. The video was readable; it just wasn't usable.
+- If the server stops mid-analysis, unfinished recordings are queued again at the next start (up to 3 attempts).
+- **Privacy**: the video file is deleted as soon as analysis finishes (`FRAME_RETENTION_HOURS=0`, the default), whatever the outcome. With a value above 0 it's kept that many hours, which allows retries, and then purged.
+- `origin` is `local_video` (default) or `simulated`. Camera uploads (`device`) arrive in Milestone 7.
+
+## Assessment
+
+Until the alert rules of Milestone 8 exist, every assessment is `method: experimental_rules`, `outcome: not_assessed`, with the reason "assessment rules are not configured yet". There is no risk score and no "normal" label (the project rules medical-safety rules). A Random Forest score will only appear with a model trained on real labelled data (Milestone 4).
+
+## Trends
+
+`GET /elderly/{id}/trends?metric=cadence&days=30`
+
+- `points`: every **measured** value from walks that passed quality, with its cycle count, view, origin and note.
+- `daily`: for mean timing metrics (cadence, stride time, step time, stance %), the walks of each day pooled and weighted by gait cycles. `reliable` is true when the day's walks add up to **≥ 10 cycles**, about what a reliable mean needs (Commandeur et al. 2024; see `docs/metric-evidence.md`). Symmetry ratios and variability are not pooled: they can't be averaged from per-walk values.
+- `simulated_points` counts values from simulated uploads, so the app can label them.
+
+## Data model and the FYP1 ERD
+
+The tables follow the ERD (Figure 4.5.1), with these deliberate deviations:
+
+| ERD | Implemented | Reason |
+| --- | --- | --- |
+| Account 1–1 FamilyMember, Setting | `accounts`, `family_members`, `settings` | `alertThreshold` omitted: no validated threshold exists (alerts come in M8) |
+| FamilyMember ↔ ElderlyUser | `elderly_users` + `family_elderly` link table | as in the ERD (many-to-many) |
+| GaitMonitoring → GaitVideo → GaitAnalysis | `monitoring_sessions` → `gait_videos` → `gait_analyses` + `gait_metrics` | Metrics are rows with a status, because stride length, step width and speed are never measured (one uncalibrated camera) |
+| StrokeRiskAssessment | `assessments` (method, outcome, reasons, disclaimer, optional RF model score) | No risk score or confidence without a validated model |
+| GaitRecord, HistoricalTrend | computed by `/trends` | Avoids storing stale copies |
+| AlertNotification | `notifications` | Logic in M8 |
+| — | `devices`, `refresh_tokens` | Camera registration (M7); revocable logins |
+
+## Example (PowerShell, `curl.exe`)
+
+```powershell
+$B = "http://127.0.0.1:5000/api/v1"
+$r = curl.exe -s -X POST "$B/auth/register" -H "Content-Type: application/json" -d '{"email":"you@example.com","password":"choose-a-password","full_name":"Your Name"}' | ConvertFrom-Json
+$H = "Authorization: Bearer " + $r.data.tokens.access_token
+$e = curl.exe -s -X POST "$B/elderly" -H $H -H "Content-Type: application/json" -d '{"full_name":"Grandpa","age":78}' | ConvertFrom-Json
+curl.exe -s -X POST "$B/elderly/$($e.data.id)/recordings" -H $H -F "video=@walk.mp4"
+```

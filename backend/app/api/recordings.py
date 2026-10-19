@@ -1,0 +1,106 @@
+"""Recordings (ERD GaitMonitoring + GaitVideo + GaitAnalysis): upload, list, detail, delete, retry."""
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+from flask import current_app, g, request
+from werkzeug.exceptions import Conflict
+
+from ..analysis import ALLOWED_VIDEO_SUFFIXES, delete_video_file, submit
+from ..extensions import db
+from ..models import GaitVideo, MonitoringSession
+from ..responses import ok
+from ..security import elderly_for_current_user, require_auth, session_for_current_user
+from ..validation import ValidationError, int_arg
+from . import api_v1
+
+UPLOAD_ORIGINS = ("local_video", "simulated")   # "device" uploads come from the camera (Milestone 7)
+STATUSES = ("queued", "processing", "done", "failed")
+
+
+@api_v1.post("/elderly/<elderly_id>/recordings")
+@require_auth
+def upload_recording(elderly_id):
+    elderly = elderly_for_current_user(elderly_id)
+    upload = request.files.get("video")
+    errors = {}
+    if upload is None or not upload.filename:
+        errors["video"] = "A video file is required (multipart field 'video')."
+    suffix = Path(upload.filename).suffix.lower() if upload and upload.filename else ""
+    if upload and upload.filename and suffix not in ALLOWED_VIDEO_SUFFIXES:
+        errors["video"] = f"Allowed types: {', '.join(sorted(ALLOWED_VIDEO_SUFFIXES))}."
+    origin = request.form.get("origin", "local_video")
+    if origin not in UPLOAD_ORIGINS:
+        errors["origin"] = f"Must be one of: {', '.join(UPLOAD_ORIGINS)}."
+    if errors:
+        raise ValidationError(errors)
+
+    session = MonitoringSession(elderly=elderly, origin=origin, uploaded_by_id=g.family_member.id)
+    db.session.add(session)
+    db.session.flush()
+    path = os.path.join(current_app.config["UPLOAD_DIR"], f"{session.id}{suffix}")
+    upload.save(path)
+    session.video = GaitVideo(stored_path=path, original_filename=Path(upload.filename).name[:255],
+                              video_format=suffix.lstrip("."), file_size=os.path.getsize(path))
+    db.session.commit()
+    sid = session.id
+    submit(current_app._get_current_object(), sid)
+    db.session.expire_all()
+    return ok(db.session.get(MonitoringSession, sid).summary(), status=202)
+
+
+@api_v1.get("/elderly/<elderly_id>/recordings")
+@require_auth
+def list_recordings(elderly_id):
+    elderly = elderly_for_current_user(elderly_id)
+    limit = int_arg("limit", 20, 1, 100)
+    offset = int_arg("offset", 0, 0, 1_000_000)
+    q = MonitoringSession.query.filter_by(elderly_id=elderly.id)
+    status = request.args.get("status")
+    if status is not None:
+        if status not in STATUSES:
+            raise ValidationError({"status": f"Must be one of: {', '.join(STATUSES)}."})
+        q = q.filter_by(status=status)
+    total = q.count()
+    rows = q.order_by(MonitoringSession.captured_at.desc()).offset(offset).limit(limit).all()
+    return ok([s.summary() for s in rows], meta={"total": total, "limit": limit, "offset": offset})
+
+
+@api_v1.get("/recordings/<session_id>")
+@require_auth
+def get_recording(session_id):
+    s = session_for_current_user(session_id)
+    data = s.summary()
+    data["error"] = None if s.error_code is None else {"code": s.error_code, "message": s.error_message}
+    data["video"] = None if s.video is None else s.video.to_dict()
+    data["analysis"] = None if s.analysis is None else s.analysis.to_dict()
+    return ok(data)
+
+
+@api_v1.delete("/recordings/<session_id>")
+@require_auth
+def delete_recording(session_id):
+    s = session_for_current_user(session_id)
+    if s.status == "processing":
+        raise Conflict("The recording is being analysed; try again when it finishes.")
+    if s.video is not None:
+        delete_video_file(s.video)
+    db.session.delete(s)
+    db.session.commit()
+    return ok({"deleted": session_id})
+
+
+@api_v1.post("/recordings/<session_id>/retry")
+@require_auth
+def retry_recording(session_id):
+    s = session_for_current_user(session_id)
+    if s.status != "failed":
+        raise Conflict("Only failed recordings can be retried.")
+    if s.video is None or s.video.stored_path is None:
+        raise Conflict("The video was deleted after the failure; upload it again.")
+    s.status, s.error_code, s.error_message, s.attempts, s.finished_at = "queued", None, None, 0, None
+    db.session.commit()
+    submit(current_app._get_current_object(), s.id)
+    db.session.expire_all()
+    return ok(db.session.get(MonitoringSession, session_id).summary(), status=202)

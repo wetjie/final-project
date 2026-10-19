@@ -11,3 +11,4 @@ python-dotenv>=1.0,<2
 requests>=2.32.4,<3
 gunicorn>=23.0; sys_platform != "win32"
 waitress>=3.0; sys_platform == "win32"
+PyJWT>=2.8,<3

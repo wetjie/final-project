@@ -86,7 +86,7 @@ python -m gait_engine path\to\clip.mp4 --origin simulated
 
 Walking on the spot, diagonally, or with a moving camera fails with `unsupported_view`. In a front-view recording, frames where the person is too close to fit in the picture are left out of the analysis automatically.
 
-Only timing metrics are measured: cadence, stride and step time, stance %, step-time asymmetry and stride-time variability. Stride length, step width and walking speed are always `unavailable`, because one uncalibrated camera cannot measure metres.
+Only timing metrics are measured. The side view reports cadence, stride and step time, stance %, swing- and stance-time symmetry ratios, and stride-time variability (≥ 20 cycles). The front view reports only cadence, stride time and step time. Values from fewer than 10 cycles are labelled low reliability, and recordings under 30 fps carry a warning. Stride length, step width and walking speed are always `unavailable`, because one uncalibrated camera cannot measure metres. Every formula and threshold is listed with its source, or marked as an engineering default, in `docs/metric-evidence.md`.
 
 To test with your own walking clips, put them in `gait_engine\tests\clips\`. Clips are git-ignored and never committed. Thresholds are engineering defaults in `gait_engine/config.py`, not clinical values. You can override them with environment variables such as `GAIT_QUALITY_MIN_FPS=12` or `GAIT_ANALYSIS_MIN_CYCLES=3`.
 

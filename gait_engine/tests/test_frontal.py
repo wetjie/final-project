@@ -9,7 +9,7 @@ stance % comes out 2-3 points low.
 import unittest
 
 from gait_engine.config import EngineConfig, GaitSettings, QualityThresholds
-from gait_engine.frontal import FRONT_NOTE, measure_front
+from gait_engine.frontal import FRONT_METRICS, FRONT_NOTE, FRONT_UNSUPPORTED, measure_front
 from gait_engine.pipeline import measure_for_view
 from gait_engine.quality import assess
 from gait_engine.schemas import MeasurementStatus
@@ -58,26 +58,22 @@ class SimulatedTimingTests(unittest.TestCase):
         self.assertAlmostEqual(value(m, "stride_time"), 1.10, delta=0.03)
         self.assertAlmostEqual(value(m, "cadence"), 109.1, delta=3)
         self.assertAlmostEqual(value(m, "step_time"), 0.55, delta=0.02)
-        for side in ("left", "right"):
-            self.assertAlmostEqual(value(m, f"stance_pct_{side}"), 60, delta=5)
-        self.assertLess(value(m, "step_time_asymmetry"), 3)
         self.assertGreaterEqual(m.cycles_detected, 4)
 
     def test_walking_away(self):
         _, m = run(towards=False, start_m=2.5)
         self.assertAlmostEqual(value(m, "stride_time"), 1.10, delta=0.03)
-        self.assertLess(value(m, "step_time_asymmetry"), 3)
+        self.assertAlmostEqual(value(m, "cadence"), 109.1, delta=3)
 
-    def test_asymmetry_is_detected(self):
-        for left_step, truth in ((0.6, 18.2), (0.65, 36.4)):
-            with self.subTest(truth=truth):
-                _, m = run(left_step_s=left_step)
-                self.assertAlmostEqual(value(m, "step_time_asymmetry"), truth, delta=3)
+    def test_asymmetric_walker_keeps_correct_mean_timing(self):
+        _, m = run(left_step_s=0.6)        # steps 0.6 / 0.5 s: stride still 1.10 s, mean step 0.55 s
+        self.assertAlmostEqual(value(m, "stride_time"), 1.10, delta=0.03)
+        self.assertAlmostEqual(value(m, "step_time"), 0.55, delta=0.02)
 
     def test_slow_walk(self):
         _, m = run(stride_s=1.4, stance_frac=0.65, speed_mps=0.6, duration_s=6)
         self.assertAlmostEqual(value(m, "cadence"), 85.7, delta=3)
-        self.assertAlmostEqual(value(m, "stance_pct_left"), 65, delta=5)
+        self.assertAlmostEqual(value(m, "stride_time"), 1.40, delta=0.03)
 
 
 class LabellingTests(unittest.TestCase):
@@ -85,9 +81,22 @@ class LabellingTests(unittest.TestCase):
         _, m = run()
         for name, x in m.metrics.items():
             if x.status is MeasurementStatus.MEASURED:
-                self.assertEqual(x.note, FRONT_NOTE, name)
+                self.assertTrue(x.note.startswith(FRONT_NOTE), name)
         self.assertIn(FRONT_NOTE, m.warnings)
         self.assertEqual(m.events["method"], "front_still_foot (experimental)")
+
+    def test_only_evidence_supported_metrics_are_reported(self):
+        _, m = run()
+        measured = {n for n, x in m.metrics.items() if x.status is MeasurementStatus.MEASURED}
+        self.assertEqual(measured, set(FRONT_METRICS))
+        for name in ("stance_pct_left", "swing_time_symmetry_ratio", "stride_time_variability"):
+            self.assertEqual(m.metrics[name].note, FRONT_UNSUPPORTED)
+
+    def test_frame_rate_below_validated_is_flagged(self):
+        for fps, flagged in ((20.0, True), (30.0, False)):
+            seq = front_walk_sequence(fps=fps)
+            m = measure_for_view(seq, FRONT, CFG)
+            self.assertEqual(any("below the 30 fps" in w for w in m.warnings), flagged, fps)
 
     def test_distances_never_measured(self):
         _, m = run()

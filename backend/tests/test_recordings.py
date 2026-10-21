@@ -18,7 +18,8 @@ def test_upload_is_analysed_and_stored(client, user, elderly, analyzer, app):
     assert rec["status"] == "done" and rec["quality_passed"] is True and rec["origin"] == "simulated"
     d = client.get(f"/api/v1/recordings/{rec['id']}", headers=user["h"]).get_json()["data"]
     a = d["analysis"]
-    assert a["metrics"]["cadence"] == {"value": 104.5, "unit": "steps/min", "status": "measured", "note": None}
+    assert a["metrics"]["cadence"] == {"value": 104.5, "unit": "steps/min", "status": "measured", "note": None,
+                                     "interval": None}
     assert a["metrics"]["stride_length"]["status"] == "unavailable" and a["metrics"]["stride_length"]["value"] is None
     assert a["cycles_detected"] == 12 and a["warnings"] == ["test warning"]
     # no validated rules yet: never "normal", never a risk score

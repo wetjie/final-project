@@ -23,6 +23,8 @@ backend/instance/
 training/data/*
 !training/data/.gitkeep
 training/models/
+# per-walk values derived from GPJATK: no redistribution (release agreement)
+training/evaluation/results/
 *.mp4
 *.avi
 *.mov

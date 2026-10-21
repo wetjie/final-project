@@ -74,18 +74,21 @@ def analyse_detailed(open_source, origin: DataOrigin, config: EngineConfig | Non
         return AnalysisDetail(GaitResult(origin, check.quality, metrics, 0, versions), check, None)
 
     m = measure_for_view(check.pose, check.quality.view, config, subject)
-    result = GaitResult(origin, check.quality, m.metrics, m.cycles_detected, versions, tuple(m.warnings))
+    from .uncertainty import add_intervals
+    m.metrics = add_intervals(m.metrics, m.strides)
+    result = GaitResult(origin, check.quality, m.metrics, m.cycles_detected, versions, tuple(m.warnings),
+                        strides=tuple(m.strides))
     return AnalysisDetail(result, check, m)
 
 
 def measure_for_view(seq: PoseSequence, view: str | None, config: EngineConfig, subject=None):
     """Side view (or unknown): myogait's Zeni pipeline. Front view: the experimental detector."""
     from .gait import measure
-    from .views import FRONT, front_segments
+    from .views import FRONT
 
     if view == FRONT:
-        from .frontal import measure_front
-        m = measure_front(seq, front_segments(seq, config.quality), config.gait, subject)
+        from .frontal import front_stretches, measure_front
+        m = measure_front(seq, front_stretches(seq, config.quality, config.gait), config.gait, subject)
     else:
         m = measure(seq, config.gait, subject)
     fps = seq.source.fps

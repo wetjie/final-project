@@ -115,3 +115,12 @@ class AssessmentTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class StrideRecordSchemaTests(unittest.TestCase):
+    def test_validation(self):
+        from gait_engine.schemas import StrideRecord
+        StrideRecord("left", 1.0, 1.1, 60.0)
+        for bad in (("up", 1.0, 1.1, None), ("left", 1.0, 0.0, None), ("left", 1.0, 1.0, 120.0)):
+            with self.assertRaises(ValueError):
+                StrideRecord(*bad)

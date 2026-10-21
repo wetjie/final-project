@@ -322,7 +322,8 @@ function renderQuality(json) {
 function renderMetrics(tbody, metrics) {
   tbody.innerHTML = Object.keys(METRICS).filter(k => k in metrics).map(k => {
     const m = metrics[k];
-    const value = m.value == null ? "—" : `${fmt(m.value)} ${esc(m.unit)}`;
+    const iv = m.interval ? `<div class="note">95% 区间 ${fmt(m.interval[0])}–${fmt(m.interval[1])}（按本次步幅重抽样）</div>` : "";
+    const value = m.value == null ? "—" : `${fmt(m.value)} ${esc(m.unit)}${iv}`;
     const note = m.note ? `<div class="note">${esc(m.note)}</div>` : "";
     return `<tr><td>${METRICS[k]}${note}</td><td class="num">${value}</td>`
          + `<td><span class="chip ${experimental(m) ? "estimated" : m.status}">${STATUS[m.status] || m.status}${experimental(m) ? "（实验性）" : ""}</span></td></tr>`;

@@ -1,12 +1,14 @@
-"""Gait measurements from a PoseSequence, via myogait (Milestone 3).
+"""Gait measurements from a PoseSequence (side view), via myogait (Milestone 3).
 
 Pipeline (myogait 0.9.1, pinned): left/right label correction -> Butterworth
-filter -> joint angles (needed for cycle segmentation) -> heel-strike / toe-off
-detection (Zeni) -> gait cycles -> spatio-temporal statistics.
+filter -> joint angles -> heel-strike / toe-off detection (Zeni). The timing
+statistics are then built by `events.cycles_from_events`, which does not trust
+the left/right labels: checked against motion capture (docs/accuracy-protocol.md)
+the pose estimator's leg swaps, not missed contacts, caused most side-view
+errors, and myogait's own statistics counted a swapped contact twice.
 
-Only timing metrics are MEASURED: they come straight from detected gait events.
-Distances (stride length, step width) and walking speed need metres, which one
-uncalibrated camera cannot give, so they are always UNAVAILABLE here.
+Distances (stride length, speed) are ESTIMATED by myogait from the person's
+height; step width cannot be seen from the side.
 Sources for every formula: docs/metric-evidence.md.
 """
 from __future__ import annotations
@@ -17,8 +19,9 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from .config import GaitSettings
+from .events import EventCycles, cycles_from_events
 from .pose import PoseSequence
-from .schemas import METRIC_UNITS, Measurement, MeasurementStatus
+from .schemas import METRIC_UNITS, Measurement, MeasurementStatus, StrideRecord
 
 log = logging.getLogger(__name__)
 
@@ -43,7 +46,81 @@ class GaitMeasurement:
     metrics: dict[str, Measurement]
     cycles_detected: int
     warnings: list[str] = field(default_factory=list)
-    events: dict | None = None   # myogait events, for inspection / regression tests
+    events: dict | None = None   # events for viewers / regression tests
+    strides: list[StrideRecord] = field(default_factory=list)   # only when metrics were published
+
+
+def cycles(hs: dict, to: dict, s: GaitSettings, own_to=None) -> EventCycles:
+    return cycles_from_events(hs, to, min_step_s=s.min_step_s, max_step_s=s.max_step_s,
+                              trim_steady_state=s.trim_steady_state, mad_k=s.outlier_mad_k, own_to=own_to)
+
+
+def timing_metrics(c: EventCycles, s: GaitSettings, note: str | None, extra_note: str | None = None) -> dict:
+    """Cadence, stride / step time, stance %, symmetry ratios and stride-time CV from EventCycles.
+
+    `extra_note` is appended to the metrics beyond cadence / stride / step time
+    (used by the front view, where those are not validated in published studies).
+    """
+    out = {}
+
+    def put(name, value, n=note):
+        out[name] = Measurement(round(float(value), 3), METRIC_UNITS[name], MeasurementStatus.MEASURED, n)
+
+    step = float(np.mean(c.steps))
+    put("step_time", step)
+    put("cadence", 60.0 / step)
+    put("stride_time", float(np.mean([x[1] for x in c.strides])))
+    other = "; ".join(x for x in (note, extra_note) if x) or None
+    plausible = [x for x in c.strides if x[2] is not None and s.min_stance_pct <= x[2] <= s.max_stance_pct]
+    for side in ("left", "right"):
+        p = [x[2] for x in plausible if x[0] == side]
+        name = f"stance_pct_{side}"
+        if p:
+            put(name, float(np.mean(p)), other)
+        else:
+            out[name] = Measurement.unavailable("%", f"no {side} cycle with a plausible stance phase "
+                                                     f"({s.min_stance_pct:g}-{s.max_stance_pct:g} %)")
+    phases = {"stance": {"left": [], "right": []}, "swing": {"left": [], "right": []}}
+    for side, duration, pct, _ in plausible:
+        phases["stance"][side].append(pct / 100 * duration)          # Beauchet et al. 2017
+        phases["swing"][side].append(duration - pct / 100 * duration)
+    for phase in ("swing", "stance"):
+        name = f"{phase}_time_symmetry_ratio"
+        left, right = phases[phase]["left"], phases[phase]["right"]
+        if min(len(left), len(right)) >= s.min_cycles_per_side_for_symmetry:
+            put(name, symmetry_ratio(float(np.mean(left)), float(np.mean(right))), other)
+        else:
+            out[name] = Measurement.unavailable(
+                "ratio", f"fewer than {s.min_cycles_per_side_for_symmetry} plausible cycles per side")
+    durations = [x[1] for x in c.strides]
+    if len(durations) >= s.min_cycles_variability_any:
+        var_note = other if len(durations) >= s.min_cycles_for_variability else \
+            "; ".join(x for x in (other, LOW_VARIABILITY.format(n=s.min_cycles_for_variability)) if x)
+        put("stride_time_variability", float(np.std(durations) / np.mean(durations) * 100), var_note)
+    else:
+        out["stride_time_variability"] = Measurement.unavailable(
+            "%", f"{len(durations)} cycles; at least {s.min_cycles_variability_any} are needed for any variability value")
+    return out
+
+
+def stride_records(c: EventCycles, s: GaitSettings) -> list[StrideRecord]:
+    out = []
+    for side, duration, pct, t0 in sorted(c.strides, key=lambda x: x[3]):
+        if pct is not None and not s.min_stance_pct <= pct <= s.max_stance_pct:
+            pct = None
+        out.append(StrideRecord(side, round(t0, 4), round(duration, 4), None if pct is None else round(pct, 2)))
+    return out
+
+
+def events_dict(c: EventCycles, method: str) -> dict:
+    """Assigned events in the layout viewers use: {side_hs: [{time}], ...}."""
+    out = {"method": method, "left_hs": [], "right_hs": [], "left_to": [], "right_to": []}
+    for t, side in c.strikes:
+        out[f"{side}_hs"].append({"time": round(float(t), 4)})
+    for side, duration, pct, t0 in c.strides:
+        if pct is not None:
+            out[f"{side}_to"].append({"time": round(float(t0 + pct / 100 * duration), 4)})
+    return out
 
 
 def measure(seq: PoseSequence, settings: GaitSettings = GaitSettings(), subject=None) -> GaitMeasurement:
@@ -62,64 +139,36 @@ def measure(seq: PoseSequence, settings: GaitSettings = GaitSettings(), subject=
         data = myogait.normalize(data, filters=["butterworth"])
         data = myogait.compute_angles(data)
         data = myogait.detect_events(data, method=settings.event_method)
-        cycles = myogait.segment_cycles(data)
-        height = getattr(subject, "height_m", None)
-        report = myogait.analyze_gait(data, cycles, height_m=height)
     except (ValueError, KeyError, IndexError) as exc:   # e.g. no events found
-        log.info("gait analysis failed: %s", exc)
+        log.info("gait event detection failed: %s", exc)
         return _no_timing(metrics, 0, [f"gait events could not be detected ({exc})"])
 
-    events = data["events"]
-    st = report["spatiotemporal"]
-    n_cycles = int(st.get("n_cycles_total") or 0)
-    validation = myogait.validate_events(data)
-    warnings += [f"event check: {issue}" for issue in validation.get("issues", [])]
-
-    if settings.require_valid_events and not validation.get("valid", False):
-        return _no_timing(metrics, n_cycles, ["detected gait events failed the plausibility check"] + warnings, events)
-    if n_cycles < settings.min_cycles:
+    raw = data["events"]
+    hs = {side: [float(e["time"]) for e in raw.get(f"{side}_hs", [])] for side in ("left", "right")}
+    to = {side: [float(e["time"]) for e in raw.get(f"{side}_to", [])] for side in ("left", "right")}
+    c = cycles(hs, to, settings)
+    events = events_dict(c, f"myogait {settings.event_method} + label-free cycles")
+    n_cycles = len(c.strides)
+    warnings += c.dropped
+    if n_cycles < settings.min_cycles or not c.steps:
         return _no_timing(metrics, n_cycles, warnings + [f"only {n_cycles} gait cycle(s) detected"], events)
 
     low = (LOW_RELIABILITY.format(n=settings.min_strides_reliable_mean)
            if n_cycles < settings.min_strides_reliable_mean else None)
     if low:
         warnings.append(low)
+    metrics.update(timing_metrics(c, settings, low))
 
-    def measured(name, value, note=low):
-        metrics[name] = Measurement(round(float(value), 3), METRIC_UNITS[name], MeasurementStatus.MEASURED, note)
-
-    measured("cadence", st["cadence_steps_per_min"])
-    measured("stride_time", st["stride_time_mean_s"])
-    measured("step_time", st["step_time_mean_s"])
-    for side in ("left", "right"):
-        name = f"stance_pct_{side}"
-        if st.get(name) is not None:
-            measured(name, st[name])
-        else:
-            metrics[name] = Measurement.unavailable("%", f"no {side} cycle with a plausible stance phase (35-80%)")
-
-    phases = phase_times(cycles.get("cycles", []), settings)
-    for phase in ("swing", "stance"):
-        name = f"{phase}_time_symmetry_ratio"
-        left, right = phases[phase]["left"], phases[phase]["right"]
-        if min(len(left), len(right)) < settings.min_cycles_per_side_for_symmetry:
-            metrics[name] = Measurement.unavailable(
-                "ratio", f"fewer than {settings.min_cycles_per_side_for_symmetry} plausible cycles per side")
-        else:
-            measured(name, symmetry_ratio(float(np.mean(left)), float(np.mean(right))))
-
-    if n_cycles >= settings.min_cycles_variability_any:
-        var_note = None if n_cycles >= settings.min_cycles_for_variability else \
-            LOW_VARIABILITY.format(n=settings.min_cycles_for_variability)
-        measured("stride_time_variability", report["variability"]["cycle_duration_cv"], note=var_note)
-    else:
-        metrics["stride_time_variability"] = Measurement.unavailable(
-            "%", f"{n_cycles} cycles; at least {settings.min_cycles_variability_any} are needed for any variability value")
-
+    height = getattr(subject, "height_m", None)
+    report = {}
+    if height is not None:
+        try:
+            report = myogait.analyze_gait(data, myogait.segment_cycles(data), height_m=height)
+            warnings += [str(w) for w in report.get("warnings", [])]
+        except (ValueError, KeyError, IndexError) as exc:
+            log.info("myogait distance scaling failed: %s", exc)
     metrics.update(side_distances(report, height, low))
-
-    warnings += [str(w) for w in report.get("warnings", [])]
-    return GaitMeasurement(metrics, n_cycles, warnings, events)
+    return GaitMeasurement(metrics, n_cycles, warnings, events, stride_records(c, settings))
 
 
 def side_distances(report: dict, height_m: float | None, low_note: str | None) -> dict:
@@ -140,23 +189,6 @@ def side_distances(report: dict, height_m: float | None, low_note: str | None) -
         out["walking_speed"] = Measurement(round(float(ws["speed_mean"]), 3), "m/s", MeasurementStatus.ESTIMATED, note)
     else:
         out["walking_speed"] = Measurement.unavailable("m/s", "myogait could not scale the walking speed")
-    return out
-
-
-def phase_times(cycles: list[dict], settings: GaitSettings) -> dict:
-    """Stance and swing time (s) per side from myogait cycles, plausible cycles only.
-
-    Stance time = stance % x cycle duration; swing time = duration - stance time
-    (definitions as in Beauchet et al. 2017).
-    """
-    out = {"stance": {"left": [], "right": []}, "swing": {"left": [], "right": []}}
-    for c in cycles:
-        pct = c.get("stance_pct")
-        if pct is None or not settings.min_stance_pct <= pct <= settings.max_stance_pct:
-            continue
-        stance = pct / 100 * c["duration"]
-        out["stance"][c["side"]].append(stance)
-        out["swing"][c["side"]].append(c["duration"] - stance)
     return out
 
 

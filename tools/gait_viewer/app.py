@@ -167,7 +167,8 @@ def _subject(height_cm: str, fov: str) -> SubjectInfo | None:
 
 
 def _measurement(m):
-    return {"value": m.value, "unit": m.unit, "status": m.status.value, "note": m.note}
+    return {"value": m.value, "unit": m.unit, "status": m.status.value, "note": m.note,
+            "interval": None if m.interval is None else list(m.interval)}
 
 
 def _error(code, message, status):

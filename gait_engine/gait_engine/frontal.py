@@ -7,34 +7,31 @@ separates stance from swing:
 
     stance starts  = heel strike (HS)      stance ends = toe off (TO)
 
-Only straight walking stretches from `views.front_segments` are used (turns and
-too-close frames excluded), walking towards AND away from the camera (owner's
-decision). A stance that touches the start or end of a stretch is cut off, so
-its start or end is not an event. Cycles (HS to the next HS of the same foot)
-never cross stretches.
+Frames are used when the whole body is in the frame, the person is not turning
+(`views.turning_mask`) and is near enough for stable landmarks (torso >= 8 % of
+the image height; farther away MediaPipe's feet jitter by tens of pixels).
 
-Each stretch is kept only if (a) all its events are plausible (cycle length,
-stance %, left/right alternation) and (b) its cadence agrees within 10 % with
-an independent second method: heel strikes at the peaks of the vertical
-distance between the two ankles (the front-view method of Stenum et al. 2024,
-re-implemented from the paper). Walking away is less precise (Stenum et al.
-2024), so this per-stretch check matters most there, and results that include
-walking away carry FRONT_AWAY_NOTE.
+Heel strikes are the extrema of the vertical distance between the ankles (the
+front-view method of Stenum et al. 2024, re-implemented from the paper), with
+the side taken from the nearest still-foot stance; `events.cycles_from_events`
+builds steps and strides without trusting the left/right labels (MediaPipe
+swaps the legs now and then). Stance % = median duration of whole still-foot
+stances / stride time, so it does not depend on ordering the contacts.
 
-Over the kept stretches, stride time must also be ~2 x step time (within 10 %).
-Cadence is 60 / mean step time: in a short corridor pass there are more steps
-than complete strides.
+Publication check: the cadence must agree within 10 % with at least one
+independent estimate over the same frames: the stride period of the ankle
+signal by autocorrelation (`periodicity`), or the still-foot stance onsets.
+Walking away is less precise (Stenum et al. 2024); results that include it
+carry FRONT_AWAY_NOTE.
 
-This method has NOT been validated against a reference system or manual
-counts. Every value it produces carries FRONT_NOTE.
-
-Cadence, stride time and step time are the measures published front-view
-studies support (Stenum et al. 2024; Mehdizadeh et al. 2021). On the owner's
-request, stance %, the symmetry ratios and stride-time variability are computed
-too, labelled FRONT_UNVALIDATED. Stride length, step width and walking speed
-are ESTIMATED with a pinhole camera model (see `front_distances`) when the
-person's height (and, for speed and stride length, the camera's field of view)
-is known.
+Checked against motion capture on the GPJATK development set
+(docs/accuracy-protocol.md); until that check passes on the held-out test set,
+and on real recordings with a reference, every value carries FRONT_NOTE.
+Stance %, symmetry ratios and variability are also labelled FRONT_UNVALIDATED
+(published front-view studies support cadence and step time only).
+Stride length, step width and walking speed are ESTIMATED with a pinhole camera
+model (see `front_distances`) when the person's height (and, for speed and
+stride length, the camera's field of view) is known.
 """
 from __future__ import annotations
 
@@ -43,11 +40,13 @@ from dataclasses import dataclass
 import numpy as np
 from scipy.signal import butter, filtfilt, find_peaks
 
-from .config import GaitSettings
-from .gait import LOW_RELIABILITY, LOW_VARIABILITY, NEED_HEIGHT, NO_METRES, TIMING_METRICS, GaitMeasurement, symmetry_ratio
+from .config import GaitSettings, QualityThresholds
+from .gait import (LOW_RELIABILITY, NEED_HEIGHT, NO_METRES, TIMING_METRICS, GaitMeasurement, cycles, events_dict,
+                   stride_records, symmetry_ratio, timing_metrics)
+from .periodicity import stride_period
 from .pose import X, Y, PoseSequence
 from .schemas import METRIC_UNITS, Measurement, MeasurementStatus
-from .views import WalkSegment, runs, torso_lengths
+from .views import WalkSegment, in_frame_mask, runs, torso_lengths, turning_mask
 
 FRONT_NOTE = "front view: experimental event detector, not yet validated"
 FRONT_METRICS = ("cadence", "stride_time", "step_time")   # the ones published studies support (Stenum 2024)
@@ -73,6 +72,24 @@ class Stance:
     end_s: float = 0.0    # toe-off time, interpolated between frames
 
 
+def front_stretches(seq: PoseSequence, t: QualityThresholds, s: GaitSettings) -> list[WalkSegment]:
+    """Runs of usable frames: body in frame, not turning, near enough. Direction from the size trend."""
+    fps = seq.source.fps
+    if not fps:
+        return []
+    torso = torso_lengths(seq)
+    h = seq.source.height or 1
+    usable = in_frame_mask(seq) & ~turning_mask(seq, t) & (np.nan_to_num(torso) >= s.front_min_torso_fraction * h)
+    out = []
+    for a, b in runs(usable):
+        if (b - a) / fps < t.front_min_segment_s:
+            continue
+        tt = np.array([seq.frames[i].timestamp_ms / 1000 for i in range(a, b)])
+        slope = float(np.polyfit(tt, np.log(torso[a:b]), 1)[0])       # relative size change per second
+        out.append(WalkSegment(a, b, "towards" if slope > 0 else "away"))
+    return out
+
+
 def detect_stances(seq: PoseSequence, segments: list[WalkSegment], s: GaitSettings) -> list[Stance]:
     fps = seq.source.fps
     w, h = seq.source.width or 1, seq.source.height or 1
@@ -80,8 +97,11 @@ def detect_stances(seq: PoseSequence, segments: list[WalkSegment], s: GaitSettin
     times = np.array([f.timestamp_ms / 1000 for f in seq.frames])
     b, a = butter(2, min(s.front_foot_filter_hz / (fps / 2), 0.99))
     b_size, a_size = butter(2, min(1.0 / (fps / 2), 0.99))
+    pad = 3 * max(len(a), len(b))
     stances = []
     for k, seg in enumerate(segments):
+        if seg.end - seg.start <= pad:
+            continue
         lm = np.stack([seq.frames[i].landmarks for i in range(seg.start, seg.end)])
         # per-frame scale: the body grows as it approaches, so a fixed scale would
         # make far and near steps look different
@@ -131,31 +151,26 @@ def _crossing(t, speed, threshold, i) -> float:
     return float(t[i - 1] + min(max(frac, 0.0), 1.0) * (t[i] - t[i - 1]))
 
 
-def events_from_stances(stances: list[Stance], seq: PoseSequence) -> dict:
-    """Events in myogait's layout (frame + time) so viewers can treat both views alike."""
-    last = len(seq.frames) - 1
-    out = {"method": "front_still_foot (experimental)"}
-    for side in ("left", "right"):
-        out[f"{side}_hs"] = [{"frame": st.start, "time": round(st.start_s, 4)}
-                             for st in stances if st.side == side and not st.cut_start]
-        out[f"{side}_to"] = [{"frame": min(st.end, last), "time": round(st.end_s, 4)}
-                             for st in stances if st.side == side and not st.cut_end]
-    return out
+def _ankle_difference(seq: PoseSequence, seg: WalkSegment, s: GaitSettings) -> np.ndarray | None:
+    """Vertical left-minus-right ankle distance, scaled by torso length and low-passed."""
+    fps = seq.source.fps
+    b, a = butter(2, min(s.front_foot_filter_hz / (fps / 2), 0.99))
+    bs, as_ = butter(2, min(1.0 / (fps / 2), 0.99))
+    if seg.end - seg.start <= 3 * max(len(a), len(b), len(as_), len(bs)):
+        return None
+    h = seq.source.height or 1
+    lm = np.stack([seq.frames[i].landmarks for i in range(seg.start, seg.end)])
+    scale = np.exp(filtfilt(bs, as_, np.log(torso_lengths(seq)[seg.start:seg.end])))
+    return filtfilt(b, a, (lm[:, 27, Y] - lm[:, 28, Y]) * h / scale)
 
 
 def ankle_distance_strikes(seq: PoseSequence, seg: WalkSegment, s: GaitSettings) -> list[float]:
     """Second, independent detector: heel strikes at the extrema of the vertical distance
     between the ankles (Stenum et al. 2024, front view). Returns strike times (s)."""
-    fps = seq.source.fps
-    if seg.end - seg.start < 15:
+    d = _ankle_difference(seq, seg, s)
+    if d is None:
         return []
-    h = seq.source.height or 1
-    lm = np.stack([seq.frames[i].landmarks for i in range(seg.start, seg.end)])
-    torso = torso_lengths(seq)[seg.start:seg.end]
-    b, a = butter(2, min(s.front_foot_filter_hz / (fps / 2), 0.99))
-    bs, as_ = butter(2, min(1.0 / (fps / 2), 0.99))
-    scale = np.exp(filtfilt(bs, as_, np.log(torso)))
-    d = filtfilt(b, a, (lm[:, 27, Y] - lm[:, 28, Y]) * h / scale)
+    fps = seq.source.fps
     prom = s.front_peak_prominence * float(np.percentile(np.abs(d), 95))
     dist = max(1, int(round(s.front_min_step_s * fps)))
     peaks = np.concatenate([find_peaks(d, prominence=prom, distance=dist)[0],
@@ -163,36 +178,43 @@ def ankle_distance_strikes(seq: PoseSequence, seg: WalkSegment, s: GaitSettings)
     return sorted(seq.frames[seg.start + int(i)].timestamp_ms / 1000 for i in peaks)
 
 
-def _stretch_events(stances: list[Stance], k: int, s: GaitSettings):
-    """Strides and steps of one stretch, and the reasons it is implausible (empty = clean)."""
-    own = [st for st in stances if st.segment == k and not st.cut_start]
-    strides, steps, problems = [], [], []
-    for side in ("left", "right"):
-        mine = [st for st in own if st.side == side]
-        for a, b in zip(mine, mine[1:]):
-            duration = b.start_s - a.start_s
-            stance_pct = None if a.cut_end else (a.end_s - a.start_s) / duration * 100
-            if not s.min_cycle_s <= duration <= s.max_cycle_s:
-                problems.append(f"{side} cycle at {a.start_s:.2f} s lasts {duration:.2f} s")
-            elif stance_pct is not None and not s.min_stance_pct <= stance_pct <= s.max_stance_pct:
-                problems.append(f"{side} cycle at {a.start_s:.2f} s has stance {stance_pct:.0f} %")
-            else:
-                strides.append((side, duration, stance_pct))
-    for a, b in zip(own, own[1:]):
-        if a.side == b.side:
-            problems.append(f"heel strikes at {a.start_s:.2f} and {b.start_s:.2f} s not alternating")
-        else:
-            steps.append(b.start_s - a.start_s)
-    return strides, steps, problems
+def independent_cadences(seq: PoseSequence, segs: list[WalkSegment], s: GaitSettings,
+                         stances: list[Stance]) -> dict[str, float]:
+    """Cadence from (a) autocorrelation of the ankle signal and (b) the still-foot stance onsets,
+    over the same stretches; each is independent of the ankle-distance extrema."""
+    out = {}
+    periods, weights = [], []
+    for g in segs:
+        d = _ankle_difference(seq, g, s)
+        if d is None:
+            continue
+        p = stride_period(d, seq.source.fps, s.min_cycle_s, min(s.max_cycle_s, 2 * s.max_step_s))
+        if p is not None:
+            periods.append(p)
+            weights.append(g.end - g.start)
+    if periods:
+        out["autocorrelation"] = 120.0 / float(np.average(periods, weights=weights))
+    hs = {side: [st.start_s for st in stances if st.side == side and not st.cut_start] for side in ("left", "right")}
+    c = cycles(hs, {}, s)
+    if len(c.steps) >= 2:
+        out["still_foot"] = 60.0 / float(np.mean(c.steps))
+    return out
 
 
 def measure_front(seq: PoseSequence, segments: list[WalkSegment], s: GaitSettings = GaitSettings(),
                   subject=None) -> GaitMeasurement:
+    """`segments`: usable stretches from `front_stretches`.
+
+    Heel strikes: extrema of the vertical ankle distance (Stenum et al. 2024),
+    sides from the nearest still-foot stance. Cadence must be confirmed within
+    10 % by autocorrelation or by the still-foot detector. Stance % = median
+    still-foot stance duration / stride time (each stance seen whole).
+    """
     metrics = {name: Measurement.unavailable(METRIC_UNITS[name], NO_METRES)
                for name in ("stride_length", "step_width", "walking_speed")}
     fps = seq.source.fps
     if not fps or not segments:
-        return _no_timing(metrics, 0, ["no straight front-view walking found"])
+        return _no_timing(metrics, 0, ["no usable front-view walking found"])
     if s.front_directions == "towards":
         used = [g for g in segments if g.direction == "towards"]
         if not used:
@@ -202,114 +224,93 @@ def measure_front(seq: PoseSequence, segments: list[WalkSegment], s: GaitSetting
     else:
         used = list(segments)
 
-    def t(i):
-        return seq.frames[i].timestamp_ms / 1000
-
     stances = detect_stances(seq, used, s)
-    events = events_from_stances(stances, seq)
-    warnings = [FRONT_NOTE]
-    strides, steps, second, kept, kept_dirs, kept_segs = [], [], [], [], set(), []
-    tol = s.front_max_disagreement
-    for k, g in enumerate(used):
-        st, sp, problems = _stretch_events(stances, k, s)
-        label = f"{t(g.start):.2f}-{t(g.end - 1):.2f} s ({g.direction})"
-        if problems and s.require_valid_events:
-            warnings.append(f"stretch {label} dropped: " + "; ".join(problems))
-            continue
-        hs = ankle_distance_strikes(seq, g, s)
-        gaps = [b - a for a, b in zip(hs, hs[1:])]
-        if not sp or not gaps:
-            warnings.append(f"stretch {label} dropped: too few steps to cross-check")
-            continue
-        c1, c2 = 60.0 / float(np.mean(sp)), 60.0 / float(np.mean(gaps))
-        if abs(c1 - c2) / ((c1 + c2) / 2) > tol:
-            warnings.append(f"stretch {label} dropped: the two methods disagree ({c1:.1f} vs {c2:.1f} steps/min)")
-            continue
-        strides += st
-        steps += sp
-        second += gaps
-        kept.append(label)
-        kept_dirs.add(g.direction)
-        kept_segs.append((k, g))
+    onsets = [(st.start_s, st.side) for st in stances if not st.cut_start]
+    hs: dict[str, list[float]] = {"left": [], "right": [], "unknown": []}
+    for g in used:
+        for t in ankle_distance_strikes(seq, g, s):
+            near = [o for o in onsets if abs(o[0] - t) <= s.front_label_match_s]
+            hs[min(near, key=lambda o: abs(o[0] - t))[1] if near else "unknown"].append(t)
+    c = cycles(hs, {}, s)
+    events = _snapped_events(c, onsets, s)
     events["segments"] = [{"start": g.start, "end": g.end, "direction": g.direction} for g in used]
-    events["kept_stretches"] = kept
+    warnings = [FRONT_NOTE] + c.dropped
+    if len(c.strides) < s.min_cycles or not c.steps:
+        return _no_timing(metrics, len(c.strides), warnings + [
+            f"only {len(c.strides)} gait cycle(s) found in the usable front-view frames"], events)
 
-    if len(strides) < s.min_cycles or not steps:
-        return _no_timing(metrics, len(strides), warnings + [
-            f"only {len(strides)} gait cycle(s) in stretches that passed the checks"], events)
-    step = float(np.mean(steps))
-    durations = [c[1] for c in strides]
-    stride = float(np.mean(durations))
-    cadence = 60.0 / step
-    if abs(stride - 2 * step) / stride > tol:
-        return _no_timing(metrics, len(strides), warnings + [
-            f"stride time {stride:.2f} s and 2 x step time {2 * step:.2f} s disagree by more than {tol:.0%}"], events)
-    if len(second) < 2:
-        return _no_timing(metrics, len(strides), warnings + [
-            "the second method (ankle distance) found too few steps to confirm the cadence"], events)
-    cadence2 = 60.0 / float(np.mean(second))
-    events["cross_check"] = {"cadence_still_foot": round(cadence, 1), "cadence_ankle_distance": round(cadence2, 1)}
-    if abs(cadence - cadence2) / ((cadence + cadence2) / 2) > tol:
-        return _no_timing(metrics, len(strides), warnings + [
-            f"the two front-view methods disagree: cadence {cadence:.1f} vs {cadence2:.1f} steps/min"], events)
-    warnings.append(f"cadence confirmed by a second method: {cadence:.1f} vs {cadence2:.1f} steps/min")
+    cadence = 60.0 / float(np.mean(c.steps))
+    others = independent_cadences(seq, used, s, stances)
+    events["cross_check"] = {"cadence_ankle_distance": round(cadence, 1),
+                             **{f"cadence_{k}": round(v, 1) for k, v in others.items()}}
+    tol = s.front_max_disagreement
+    agree = {k: v for k, v in others.items() if abs(cadence - v) / ((cadence + v) / 2) <= tol}
+    if not agree:
+        detail = ", ".join(f"{k} {v:.1f}" for k, v in others.items()) or "no independent estimate"
+        return _no_timing(metrics, len(c.strides), warnings + [
+            f"cadence {cadence:.1f} steps/min not confirmed by an independent method within {tol:.0%} "
+            f"({detail})"], events)
+    warnings.append("cadence confirmed: " + ", ".join(f"{k} {v:.1f}" for k, v in agree.items())
+                    + f" vs {cadence:.1f} steps/min")
 
     note = FRONT_NOTE
-    if "away" in kept_dirs:
+    if any(g.direction == "away" for g in used):
         note = f"{note}; {FRONT_AWAY_NOTE}"
         warnings.append(FRONT_AWAY_NOTE)
-    if len(strides) < s.min_strides_reliable_mean:
+    if len(c.strides) < s.min_strides_reliable_mean:
         low = LOW_RELIABILITY.format(n=s.min_strides_reliable_mean)
         note = f"{note}; {low}"
         warnings.append(low)
-
-    def measured(name, value):
-        metrics[name] = Measurement(round(float(value), 3), METRIC_UNITS[name], MeasurementStatus.MEASURED, note)
-
-    measured("stride_time", stride)
-    measured("step_time", step)
-    measured("cadence", cadence)
-    metrics.update(_front_extra(strides, note, s))
-    metrics.update(front_distances(seq, kept_segs, stances, stride, note, subject))
-    return GaitMeasurement(metrics, len(strides), warnings, events)
+    metrics.update(timing_metrics(c, s, note, FRONT_UNVALIDATED))
+    stride = float(np.mean([x[1] for x in c.strides]))
+    metrics.update(_stance_from_durations(stances, stride, s, f"{note}; {FRONT_UNVALIDATED}"))
+    metrics.update(front_distances(seq, used, stances, metrics["stride_time"].value, note, subject))
+    return GaitMeasurement(metrics, len(c.strides), warnings, events, stride_records(c, s))
 
 
-def _front_extra(strides, note, s: GaitSettings) -> dict:
-    """Stance %, symmetry ratios and variability: computed on request, labelled as not validated."""
-    out = {}
-    extra = f"{note}; {FRONT_UNVALIDATED}"
+def _snapped_events(c, onsets, s: GaitSettings) -> dict:
+    """Events for viewers. Ankle-distance extrema give the step timing, but walking towards the
+    camera they come ~0.2 s after the heel strike (GPJATK dev set), so each shown strike is moved
+    to the nearest still-foot stance onset of the same side when one is within 0.3 s. Metrics
+    are not affected (they use the gaps between strikes and the stance durations)."""
+    events = events_dict(c, "front ankle-distance strikes + still-foot stances (experimental)")
     for side in ("left", "right"):
-        pcts = [c[2] for c in strides if c[0] == side and c[2] is not None]
+        mine = [t for t, sd in onsets if sd == side]
+        for e in events[f"{side}_hs"]:
+            near = [t for t in mine if abs(t - e["time"]) <= s.front_event_snap_s]
+            if near:
+                e["time"] = round(float(min(near, key=lambda t: abs(t - e["time"]))), 4)
+    return events
+
+
+def _stance_from_durations(stances: list[Stance], stride_s: float, s: GaitSettings, note: str) -> dict:
+    """Stance % per side = median duration of whole still-foot stances / stride time, and the
+    stance / swing symmetry ratios from the same durations (Beauchet et al. 2017)."""
+    out, stance_s = {}, {}
+    for side in ("left", "right"):
+        pct = [(st.end_s - st.start_s) / stride_s * 100 for st in stances
+               if st.side == side and not st.cut_start and not st.cut_end]
+        pct = [x for x in pct if s.min_stance_pct <= x <= s.max_stance_pct]
         name = f"stance_pct_{side}"
-        out[name] = (Measurement(round(float(np.mean(pcts)), 3), "%", MeasurementStatus.MEASURED, extra) if pcts
-                     else Measurement.unavailable("%", f"no complete {side} stance phase in the kept stretches"))
-    phases = {"stance": {"left": [], "right": []}, "swing": {"left": [], "right": []}}
-    for side, duration, pct in strides:
-        if pct is not None:
-            phases["stance"][side].append(pct / 100 * duration)
-            phases["swing"][side].append(duration - pct / 100 * duration)
-    for phase in ("swing", "stance"):
-        name = f"{phase}_time_symmetry_ratio"
-        left, right = phases[phase]["left"], phases[phase]["right"]
-        if min(len(left), len(right)) >= s.min_cycles_per_side_for_symmetry:
-            out[name] = Measurement(round(symmetry_ratio(float(np.mean(left)), float(np.mean(right))), 3), "ratio",
-                                    MeasurementStatus.MEASURED, extra)
+        if pct:
+            out[name] = Measurement(round(float(np.median(pct)), 3), "%", MeasurementStatus.MEASURED, note)
+            stance_s[side] = (float(np.median(pct)) / 100 * stride_s, len(pct))
         else:
-            out[name] = Measurement.unavailable(
-                "ratio", f"fewer than {s.min_cycles_per_side_for_symmetry} complete cycles per side in the kept stretches")
-    durations = [c[1] for c in strides]
-    if len(durations) >= s.min_cycles_variability_any:
-        var_note = extra if len(durations) >= s.min_cycles_for_variability else \
-            f"{extra}; {LOW_VARIABILITY.format(n=s.min_cycles_for_variability)}"
-        cv = float(np.std(durations) / np.mean(durations) * 100)
-        out["stride_time_variability"] = Measurement(round(cv, 3), "%", MeasurementStatus.MEASURED, var_note)
+            out[name] = Measurement.unavailable("%", f"no whole {side} stance phase in the usable frames")
+    need = s.min_cycles_per_side_for_symmetry
+    if all(side in stance_s and stance_s[side][1] >= need for side in ("left", "right")):
+        st_l, st_r = stance_s["left"][0], stance_s["right"][0]
+        out["stance_time_symmetry_ratio"] = Measurement(round(symmetry_ratio(st_l, st_r), 3), "ratio",
+                                                        MeasurementStatus.MEASURED, note)
+        out["swing_time_symmetry_ratio"] = Measurement(round(symmetry_ratio(stride_s - st_l, stride_s - st_r), 3),
+                                                       "ratio", MeasurementStatus.MEASURED, note)
     else:
-        out["stride_time_variability"] = Measurement.unavailable(
-            "%", f"{len(durations)} cycles; at least {s.min_cycles_variability_any} are needed for any variability value")
+        for name in ("stance_time_symmetry_ratio", "swing_time_symmetry_ratio"):
+            out[name] = Measurement.unavailable("ratio", f"fewer than {need} whole stance phases per side")
     return out
 
 
-def front_distances(seq: PoseSequence, kept_segs, stances, stride_s: float, note: str, subject) -> dict:
+def front_distances(seq: PoseSequence, segs, stances, stride_s: float, note: str, subject) -> dict:
     """Walking speed, stride length and step width ESTIMATED with a pinhole camera model.
 
     Distance to the camera Z = f * torso_m / torso_px, where f (pixels) comes from
@@ -330,7 +331,9 @@ def front_distances(seq: PoseSequence, kept_segs, stances, stride_s: float, note
     bs, as_ = butter(2, min(1.0 / (fps / 2), 0.99))
     f_px = None if fov is None else ((seq.source.height or 1) / 2) / np.tan(np.radians(fov) / 2)
     speeds, weights, widths = [], [], []
-    for k, g in kept_segs:
+    for k, g in enumerate(segs):
+        if g.end - g.start <= 3 * max(len(as_), len(bs)):
+            continue
         tt = np.array([seq.frames[i].timestamp_ms / 1000 for i in range(g.start, g.end)])
         size = np.exp(filtfilt(bs, as_, np.log(torso_px[g.start:g.end])))
         if f_px is not None:                       # distance to the camera, Z = f * torso_m / torso_px
@@ -349,6 +352,9 @@ def front_distances(seq: PoseSequence, kept_segs, stances, stride_s: float, note
         need = "add the camera's vertical field of view to estimate front-view speed and stride length"
         out["walking_speed"] = Measurement.unavailable("m/s", need)
         out["stride_length"] = Measurement.unavailable("m", need)
+    elif not speeds:
+        out["walking_speed"] = Measurement.unavailable("m/s", "no stretch long enough to estimate speed")
+        out["stride_length"] = Measurement.unavailable("m", "no stretch long enough to estimate speed")
     else:
         speed = float(np.average(speeds, weights=weights))
         out["walking_speed"] = Measurement(round(speed, 3), "m/s", MeasurementStatus.ESTIMATED, dist_note)

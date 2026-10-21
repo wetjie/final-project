@@ -23,7 +23,7 @@ from pathlib import Path
 from flask import Flask, current_app
 
 from .extensions import db
-from .models import Assessment, GaitAnalysis, GaitMetric, GaitVideo, MonitoringSession, utcnow
+from .models import Assessment, GaitAnalysis, GaitMetric, GaitStride, GaitVideo, MonitoringSession, utcnow
 
 log = logging.getLogger(__name__)
 MAX_ATTEMPTS = 3
@@ -184,7 +184,13 @@ def store_result(session: MonitoringSession, result, info: dict) -> None:
         warnings=list(result.warnings), engine_versions=dict(result.engine_versions),
     )
     for name, m in result.metrics.items():
-        analysis.metrics.append(GaitMetric(name=name, value=m.value, unit=m.unit, status=m.status.value, note=m.note))
+        iv = getattr(m, "interval", None)
+        analysis.metrics.append(GaitMetric(name=name, value=m.value, unit=m.unit, status=m.status.value, note=m.note,
+                                           interval_low=None if iv is None else iv[0],
+                                           interval_high=None if iv is None else iv[1]))
+    for st in getattr(result, "strides", ()):
+        analysis.strides.append(GaitStride(side=st.side, start_s=st.start_s, duration_s=st.duration_s,
+                                           stance_pct=st.stance_pct))
     if q.passed:
         reasons = (NO_RULES_REASON,)
     else:

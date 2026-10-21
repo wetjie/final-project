@@ -215,6 +215,8 @@ class GaitAnalysis(db.Model):
     metrics = db.relationship("GaitMetric", back_populates="analysis", cascade="all, delete-orphan",
                               order_by="GaitMetric.name")
     assessment = db.relationship("Assessment", back_populates="analysis", uselist=False, cascade="all, delete-orphan")
+    strides = db.relationship("GaitStride", back_populates="analysis", cascade="all, delete-orphan",
+                              order_by="GaitStride.start_s")
 
     def to_dict(self):
         return {
@@ -224,6 +226,7 @@ class GaitAnalysis(db.Model):
                         "mean_landmark_visibility": self.mean_landmark_visibility, "issues": self.quality_issues},
             "cycles_detected": self.cycles_detected,
             "metrics": {m.name: m.to_dict() for m in self.metrics},
+            "strides": [s.to_dict() for s in self.strides],
             "warnings": self.warnings,
             "engine_versions": self.engine_versions,
             "analysed_at": iso(self.analysed_at),
@@ -240,11 +243,32 @@ class GaitMetric(db.Model):
     unit = db.Column(db.String(16), nullable=False)
     status = db.Column(db.String(16), nullable=False)    # measured | estimated | unavailable
     note = db.Column(db.String(500))
+    interval_low = db.Column(db.Float)     # 95 % bootstrap interval over the walk's strides (engine schema 5+)
+    interval_high = db.Column(db.Float)
     analysis = db.relationship("GaitAnalysis", back_populates="metrics")
     __table_args__ = (db.UniqueConstraint("analysis_id", "name"),)
 
     def to_dict(self):
-        return {"value": self.value, "unit": self.unit, "status": self.status, "note": self.note}
+        interval = None if self.interval_low is None else [self.interval_low, self.interval_high]
+        return {"value": self.value, "unit": self.unit, "status": self.status, "note": self.note,
+                "interval": interval}
+
+
+class GaitStride(db.Model):
+    """One gait cycle that passed the engine's checks (engine schema 5+), so short
+    walks on the same day can be pooled for variability and symmetry."""
+    __tablename__ = "gait_strides"
+    id = db.Column(db.String(36), primary_key=True, default=new_id)
+    analysis_id = db.Column(db.String(36), db.ForeignKey("gait_analyses.id", ondelete="CASCADE"), nullable=False, index=True)
+    side = db.Column(db.String(8), nullable=False)        # left | right
+    start_s = db.Column(db.Float, nullable=False)          # heel-strike time within the recording
+    duration_s = db.Column(db.Float, nullable=False)
+    stance_pct = db.Column(db.Float)                       # NULL when the toe off was not seen / implausible
+    analysis = db.relationship("GaitAnalysis", back_populates="strides")
+
+    def to_dict(self):
+        return {"side": self.side, "start_s": self.start_s, "duration_s": self.duration_s,
+                "stance_pct": self.stance_pct}
 
 
 class Assessment(db.Model):

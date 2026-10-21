@@ -34,6 +34,12 @@ class PoseSettings:
     min_pose_presence_confidence: float = 0.5
     min_tracking_confidence: float = 0.5
     max_dimension: int = 1080            # larger frames are downscaled before inference
+    # A detected pose counts as a person only if plausible ([engineering], set after a towel and a
+    # "ghost" pose were counted as people in the owner's corridor videos, 21 Oct 2026):
+    person_min_leg_visibility: float = 0.5    # mean visibility of hip-to-foot landmarks
+    person_max_width_to_height: float = 1.0   # upright: body box no wider than tall
+    person_min_height_ratio: float = 0.5      # a second person must be >= half the main person's height
+    person_duplicate_iou: float = 0.5         # boxes overlapping more than this are the same person
 
 
 @dataclass(frozen=True)
@@ -58,6 +64,11 @@ class QualityThresholds:
     front_min_segment_s: float = 1.0            # [engineering] shortest straight stretch that counts (~2 steps)
     front_min_size_change_per_s: float = 0.08   # [engineering] body size must change >= 8 %/s
     front_size_filter_hz: float = 1.0           # [engineering] smoothing of the body-size signal
+    # Turns: the body is side-on, so shoulder width / torso length drops (owner's corridor
+    # videos: ~0.63 walking straight, 0.03-0.27 in turns). [engineering]
+    front_turn_ratio_fraction: float = 0.6      # below 60 % of the median ratio = turning
+    front_glitch_ratio_fraction: float = 1.6    # above 160 % = implausible landmarks
+    front_turn_margin_s: float = 0.5            # also exclude this long before and after
 
 
 @dataclass(frozen=True)
@@ -79,6 +90,13 @@ class GaitSettings:
     max_cycle_s: float = 2.5
     min_stance_pct: float = 35.0         # [library] myogait drops cycles outside this stance range
     max_stance_pct: float = 80.0
+    front_directions: str = "towards"    # [evidence] "towards" or "both": walking away is less precise
+                                         #   (Stenum et al. 2024; confirmed on the owner's videos)
+    front_max_disagreement: float = 0.10  # [evidence-informed] front-view step-time error ~0.05 s on
+                                         #   ~0.5 s steps (Stenum et al. 2024) -> two methods must agree
+                                         #   within 10 % on cadence, and stride time ~= 2 x step time
+    front_peak_prominence: float = 0.25  # [engineering] ankle-distance peaks: >= 25 % of its 95th percentile
+    front_min_step_s: float = 0.3        # [engineering] closest two heel strikes can be
 
 
 @dataclass(frozen=True)

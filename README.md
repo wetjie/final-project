@@ -16,9 +16,9 @@ PIR motion → ESP32-S3-CAM captures a JPEG burst → upload to Flask backend �
 | `gait_engine/` | Pose + gait analysis package | M3: input, pose, quality checks, gait timing metrics (`analyse()`) |
 | `training/` | Random Forest training/evaluation on real labelled data | M4 |
 | `mobile/` | Flutter app for family members (from your UI prototype) | UI only, static data; wired to API in M6 |
-| `firmware/` | ESP32-S3-CAM Arduino sketch | Your MJPEG + PIR code; upload in M7 |
+| `firmware/` | ESP32-S3-CAM firmware (PlatformIO) | M7: PIR-triggered bursts, chunked upload, heartbeat, measured fps; compiled, not yet run on the board |
 | `tools/gait_viewer/` | Local developer page: upload a video, see skeleton, quality checks, metrics, gait events | Dev tool (after M3) |
-| `tools/mock_device/` | Simulated camera for development | M7 |
+| `tools/mock_device/` | Simulated camera (same protocol as the firmware) | M7: data labelled simulated |
 | `migrations/` | Alembic migrations | M5: initial schema (12 tables) |
 | `deploy/azure/` | Azure configuration | M10 |
 | `docs/` | Architecture, milestones, licence audit | Ongoing |
@@ -40,7 +40,8 @@ py -3.12 -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install --upgrade pip
 pip install -r requirements-dev.txt
-pip install -r ..\gait_engineequirements.txt
+pip install -r ..\gait_engine
+equirements.txt
 copy .env.example .env
 python -c "import secrets; print(secrets.token_urlsafe(48))"   # paste into SECRET_KEY in .env
 flask --app wsgi db upgrade        # creates / updates the database (SQLite in backend\instance\)
@@ -90,7 +91,7 @@ python -m gait_engine path\to\clip.mp4 --origin simulated
 | View | Camera | Walk | Method |
 | --- | --- | --- | --- |
 | **Side** | Beside the walking path, about 3 m away | 2–4 m across the picture | myogait's Zeni method (published; cadence cross-checked) |
-| **Front** (corridor) | At the end of a corridor, about waist height | Straight towards or away from the camera, at least 2 s of straight walking | **Experimental** still-foot detector (`frontal.py`). Checked only on simulated walkers so far; every value carries the note "experimental, not yet validated" |
+| **Front** (corridor) | At the end of a corridor, about eye or waist height | Straight **towards** the camera; walking away is not measured (less precise) | **Experimental** still-foot detector, cross-checked against an independent ankle-distance method (Stenum et al. 2024). Turns are excluded automatically, and results are published only when both methods agree within 10%. Every value carries the note "experimental, not yet validated" |
 
 Walking on the spot, diagonally, or with a moving camera fails with `unsupported_view`. In a front-view recording, frames where the person is too close to fit in the picture are left out of the analysis automatically.
 
@@ -130,7 +131,9 @@ The screens still show built-in sample data; they are connected to the backend i
 
 ## Firmware
 
-See [`firmware/README.md`](firmware/README.md). Copy `secrets.h.example` to `secrets.h` before building.
+PlatformIO project in `firmware/papa_go_cam`. See `firmware/README.md` for setup (device key, `secrets.h`, PC address) and the `pio run` / `pio run -t upload` commands. The board needs to reach the backend, so start Flask with `--host 0.0.0.0`.
+
+To run without hardware, use the mock device (`tools/mock_device/README.md`). Its recordings are labelled simulated.
 
 ## Configuration
 

@@ -97,7 +97,7 @@ def create_device(elderly_id):
     device = Device(elderly=elderly, name=v["name"], key_hash=sha256(key), is_simulated=v.get("is_simulated", False))
     db.session.add(device)
     db.session.commit()
-    data = device.to_dict()
+    data = device.to_dict(current_app.config["DEVICE_OFFLINE_AFTER_S"])
     data["device_key"] = key
     return ok(data, status=201)
 
@@ -106,7 +106,8 @@ def create_device(elderly_id):
 @require_auth
 def list_devices(elderly_id):
     elderly = elderly_for_current_user(elderly_id)
-    return ok([d.to_dict() for d in sorted(elderly.devices, key=lambda d: d.created_at)])
+    after = current_app.config["DEVICE_OFFLINE_AFTER_S"]
+    return ok([d.to_dict(after) for d in sorted(elderly.devices, key=lambda d: d.created_at)])
 
 
 @api_v1.delete("/elderly/<elderly_id>/devices/<device_id>")

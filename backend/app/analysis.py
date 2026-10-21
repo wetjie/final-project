@@ -14,6 +14,7 @@ from __future__ import annotations
 import logging
 import os
 import queue
+import shutil
 import sys
 import threading
 from datetime import timedelta
@@ -34,21 +35,41 @@ _worker: threading.Thread | None = None
 
 
 def load_engine():
-    """Import gait_engine from the repository (it is not pip-installed)."""
+    """Import gait_engine from the repository (it is not pip-installed).
+
+    When the working directory is the repository root, `import gait_engine`
+    can resolve to the outer gait_engine/ folder as an empty namespace package;
+    that is detected (no __file__) and replaced by the real package.
+    """
     try:
-        import gait_engine  # noqa: F401
+        import gait_engine
+        if getattr(gait_engine, "__file__", None):
+            return gait_engine
     except ImportError:
-        sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "gait_engine"))
+        pass
+    for name in [m for m in sys.modules if m == "gait_engine" or m.startswith("gait_engine.")]:
+        del sys.modules[name]
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "gait_engine"))
     import gait_engine
     return gait_engine
 
 
 def default_analyzer(path: str, origin: str):
-    """Real analysis with the gait engine. Returns (GaitResult, video info dict)."""
+    """Real analysis with the gait engine. Returns (GaitResult, video info dict).
+
+    `path` is a video file, or a folder of PGB1 chunks from a camera.
+    """
     load_engine()
     from gait_engine.pipeline import analyse
     from gait_engine.schemas import DataOrigin
-    from gait_engine.video_input import InputError, open_video
+    from gait_engine.video_input import InputError, open_frame_burst, open_video
+
+    if os.path.isdir(path):
+        from .api.device import read_burst
+        frames = read_burst(path)
+        src = open_frame_burst(frames, name="device burst")
+        info = {"width": src.info.width, "height": src.info.height, "duration_s": src.info.duration_s}
+        return analyse(lambda: open_frame_burst(frames, name="device burst"), DataOrigin(origin)), info
 
     info = {}
     try:
@@ -74,6 +95,8 @@ def requeue_unfinished(app: Flask) -> list[str]:
             s.status = "queued"
         db.session.commit()
         purge_expired_videos()
+        from .api.device import expire_stale_device_sessions
+        expire_stale_device_sessions()
         return [s.id for s in pending]
 
 
@@ -113,7 +136,7 @@ def process(app: Flask, session_id: str) -> None:
         db.session.commit()
 
         video = session.video
-        if video is None or not video.stored_path or not os.path.isfile(video.stored_path):
+        if video is None or not video.stored_path or not os.path.exists(video.stored_path):
             _fail(session, "video_missing", "The uploaded video file is no longer available.")
             return
         analyzer = app.extensions.get("gait_analyzer", default_analyzer)
@@ -175,10 +198,13 @@ def _fail(session: MonitoringSession, code: str, message: str) -> None:
 
 def delete_video_file(video: GaitVideo) -> None:
     if video.stored_path:
-        try:
-            os.remove(video.stored_path)
-        except FileNotFoundError:
-            pass
+        if os.path.isdir(video.stored_path):          # camera burst: a folder of chunks
+            shutil.rmtree(video.stored_path, ignore_errors=True)
+        else:
+            try:
+                os.remove(video.stored_path)
+            except FileNotFoundError:
+                pass
         video.stored_path = None
         video.deleted_at = utcnow()
 

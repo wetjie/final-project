@@ -93,6 +93,10 @@ def load_config(instance_path: str | os.PathLike, overrides: dict | None = None)
         "DEMO_MODE": _bool("DEMO_MODE", app_env != "production"),
         "ACCESS_TOKEN_MINUTES": _int("ACCESS_TOKEN_MINUTES", 60, minimum=1),
         "REFRESH_TOKEN_DAYS": _int("REFRESH_TOKEN_DAYS", 7, minimum=1),
+        # A device is "offline" when it has not been in contact for this long (3 missed 60 s heartbeats).
+        "DEVICE_OFFLINE_AFTER_S": _int("DEVICE_OFFLINE_AFTER_S", 180, minimum=10),
+        # A device session that has not been finished after this long is marked failed (upload_incomplete).
+        "DEVICE_SESSION_TIMEOUT_MIN": _int("DEVICE_SESSION_TIMEOUT_MIN", 10, minimum=1),
         # thread = background worker (uploads return 202); sync = analyse inside the request
         "ANALYSIS_MODE": os.environ.get("ANALYSIS_MODE", "thread").strip().lower(),
         "JSON_SORT_KEYS": False,

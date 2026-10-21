@@ -7,6 +7,8 @@ Tolerances reflect what was measured on 19 Oct 2026, including the known bias:
 stance % comes out 2-3 points low.
 """
 import unittest
+from dataclasses import replace
+from unittest import mock
 
 from gait_engine.config import EngineConfig, GaitSettings, QualityThresholds
 from gait_engine.frontal import FRONT_METRICS, FRONT_NOTE, FRONT_UNSUPPORTED, measure_front
@@ -60,8 +62,15 @@ class SimulatedTimingTests(unittest.TestCase):
         self.assertAlmostEqual(value(m, "step_time"), 0.55, delta=0.02)
         self.assertGreaterEqual(m.cycles_detected, 4)
 
-    def test_walking_away(self):
+    def test_walking_away_is_withheld_by_default(self):
         _, m = run(towards=False, start_m=2.5)
+        self.assertIs(m.metrics["cadence"].status, MeasurementStatus.UNAVAILABLE)
+        self.assertIn("walk towards the camera", m.metrics["cadence"].note)
+
+    def test_walking_away_when_allowed(self):
+        cfg = replace(CFG, gait=replace(CFG.gait, front_directions="both"))
+        seq = front_walk_sequence(towards=False, start_m=2.5)
+        m = measure_for_view(seq, assess(seq, cfg.quality).view, cfg)
         self.assertAlmostEqual(value(m, "stride_time"), 1.10, delta=0.03)
         self.assertAlmostEqual(value(m, "cadence"), 109.1, delta=3)
 
@@ -93,7 +102,7 @@ class LabellingTests(unittest.TestCase):
             self.assertEqual(m.metrics[name].note, FRONT_UNSUPPORTED)
 
     def test_frame_rate_below_validated_is_flagged(self):
-        for fps, flagged in ((20.0, True), (30.0, False)):
+        for fps, flagged in ((20.0, True), (29.6, False), (30.0, False)):   # 29.6 = a nominal 30 fps phone
             seq = front_walk_sequence(fps=fps)
             m = measure_for_view(seq, FRONT, CFG)
             self.assertEqual(any("below the 30 fps" in w for w in m.warnings), flagged, fps)
@@ -113,6 +122,57 @@ class LabellingTests(unittest.TestCase):
         m = measure_front(seq, [], GaitSettings())
         self.assertIs(m.metrics["cadence"].status, MeasurementStatus.UNAVAILABLE)
         self.assertIn("no straight front-view walking", m.metrics["cadence"].note)
+
+
+class CrossCheckTests(unittest.TestCase):
+    def test_both_methods_agree_on_the_simulated_walker(self):
+        _, m = run()
+        xc = m.events["cross_check"]
+        self.assertAlmostEqual(xc["cadence_still_foot"], xc["cadence_ankle_distance"], delta=0.1 * xc["cadence_still_foot"])
+        self.assertTrue(any("confirmed by a second method" in w for w in m.warnings))
+
+    def test_disagreeing_methods_publish_nothing(self):
+        # second method finds strikes every 0.4 s (150 steps/min) instead of ~0.55 s
+        with mock.patch("gait_engine.frontal.ankle_distance_strikes", side_effect=lambda seq, g, s: [0.4 * i for i in range(12)]):
+            _, m = run()
+        self.assertIs(m.metrics["cadence"].status, MeasurementStatus.UNAVAILABLE)
+        self.assertIn("disagree", m.metrics["cadence"].note)
+
+    def test_second_method_must_find_steps(self):
+        with mock.patch("gait_engine.frontal.ankle_distance_strikes", return_value=[]):
+            _, m = run()
+        self.assertIn("too few steps", m.metrics["cadence"].note)
+
+    def test_only_implausible_stretches_are_dropped(self):
+        from gait_engine.frontal import measure_front
+        seq = front_walk_sequence(duration_s=6)
+        segs = front_segments(seq, CFG.quality)
+        real = __import__("gait_engine.frontal", fromlist=["_stretch_events"])._stretch_events
+
+        def flaky(stances, k, s):
+            strides, steps, problems = real(stances, k, s)
+            return strides, steps, (["fake problem"] if k == 1 else problems)
+        two = [replace(segs[0], end=segs[0].start + 90), replace(segs[0], start=segs[0].start + 90)]
+        with mock.patch("gait_engine.frontal._stretch_events", side_effect=flaky):
+            m = measure_front(seq, two, GaitSettings())
+        self.assertIs(m.metrics["cadence"].status, MeasurementStatus.MEASURED)
+        self.assertEqual(len(m.events["kept_stretches"]), 1)
+        self.assertTrue(any("dropped: fake problem" in w for w in m.warnings))
+
+
+class TurnTests(unittest.TestCase):
+    def test_turn_frames_are_excluded_with_a_margin(self):
+        from gait_engine.views import turning_mask
+        seq = front_walk_sequence(duration_s=4)
+        for i in range(55, 65):                       # body side-on for 1/3 s: shoulders overlap
+            lm = seq.frames[i].landmarks
+            lm[12, :2] = lm[11, :2]
+        mask = turning_mask(seq, CFG.quality)
+        margin = int(round(CFG.quality.front_turn_margin_s * seq.source.fps))
+        self.assertTrue(mask[55 - margin] and mask[64 + margin])
+        self.assertFalse(mask[55 - margin - 2] or mask[64 + margin + 2])
+        segs = front_segments(seq, CFG.quality)
+        self.assertTrue(all(not (g.start <= 60 < g.end) for g in segs))   # no stretch spans the turn
 
 
 if __name__ == "__main__":

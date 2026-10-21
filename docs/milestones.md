@@ -6,9 +6,9 @@
 | 2 | Video/frame input, pose estimation, landmark quality checks | Done (merged in PR #1) |
 | 3 | Step detection, cadence and supported gait measurements | In review (no real side-view walk across a fixed camera yet) |
 | 4 | Random Forest training and evaluation on real labelled data | Not started |
-| 5 | Flask API, authentication, database, persistent records | In review |
+| 5 | Flask API, authentication, database, persistent records | Done (merged in PR #5) |
 | 6 | Flutter app connected to the backend | Not started |
-| 7 | PIR, ESP32-S3-CAM uploads, device status, mock device | Not started |
+| 7 | PIR, ESP32-S3-CAM uploads, device status, mock device | In review (firmware compiled, not yet run on the board) |
 | 8 | Event notifications, deduplication, failure recovery | Not started |
 | 9 | End-to-end tests and fixes | Not started |
 | 10 | Azure deployment configuration and documentation | Not started |
@@ -264,3 +264,66 @@ Contract: schema version 3.
 - Device uploads (frame bursts with `X-Device-Key`), heartbeats and real device status come in Milestone 7. Notifications are created in Milestone 8.
 - No rate limiting on login yet; no account deletion endpoint yet.
 - The background worker is a single in-process thread, which suits a single-instance prototype. Scaling out would need a real job queue.
+
+## Milestone 7 — results (19 Oct 2026)
+
+**Done**
+
+- **Camera protocol** (backend, `X-Device-Key`): heartbeat; open session; frame chunks in the **PGB1** binary format (re-sending an index replaces that chunk); finish, which checks the frame count and that timestamps increase. Sessions that never finish become `failed` / `upload_incomplete` after 10 min, and their frames are deleted. Camera bursts go through the gait engine via `open_frame_burst`, so the frame rate comes from real capture times.
+- **Device status from real contact only**: `never_seen`, `online` (contact within 180 s) or `offline`, plus the last heartbeat (firmware, RSSI, heap/PSRAM, temperature, last burst frames and **measured fps**). Migration `8b7f6874af26`.
+- **Firmware** moved to **PlatformIO** using the owner's `platformio.ini` from `PIR_Test`:
+  - same pin map, camera tuning and PIR pin
+  - PIR debounce (200 ms), burst capture into PSRAM at full camera speed, stopped 1.5 s after the PIR goes LOW (max 10 s / 4 MB)
+  - upload **after** capture in chunks of 20 frames with 3 retries; 20 s cooldown
+  - heartbeat every 60 s; Wi-Fi with a timeout and reconnection
+  - the original MJPEG preview kept as an option (`ENABLE_PREVIEW`)
+  - Wi-Fi details, server address and device key in a git-ignored `include/secrets.h`
+- **Mock device** (`tools/mock_device/mock_device.py`): same protocol; resamples a video to the camera's rate and VGA width; retries with back-off; recordings from devices registered as simulated are labelled `simulated`.
+- Fixed while testing: the chunk endpoint read the request body twice (the second read was empty), and `load_engine()` could pick up the outer `gait_engine/` folder as an empty namespace package when run from the repository root.
+
+**Tests actually run** (Windows, Python 3.11.9)
+
+- Backend **47/47** (11 new): the device protocol (key required, real status online/offline, full burst → analysis, simulated labelling, chunk retry, frame-count and timestamp checks, malformed chunks, sessions bound to their device, expiry of unfinished uploads), a 4-chunk burst through the **real** MediaPipe engine (analysed at 20.0 fps), and a migration test that now compares every table's **columns**. `pip-audit`: no known vulnerabilities.
+- Mock device 2/2 against a real HTTP server; gait viewer 4/4.
+- **Firmware compiled** with PlatformIO 6.2: RAM 15.2%, flash 28.0% (28.9% with the preview); no warnings from `src/main.cpp`.
+- **Live run on the running server with the mock device**: the device went `never_seen` → `online`; the beach clip went up as 355 frames in 18 chunks in 5.8 s, was analysed in 66 s at 20.0 fps and labelled `simulated`, and the frames were deleted afterwards. The test account was removed.
+
+**Not tested — needs the board**
+
+- **The firmware has not been flashed or run.** PIR triggering, the real burst frame rate, upload over Wi-Fi, heartbeats and heat under burst load are all untested on hardware.
+- Camera orientation: `vflip = 1, hmirror = 0` may mirror the picture left–right if the camera is upside down, which would swap the LEFT/RIGHT labels. Check it in the preview.
+- HTTPS (needed for Azure) is not in the firmware yet; that's Milestone 10.
+
+## Front-view robustness (21 Oct 2026, on the owner's corridor videos)
+
+The owner recorded two corridor videos: 23.3 s and 18.7 s, portrait, 29.6 fps, walking away from and back towards the phone several times (about 6–8 steps per pass, by the owner's estimate). Both passed quality as front view, but nothing was published. Splitting them into six single passes and comparing our detector with an independent method showed what was wrong.
+
+**Problems found → fixed**
+
+| Problem | Fix |
+| --- | --- |
+| A towel on a hook, and a "ghost" pose spanning the person and the background during a turn, were counted as people (`multiple_people` in 2 of 6 passes). The ghost was even **followed as the main person**, because the largest pose was chosen. | A pose is a person only if plausible: legs visible, upright, and for a second person at least half the main person's height and not a duplicate. The person followed is the one continuing from the previous frame (`pose.select_people`). Frames with 2 people in video A: from dozens to 2 of 691. |
+| Implausible events near **turns** | Turns detected from the shoulder-width / torso-length ratio and excluded with a 0.5 s margin (`views.turning_mask`) |
+| One bad event withheld the whole recording | Only the stretch containing it is dropped; clean stretches are kept |
+| Walking **away** unreliable: the two methods disagreed in every away pass | Only walking towards the camera is measured by default (Stenum et al. 2024) |
+| Published cadence (120 / stride) differed 6% from step spacing | Cadence = 60 / mean step time, and stride ≈ 2 × step must hold within 10% |
+| No second opinion | Independent ankle-distance method (Stenum et al. 2024, re-implemented); publish only when both agree within 10% |
+| 29.6 fps phone video flagged as "below 30 fps" | 5% tolerance (warning below 28.5 fps) |
+| Found by a new test: `main in plausible` on NumPy arrays raised an error (also hit by the Parkinson clip) | Identity comparison |
+
+**Results with the new code**
+
+| Recording | Result |
+| --- | --- |
+| Pass A2 (towards) | **Published**: cadence 92.3 steps/min; the methods agree (92.3 / 92.3) |
+| Pass A4 (towards) | **Published**: cadence 87.6; methods agree (87.6 / 86.7) |
+| **Full video A** | **Published**: cadence 87.9, step time 0.68 s, stride time 1.36 s, from 2 clean towards-stretches (6 cycles, so labelled low reliability); methods agree (87.9 / 88.3) |
+| Away passes A3, B1; Oct-19 corridor video | Withheld: "walk towards the camera" |
+| Pass B2 and full video B | Withheld: stance phases detected as 86–95% (implausible), so the only towards-stretch was dropped |
+| Pass A1 | Fails quality: mostly a turn near the camera; under 2 s of straight walking remains |
+
+The published cadences (88–92 steps/min) are consistent across passes. **None of this is validated against a reference.** The owner's "6–8 steps per pass" is only an estimate, so the values remain labelled experimental.
+
+**Tests**: gait engine **97/97** (new: person selection, turn exclusion, cross-check agreement and disagreement, stretch-level dropping, away withheld by default, fps tolerance); backend 47/47; tools 6/6.
+
+**Still open**: why video B's towards-stretch gives implausibly long stance phases; a reference measurement (steps counted, or a stopwatch) to validate the front view.

@@ -85,7 +85,8 @@ def measure_for_view(seq: PoseSequence, view: str | None, config: EngineConfig):
     else:
         m = measure(seq, config.gait)
     fps = seq.source.fps
-    if fps and fps < config.quality.validated_min_fps:
+    # nominal "30 fps" cameras report 29.6-30 fps, so a 5 % tolerance (28.5 fps) is allowed
+    if fps and fps < config.quality.validated_min_fps * 0.95:
         m.warnings.append(
             f"frame rate {fps:.1f} fps is below the {config.quality.validated_min_fps:g} fps used in the "
             "validation studies (Stenum et al. 2024; Mehdizadeh et al. 2021): event timing is less certain")

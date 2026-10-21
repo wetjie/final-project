@@ -10,6 +10,7 @@ import json
 from . import __version__
 
 BEARER = [{"bearerAuth": []}]
+DEVICE = [{"deviceKey": []}]
 
 
 def _envelope(data_schema: dict | None = None) -> dict:
@@ -20,13 +21,19 @@ def _envelope(data_schema: dict | None = None) -> dict:
 
 
 def _op(summary: str, *, auth=True, body=None, ok_status="200", data=None, params=None, multipart=None,
-        errors=("401", "404", "422")) -> dict:
+        errors=("401", "404", "422"), device=False, binary=False) -> dict:
     op = {"summary": summary, "responses": {ok_status: {"description": "Success", "content": {
         "application/json": {"schema": _envelope(data)}}}}}
     for code in errors:
         op["responses"][code] = {"$ref": f"#/components/responses/E{code}"}
-    if auth:
+    if device:
+        op["security"] = DEVICE
+    elif auth:
         op["security"] = BEARER
+    if binary:
+        op["requestBody"] = {"required": True, "content": {"application/octet-stream": {"schema": {
+            "type": "string", "format": "binary",
+            "description": "PGB1 chunk: b'PGB1' then per frame uint32-LE timestamp_ms, uint32-LE length, JPEG bytes"}}}}
     if body:
         op["requestBody"] = {"required": True, "content": {"application/json": {"schema": body}}}
     if multipart:
@@ -72,13 +79,13 @@ def spec() -> dict:
                                                             "properties": {"email": s}},
                                                       errors=("401", "404", "409", "422"))},
         "/elderly/{elderly_id}/devices": {
-            "get": _op("Devices (status is 'never_seen' until the device makes contact)"),
+            "get": _op("Devices; status never_seen / online / offline from real contact times only"),
             "post": _op("Register a camera; the device_key is returned once", ok_status="201", body=_ref("DeviceCreate"),
                         errors=("401", "403", "404", "422"))},
         "/elderly/{elderly_id}/devices/{device_id}": {"delete": _op("Remove a device")},
         "/elderly/{elderly_id}/recordings": {
             "get": _op("Recordings, newest first", params=page + [_q("status", {"type": "string",
-                       "enum": ["queued", "processing", "done", "failed"]})]),
+                       "enum": ["receiving", "queued", "processing", "done", "failed"]})]),
             "post": _op("Upload a walking video; analysed in the background (202)", ok_status="202",
                         multipart={"type": "object", "required": ["video"], "properties": {
                             "video": {"type": "string", "format": "binary",
@@ -95,6 +102,21 @@ def spec() -> dict:
                 "cadence", "stride_time", "step_time", "stance_pct_left", "stance_pct_right",
                 "swing_time_symmetry_ratio", "stance_time_symmetry_ratio", "stride_time_variability"]}),
                 _q("days", {"type": "integer", "minimum": 1, "maximum": 365, "default": 30})])},
+        "/device/heartbeat": {"post": _op("Camera heartbeat (every 60 s); updates last_seen and status", device=True,
+                                          body=_ref("Heartbeat"), errors=("401", "422"))},
+        "/device/sessions": {"post": _op("Camera: PIR fired, open a recording", device=True, ok_status="201",
+                                         body={"type": "object", "properties": {"motion_detected": {"type": "boolean"}}},
+                                         errors=("401", "422"))},
+        "/device/sessions/{session_id}/frames": {"post": _op(
+            "Camera: upload one chunk of frames (same index again replaces it)", device=True, binary=True,
+            params=[{"name": "index", "in": "query", "required": True, "schema": {"type": "integer", "minimum": 0,
+                                                                                  "maximum": 9999}}],
+            errors=("401", "404", "409", "422"))},
+        "/device/sessions/{session_id}/finish": {"post": _op(
+            "Camera: all chunks sent; frame count is checked, then queued for analysis (202)", device=True,
+            ok_status="202", body={"type": "object", "required": ["frames"],
+                                   "properties": {"frames": {"type": "integer", "minimum": 1}}},
+            errors=("401", "404", "409", "422"))},
         "/notifications": {"get": _op("My notifications (created by alert logic, Milestone 8)", params=page,
                                       errors=("401", "422"))},
         "/notifications/{notification_id}/read": {"post": _op("Mark a notification as read")},
@@ -118,7 +140,8 @@ def spec() -> dict:
         "servers": [{"url": "/api/v1"}],
         "paths": paths,
         "components": {
-            "securitySchemes": {"bearerAuth": {"type": "http", "scheme": "bearer", "bearerFormat": "JWT"}},
+            "securitySchemes": {"bearerAuth": {"type": "http", "scheme": "bearer", "bearerFormat": "JWT"},
+                                "deviceKey": {"type": "apiKey", "in": "header", "name": "X-Device-Key"}},
             "responses": {"E401": err(401, "Missing, invalid or expired token"), "E403": err(403, "Not allowed"),
                           "E404": err(404, "Not found, or not linked to your account"),
                           "E409": err(409, "Conflict with the current state"),
@@ -140,6 +163,11 @@ def spec() -> dict:
                                                                                       "maximum": 130},
                                                               "gender": {"type": "string",
                                                                          "enum": ["female", "male", "other"]}}},
+                "Heartbeat": {"type": "object", "properties": {
+                    "firmware_version": s, "uptime_s": {"type": "integer"}, "rssi_dbm": {"type": "integer"},
+                    "free_heap": {"type": "integer"}, "free_psram": {"type": "integer"},
+                    "last_burst_frames": {"type": "integer"}, "last_burst_fps": {"type": "number"},
+                    "temperature_c": {"type": "number"}}},
                 "DeviceCreate": {"type": "object", "required": ["name"], "properties": {
                     "name": s, "is_simulated": {"type": "boolean", "description": "demo mode only"}}},
             },

@@ -50,6 +50,10 @@ def test_migration_matches_models(tmp_path, monkeypatch):
                        capture_output=True, text=True, timeout=120)
     assert r.returncode == 0, r.stderr[-2000:]
     engine = sa.create_engine(f"sqlite:///{db_file.as_posix()}")
-    migrated = set(sa.inspect(engine).get_table_names()) - {"alembic_version"}
+    insp = sa.inspect(engine)
+    migrated = set(insp.get_table_names()) - {"alembic_version"}
+    columns = {t: {c["name"] for c in insp.get_columns(t)} for t in migrated}
     engine.dispose()
     assert migrated == set(db.metadata.tables)
+    for name, table in db.metadata.tables.items():
+        assert columns[name] == {c.name for c in table.columns}, f"columns of {name} differ from the migration"

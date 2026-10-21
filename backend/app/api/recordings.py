@@ -16,7 +16,7 @@ from ..validation import ValidationError, int_arg
 from . import api_v1
 
 UPLOAD_ORIGINS = ("local_video", "simulated")   # "device" uploads come from the camera (Milestone 7)
-STATUSES = ("queued", "processing", "done", "failed")
+STATUSES = ("receiving", "queued", "processing", "done", "failed")
 
 
 @api_v1.post("/elderly/<elderly_id>/recordings")
@@ -82,8 +82,8 @@ def get_recording(session_id):
 @require_auth
 def delete_recording(session_id):
     s = session_for_current_user(session_id)
-    if s.status == "processing":
-        raise Conflict("The recording is being analysed; try again when it finishes.")
+    if s.status in ("processing", "receiving"):
+        raise Conflict("The recording is still being received or analysed; try again when it finishes.")
     if s.video is not None:
         delete_video_file(s.video)
     db.session.delete(s)

@@ -116,15 +116,23 @@ class Device(db.Model):
     name = db.Column(db.String(64), nullable=False)
     key_hash = db.Column(db.String(64), unique=True, nullable=False)     # sha256 of the device key
     is_simulated = db.Column(db.Boolean, nullable=False, default=False)  # mock device (demo mode)
-    last_seen_at = db.Column(db.DateTime)                                # only set by real contact (M7)
+    last_seen_at = db.Column(db.DateTime)                                # set only when the device contacts us
+    firmware_version = db.Column(db.String(32))
+    last_heartbeat = db.Column(db.JSON)          # what the device last reported (rssi, uptime, fps ...)
     created_at = db.Column(db.DateTime, nullable=False, default=utcnow)
     elderly = db.relationship("ElderlyUser", back_populates="devices")
 
-    def to_dict(self):
+    def status(self, offline_after_s: int) -> str:
+        """never_seen / online / offline, from real contact times only (never invented)."""
+        if self.last_seen_at is None:
+            return "never_seen"
+        return "online" if (utcnow() - self.last_seen_at).total_seconds() <= offline_after_s else "offline"
+
+    def to_dict(self, offline_after_s: int = 180):
         return {"id": self.id, "elderly_id": self.elderly_id, "name": self.name, "is_simulated": self.is_simulated,
-                "last_seen_at": iso(self.last_seen_at), "created_at": iso(self.created_at),
-                # never invented: a device that has not been in contact is "never_seen"
-                "status": "never_seen" if self.last_seen_at is None else "seen"}
+                "status": self.status(offline_after_s), "last_seen_at": iso(self.last_seen_at),
+                "firmware_version": self.firmware_version, "last_heartbeat": self.last_heartbeat,
+                "created_at": iso(self.created_at)}
 
 
 class MonitoringSession(db.Model):
@@ -135,7 +143,7 @@ class MonitoringSession(db.Model):
     device_id = db.Column(db.String(36), db.ForeignKey("devices.id", ondelete="SET NULL"))
     uploaded_by_id = db.Column(db.String(36), db.ForeignKey("family_members.id", ondelete="SET NULL"))
     origin = db.Column(db.String(16), nullable=False)          # device | local_video | simulated
-    status = db.Column(db.String(16), nullable=False, default="queued")   # queued | processing | done | failed
+    status = db.Column(db.String(16), nullable=False, default="queued")   # receiving | queued | processing | done | failed
     error_code = db.Column(db.String(64))
     error_message = db.Column(db.String(500))
     attempts = db.Column(db.Integer, nullable=False, default=0)
@@ -166,7 +174,8 @@ class GaitVideo(db.Model):
                            unique=True, nullable=False)
     stored_path = db.Column(db.String(500))       # NULL once deleted (privacy)
     original_filename = db.Column(db.String(255))
-    video_format = db.Column(db.String(16))
+    video_format = db.Column(db.String(16))       # mp4 ... or "jpeg_burst" (device chunks in a folder)
+    frame_count = db.Column(db.Integer)
     file_size = db.Column(db.Integer)
     duration_s = db.Column(db.Float)
     width = db.Column(db.Integer)
@@ -176,6 +185,7 @@ class GaitVideo(db.Model):
 
     def to_dict(self):
         return {"original_filename": self.original_filename, "video_format": self.video_format,
+                "frame_count": self.frame_count,
                 "file_size": self.file_size, "duration_s": self.duration_s, "width": self.width,
                 "height": self.height, "stored": self.stored_path is not None, "deleted_at": iso(self.deleted_at)}
 

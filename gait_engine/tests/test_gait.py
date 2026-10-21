@@ -46,11 +46,24 @@ class RegressionTests(unittest.TestCase):
                 self.assertIs(m.status, MEASURED)
                 self.assertAlmostEqual(m.value, value, places=3)
 
-    def test_distances_never_measured(self):
-        for name in ("stride_length", "step_width", "walking_speed"):
+    def test_distances_need_height(self):
+        for name in ("stride_length", "walking_speed"):
             m = self.result.metrics[name]
             self.assertIs(m.status, UNAVAILABLE)
-            self.assertEqual(m.note, NO_METRES)
+            self.assertIn("height", m.note)
+        self.assertIn("front view", self.result.metrics["step_width"].note)
+
+    def test_distances_estimated_with_height(self):
+        from gait_engine.schemas import SubjectInfo
+        m = measure(load_pose_fixture(), GaitSettings(), SubjectInfo(height_m=1.70))
+        self.assertIs(m.metrics["stride_length"].status, MeasurementStatus.ESTIMATED)
+        self.assertAlmostEqual(m.metrics["stride_length"].value, 0.701, places=3)      # locked, myogait 0.9.1
+        self.assertAlmostEqual(m.metrics["walking_speed"].value, 0.441, places=3)
+        # consistency: speed ~ stride length / stride time
+        self.assertAlmostEqual(m.metrics["walking_speed"].value,
+                               m.metrics["stride_length"].value / m.metrics["stride_time"].value, delta=0.02)
+        self.assertIn("estimated from the person's height", m.metrics["stride_length"].note)
+        self.assertIs(m.metrics["step_width"].status, UNAVAILABLE)
 
     def test_cadence_agrees_with_independent_estimate(self):
         """Stride frequency from the left-right ankle separation (no event detection)."""
@@ -81,9 +94,9 @@ class NotEnoughDataTests(unittest.TestCase):
             self.assertIs(m.metrics[name].status, UNAVAILABLE, name)
             self.assertTrue(m.metrics[name].note)
 
-    def test_variability_needs_enough_cycles(self):
+    def test_variability_label_follows_the_threshold(self):
         m = measure(load_pose_fixture(), GaitSettings(min_cycles_for_variability=LOCKED_CYCLES + 1))
-        self.assertIs(m.metrics["stride_time_variability"].status, UNAVAILABLE)
+        self.assertIn("Kroneberg", m.metrics["stride_time_variability"].note)
         self.assertIs(m.metrics["cadence"].status, MEASURED)
 
     def test_unknown_fps(self):
@@ -123,12 +136,19 @@ class ReliabilityTests(unittest.TestCase):
             self.assertIs(m.metrics[name].status, MEASURED)
             self.assertEqual(m.metrics[name].note, note)
         self.assertIn(note, m.warnings)
-        self.assertIs(m.metrics["stride_time_variability"].status, UNAVAILABLE)   # needs 20
+        self.assertIn("Kroneberg", m.metrics["stride_time_variability"].note)      # < 20: labelled
 
-    def test_variability_needs_twenty_cycles(self):
+    def test_variability_below_twenty_cycles_is_labelled(self):
         m = measure(load_pose_fixture(first_frames=300))      # 11 cycles
+        v = m.metrics["stride_time_variability"]
+        self.assertIs(v.status, MEASURED)
+        self.assertIn("Kroneberg", v.note)
+
+    def test_variability_needs_at_least_four_cycles(self):
+        m = measure(load_pose_fixture(first_frames=150))      # 4 cycles
+        self.assertIs(m.metrics["stride_time_variability"].status, MEASURED)
+        m = measure(load_pose_fixture(), GaitSettings(min_cycles_variability_any=LOCKED_CYCLES + 1))
         self.assertIs(m.metrics["stride_time_variability"].status, UNAVAILABLE)
-        self.assertIn("Kroneberg", m.metrics["stride_time_variability"].note)
 
 
 class SymmetryRatioTests(unittest.TestCase):

@@ -1,7 +1,8 @@
 """History and trends (replaces the ERD's stored GaitRecord / HistoricalTrend).
 
-Per-walk points: every MEASURED value of the metric from recordings that passed
-the quality checks.
+Per-walk points: every MEASURED or ESTIMATED value of the metric from
+recordings that passed the quality checks (each point carries its status;
+distances in metres are only ever estimated).
 
 Daily values: walks on the same day are pooled, weighting each walk's value by
 its gait cycles, so short corridor walks can add up to the ~10 strides needed
@@ -24,7 +25,8 @@ from ..security import elderly_for_current_user, require_auth
 from ..validation import ValidationError, int_arg
 from . import api_v1
 
-POOLABLE = ("cadence", "stride_time", "step_time", "stance_pct_left", "stance_pct_right")
+POOLABLE = ("cadence", "stride_time", "step_time", "stance_pct_left", "stance_pct_right",
+            "stride_length", "walking_speed", "step_width")
 POINT_ONLY = ("swing_time_symmetry_ratio", "stance_time_symmetry_ratio", "stride_time_variability")
 MIN_RELIABLE_CYCLES = 10
 
@@ -44,12 +46,12 @@ def trends(elderly_id):
             .join(GaitMetric, GaitMetric.analysis_id == GaitAnalysis.id)
             .filter(MonitoringSession.elderly_id == elderly.id, MonitoringSession.status == "done",
                     MonitoringSession.captured_at >= since, GaitAnalysis.quality_passed.is_(True),
-                    GaitMetric.name == metric, GaitMetric.status == "measured")
+                    GaitMetric.name == metric, GaitMetric.status.in_(("measured", "estimated")))
             .order_by(MonitoringSession.captured_at).all())
 
     unit = rows[0][2].unit if rows else None
     points = [{"session_id": s.id, "captured_at": iso(s.captured_at), "value": m.value, "cycles": a.cycles_detected,
-               "view": a.view, "origin": s.origin, "note": m.note} for s, a, m in rows]
+               "view": a.view, "origin": s.origin, "status": m.status, "note": m.note} for s, a, m in rows]
     daily = []
     if metric in POOLABLE:
         by_day = defaultdict(list)

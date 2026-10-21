@@ -70,6 +70,22 @@ class Fields:
             self.values[name] = value
         return self
 
+    def number(self, name, *, required=False, minimum=None, maximum=None):
+        if name not in self.body or self.body[name] is None:
+            if required and not self.partial:
+                self.errors[name] = "This field is required."
+            elif name in self.body:
+                self.values[name] = None
+            return self
+        value = self.body[name]
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            self.errors[name] = "Must be a number."
+        elif (minimum is not None and value < minimum) or (maximum is not None and value > maximum):
+            self.errors[name] = f"Must be between {minimum} and {maximum}."
+        else:
+            self.values[name] = float(value)
+        return self
+
     def boolean(self, name, *, required=False):
         if name not in self.body:
             if required and not self.partial:

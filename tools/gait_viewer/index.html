@@ -93,6 +93,13 @@
           <option value="simulated">模拟/合成 simulated</option>
         </select>
       </label>
+      <label class="inline">身高 (cm)
+        <input id="heightCm" type="number" min="80" max="230" step="1" placeholder="可选" style="width:6em">
+      </label>
+      <label class="inline">镜头垂直视角 (°)
+        <input id="vfov" type="number" min="10" max="170" step="0.1" placeholder="可选，正面速度/步长需要" style="width:14em">
+      </label>
+      <div class="status">填身高后可<strong>估算</strong>步长、速度（侧面）和步宽（正面）；正面的速度与步长还需要镜头垂直视角。距离永远是估算值，不是测量值。</div>
       <label class="inline"><input id="diagnostic" type="checkbox"> 质量未通过时也计算指标（仅诊断）</label>
       <button id="submit" type="submit" disabled>分析</button>
       <div id="status" class="status"></div>
@@ -237,6 +244,8 @@ $("form").addEventListener("submit", async e => {
   body.append("video", file);
   body.append("origin", $("origin").value);
   if ($("diagnostic").checked) body.append("diagnostic", "1");
+  if ($("heightCm").value) body.append("height_cm", $("heightCm").value);
+  if ($("vfov").value) body.append("camera_vfov_deg", $("vfov").value);
   $("submit").disabled = true;
   const started = Date.now();
   const tick = () => setStatus(`<span class="spinner"></span>正在分析… ${Math.round((Date.now() - started) / 1000)} 秒（本机实测：每 10 秒 720p 视频约需 40–50 秒）`);

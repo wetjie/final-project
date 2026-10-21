@@ -54,10 +54,22 @@ def load_engine():
     return gait_engine
 
 
-def default_analyzer(path: str, origin: str):
+def subject_for(session: MonitoringSession):
+    """Height (elderly profile) and camera field of view (upload / device) for the engine, or None."""
+    height_cm = session.elderly.height_cm if session.elderly else None
+    if height_cm is None and session.camera_vfov_deg is None:
+        return None
+    load_engine()
+    from gait_engine.schemas import SubjectInfo
+    return SubjectInfo(height_m=None if height_cm is None else height_cm / 100,
+                       camera_vfov_deg=session.camera_vfov_deg)
+
+
+def default_analyzer(path: str, origin: str, subject=None):
     """Real analysis with the gait engine. Returns (GaitResult, video info dict).
 
-    `path` is a video file, or a folder of PGB1 chunks from a camera.
+    `path` is a video file, or a folder of PGB1 chunks from a camera. `subject`
+    (SubjectInfo or None) lets the engine ESTIMATE distances in metres.
     """
     load_engine()
     from gait_engine.pipeline import analyse
@@ -69,7 +81,8 @@ def default_analyzer(path: str, origin: str):
         frames = read_burst(path)
         src = open_frame_burst(frames, name="device burst")
         info = {"width": src.info.width, "height": src.info.height, "duration_s": src.info.duration_s}
-        return analyse(lambda: open_frame_burst(frames, name="device burst"), DataOrigin(origin)), info
+        return analyse(lambda: open_frame_burst(frames, name="device burst"), DataOrigin(origin),
+                       subject=subject), info
 
     info = {}
     try:
@@ -77,7 +90,7 @@ def default_analyzer(path: str, origin: str):
         info = {"width": src_info.width, "height": src_info.height, "duration_s": src_info.duration_s}
     except InputError:
         pass   # analyse() reports it as a failed quality check
-    return analyse(lambda: open_video(path), DataOrigin(origin)), info
+    return analyse(lambda: open_video(path), DataOrigin(origin), subject=subject), info
 
 
 def submit(app: Flask, session_id: str) -> None:
@@ -141,7 +154,7 @@ def process(app: Flask, session_id: str) -> None:
             return
         analyzer = app.extensions.get("gait_analyzer", default_analyzer)
         try:
-            result, info = analyzer(video.stored_path, session.origin)
+            result, info = analyzer(video.stored_path, session.origin, subject_for(session))
         except FileNotFoundError as exc:      # e.g. pose model not downloaded
             _fail(session, "engine_unavailable", str(exc)[:500])
             return

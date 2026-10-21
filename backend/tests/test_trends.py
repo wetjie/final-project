@@ -1,4 +1,4 @@
-"""Trends: measured values only, daily pooling of short walks (10-cycle reliability rule)."""
+"""Trends: measured and estimated values only, daily pooling of short walks (10-cycle reliability rule)."""
 from conftest import fake_result, video_upload
 
 
@@ -31,5 +31,13 @@ def test_unavailable_values_and_point_only_metrics(client, user, elderly, analyz
     assert client.get(url + "?metric=step_time", headers=user["h"]).get_json()["data"]["points"] == []   # unavailable
     var = client.get(url + "?metric=stride_time_variability", headers=user["h"]).get_json()["data"]
     assert var["daily"] == []                                          # a CV cannot be pooled
-    assert client.get(url + "?metric=stride_length", headers=user["h"]).status_code == 422
+    assert client.get(url + "?metric=foot_angle", headers=user["h"]).status_code == 422
     assert client.get(url + "?days=0", headers=user["h"]).status_code == 422
+
+
+def test_estimated_distances_are_trended_with_their_status(client, user, elderly, analyzer):
+    add(client, user, elderly, analyzer, cycles=6, speed=0.9)
+    add(client, user, elderly, analyzer, cycles=6)                    # no height -> unavailable, not a point
+    body = client.get(f"/api/v1/elderly/{elderly['id']}/trends?metric=walking_speed", headers=user["h"]).get_json()["data"]
+    assert [p["value"] for p in body["points"]] == [0.9] and body["points"][0]["status"] == "estimated"
+    assert body["unit"] == "m/s" and body["daily"][0]["cycles"] == 6

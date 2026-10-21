@@ -19,6 +19,7 @@ from .schemas import (  # noqa: F401
     MeasurementStatus,
     QualityIssue,
     QualityReport,
+    SubjectInfo,
 )
 
 __version__ = "0.3.0"

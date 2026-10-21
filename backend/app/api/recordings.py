@@ -14,6 +14,7 @@ from ..responses import ok
 from ..security import elderly_for_current_user, require_auth, session_for_current_user
 from ..validation import ValidationError, int_arg
 from . import api_v1
+from .elderly import VFOV_DEG
 
 UPLOAD_ORIGINS = ("local_video", "simulated")   # "device" uploads come from the camera (Milestone 7)
 STATUSES = ("receiving", "queued", "processing", "done", "failed")
@@ -33,10 +34,19 @@ def upload_recording(elderly_id):
     origin = request.form.get("origin", "local_video")
     if origin not in UPLOAD_ORIGINS:
         errors["origin"] = f"Must be one of: {', '.join(UPLOAD_ORIGINS)}."
+    fov = request.form.get("camera_vfov_deg", "").strip()
+    if fov:
+        try:
+            fov = float(fov)
+            if not VFOV_DEG[0] <= fov <= VFOV_DEG[1]:
+                raise ValueError
+        except ValueError:
+            errors["camera_vfov_deg"] = f"Must be a number between {VFOV_DEG[0]} and {VFOV_DEG[1]}."
     if errors:
         raise ValidationError(errors)
 
-    session = MonitoringSession(elderly=elderly, origin=origin, uploaded_by_id=g.family_member.id)
+    session = MonitoringSession(elderly=elderly, origin=origin, uploaded_by_id=g.family_member.id,
+                                camera_vfov_deg=fov or None)
     db.session.add(session)
     db.session.flush()
     path = os.path.join(current_app.config["UPLOAD_DIR"], f"{session.id}{suffix}")

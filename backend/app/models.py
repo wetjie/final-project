@@ -99,6 +99,7 @@ class ElderlyUser(db.Model):
     full_name = db.Column(db.String(120), nullable=False)
     age = db.Column(db.Integer)
     gender = db.Column(db.String(16))
+    height_cm = db.Column(db.Integer)            # optional; lets the engine ESTIMATE distances (metres)
     created_at = db.Column(db.DateTime, nullable=False, default=utcnow)
     family_members = db.relationship("FamilyMember", secondary=family_elderly, back_populates="elderly")
     sessions = db.relationship("MonitoringSession", back_populates="elderly", cascade="all, delete-orphan")
@@ -106,7 +107,7 @@ class ElderlyUser(db.Model):
 
     def to_dict(self):
         return {"id": self.id, "full_name": self.full_name, "age": self.age, "gender": self.gender,
-                "created_at": iso(self.created_at)}
+                "height_cm": self.height_cm, "created_at": iso(self.created_at)}
 
 
 class Device(db.Model):
@@ -119,6 +120,7 @@ class Device(db.Model):
     last_seen_at = db.Column(db.DateTime)                                # set only when the device contacts us
     firmware_version = db.Column(db.String(32))
     last_heartbeat = db.Column(db.JSON)          # what the device last reported (rssi, uptime, fps ...)
+    camera_vfov_deg = db.Column(db.Float)        # vertical field of view of the sent frames, entered by the owner
     created_at = db.Column(db.DateTime, nullable=False, default=utcnow)
     elderly = db.relationship("ElderlyUser", back_populates="devices")
 
@@ -132,7 +134,7 @@ class Device(db.Model):
         return {"id": self.id, "elderly_id": self.elderly_id, "name": self.name, "is_simulated": self.is_simulated,
                 "status": self.status(offline_after_s), "last_seen_at": iso(self.last_seen_at),
                 "firmware_version": self.firmware_version, "last_heartbeat": self.last_heartbeat,
-                "created_at": iso(self.created_at)}
+                "camera_vfov_deg": self.camera_vfov_deg, "created_at": iso(self.created_at)}
 
 
 class MonitoringSession(db.Model):
@@ -148,6 +150,7 @@ class MonitoringSession(db.Model):
     error_message = db.Column(db.String(500))
     attempts = db.Column(db.Integer, nullable=False, default=0)
     motion_detected = db.Column(db.Boolean)                    # PIR trigger (device uploads, M7)
+    camera_vfov_deg = db.Column(db.Float)      # upload form, or copied from the device; used for front-view distances
     captured_at = db.Column(db.DateTime, nullable=False, default=utcnow)
     created_at = db.Column(db.DateTime, nullable=False, default=utcnow, index=True)
     finished_at = db.Column(db.DateTime)
@@ -160,7 +163,7 @@ class MonitoringSession(db.Model):
         return {
             "id": self.id, "elderly_id": self.elderly_id, "origin": self.origin, "status": self.status,
             "captured_at": iso(self.captured_at), "created_at": iso(self.created_at),
-            "finished_at": iso(self.finished_at),
+            "finished_at": iso(self.finished_at), "camera_vfov_deg": self.camera_vfov_deg,
             "quality_passed": None if a is None else a.quality_passed,
             "view": None if a is None else a.view,
             "assessment_outcome": None if a is None or a.assessment is None else a.assessment.outcome,

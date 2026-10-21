@@ -30,7 +30,7 @@ def server(tmp_path):
                       "UPLOAD_DIR": str(tmp_path / "u"), "ANALYSIS_MODE": "sync", "DEMO_MODE": True})
     seen = {}
 
-    def analyzer(path, origin):
+    def analyzer(path, origin, subject=None):
         from app.api.device import read_burst
         seen["frames"] = read_burst(path)
         return fake_result(origin=origin), {}

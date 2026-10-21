@@ -78,7 +78,9 @@ class GaitSettings:
     min_strides_reliable_mean: int = 10  # [evidence] ~10 strides for reliable mean cadence / stride time
                                          #   (Commandeur et al. 2024); fewer -> "low reliability" note (C)
     min_cycles_for_variability: int = 20  # [evidence] stride-time CV needs ~15-20 strides (Kroneberg et
-                                         #   al. 2019) or 20-30 (Commandeur et al. 2024) (B)
+                                         #   al. 2019) or 20-30 (Commandeur et al. 2024); fewer -> label
+    min_cycles_variability_any: int = 4  # [owner's decision] a CV is still computed from >= 4 cycles,
+                                         #   labelled low reliability below min_cycles_for_variability
     min_cycles_per_side_for_symmetry: int = 2  # [engineering] cycles per side for a symmetry ratio
     require_valid_events: bool = True    # [library] publish nothing when myogait.validate_events finds any issue
     # Front-view detector (experimental): a planted foot stands still in the image.

@@ -41,6 +41,12 @@ class ViewerTests(unittest.TestCase):
         r = self.client.post("/api/analyse", data={"video": (io.BytesIO(b"x"), "a.mp4"), "origin": "camera"})
         self.assertEqual(r.get_json()["error"]["code"], "invalid_origin")
 
+    def test_rejects_bad_subject(self):
+        data = {"video": (io.BytesIO(b"x"), "a.mp4"), "height_cm": "50"}
+        r = self.client.post("/api/analyse", data=data, content_type="multipart/form-data")
+        self.assertEqual(r.status_code, 400)
+        self.assertEqual(r.get_json()["error"]["code"], "invalid_subject")
+
     def test_video_names_cannot_escape_upload_folder(self):
         self.assertEqual(self.client.get("/video/..%2F..%2Fapp.py").status_code, 404)
 

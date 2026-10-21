@@ -25,6 +25,13 @@ log = logging.getLogger(__name__)
 NO_METRES = "single uncalibrated camera: distances in metres cannot be measured"
 LOW_RELIABILITY = ("fewer than {n} strides: low reliability "
                    "(about {n} are needed for a reliable mean; Commandeur et al. 2024)")
+LOW_VARIABILITY = ("fewer than {n} strides: low reliability "
+                   "(stride-time CV needs about 15-20 strides; Kroneberg et al. 2019)")
+NEED_HEIGHT = ("add the person's height to estimate distances "
+               "(one uncalibrated camera has no metric scale)")
+SIDE_DISTANCE_NOTE = ("estimated from the person's height (femur = 0.245 x height, Winter 2009, via myogait); "
+                      "single uncalibrated camera, not measured")
+SIDE_NO_WIDTH = "a side view cannot see step width (it needs a front view)"
 TIMING_METRICS = (
     "cadence", "stride_time", "step_time", "stance_pct_left", "stance_pct_right",
     "swing_time_symmetry_ratio", "stance_time_symmetry_ratio", "stride_time_variability",
@@ -39,7 +46,7 @@ class GaitMeasurement:
     events: dict | None = None   # myogait events, for inspection / regression tests
 
 
-def measure(seq: PoseSequence, settings: GaitSettings = GaitSettings()) -> GaitMeasurement:
+def measure(seq: PoseSequence, settings: GaitSettings = GaitSettings(), subject=None) -> GaitMeasurement:
     import myogait
 
     metrics = {name: Measurement.unavailable(METRIC_UNITS[name], NO_METRES)
@@ -56,7 +63,8 @@ def measure(seq: PoseSequence, settings: GaitSettings = GaitSettings()) -> GaitM
         data = myogait.compute_angles(data)
         data = myogait.detect_events(data, method=settings.event_method)
         cycles = myogait.segment_cycles(data)
-        report = myogait.analyze_gait(data, cycles)
+        height = getattr(subject, "height_m", None)
+        report = myogait.analyze_gait(data, cycles, height_m=height)
     except (ValueError, KeyError, IndexError) as exc:   # e.g. no events found
         log.info("gait analysis failed: %s", exc)
         return _no_timing(metrics, 0, [f"gait events could not be detected ({exc})"])
@@ -100,15 +108,39 @@ def measure(seq: PoseSequence, settings: GaitSettings = GaitSettings()) -> GaitM
         else:
             measured(name, symmetry_ratio(float(np.mean(left)), float(np.mean(right))))
 
-    if n_cycles >= settings.min_cycles_for_variability:
-        measured("stride_time_variability", report["variability"]["cycle_duration_cv"], note=None)
+    if n_cycles >= settings.min_cycles_variability_any:
+        var_note = None if n_cycles >= settings.min_cycles_for_variability else \
+            LOW_VARIABILITY.format(n=settings.min_cycles_for_variability)
+        measured("stride_time_variability", report["variability"]["cycle_duration_cv"], note=var_note)
     else:
         metrics["stride_time_variability"] = Measurement.unavailable(
-            "%", f"{n_cycles} cycles; at least {settings.min_cycles_for_variability} needed for a reliable "
-                 "variability value (Kroneberg et al. 2019; Commandeur et al. 2024)")
+            "%", f"{n_cycles} cycles; at least {settings.min_cycles_variability_any} are needed for any variability value")
+
+    metrics.update(side_distances(report, height, low))
 
     warnings += [str(w) for w in report.get("warnings", [])]
     return GaitMeasurement(metrics, n_cycles, warnings, events)
+
+
+def side_distances(report: dict, height_m: float | None, low_note: str | None) -> dict:
+    """Stride length and walking speed ESTIMATED from the person's height (myogait's femur scaling)."""
+    out = {"step_width": Measurement.unavailable("m", SIDE_NO_WIDTH)}
+    if height_m is None:
+        out["stride_length"] = Measurement.unavailable("m", NEED_HEIGHT)
+        out["walking_speed"] = Measurement.unavailable("m/s", NEED_HEIGHT)
+        return out
+    sl, ws = report.get("step_length") or {}, report.get("walking_speed") or {}
+    note = SIDE_DISTANCE_NOTE if not low_note else f"{SIDE_DISTANCE_NOTE}; {low_note}"
+    strides = [v for v in (sl.get("stride_length_left"), sl.get("stride_length_right")) if v is not None]
+    if sl.get("calibrated") and sl.get("unit") == "m" and strides and sl.get("valid_for_progression", True):
+        out["stride_length"] = Measurement(round(float(np.mean(strides)), 3), "m", MeasurementStatus.ESTIMATED, note)
+    else:
+        out["stride_length"] = Measurement.unavailable("m", "myogait could not scale the stride length")
+    if ws.get("unit") == "m/s" and ws.get("speed_mean") is not None and ws.get("valid_for_progression", True):
+        out["walking_speed"] = Measurement(round(float(ws["speed_mean"]), 3), "m/s", MeasurementStatus.ESTIMATED, note)
+    else:
+        out["walking_speed"] = Measurement.unavailable("m/s", "myogait could not scale the walking speed")
+    return out
 
 
 def phase_times(cycles: list[dict], settings: GaitSettings) -> dict:

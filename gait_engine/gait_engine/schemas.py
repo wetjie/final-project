@@ -15,7 +15,7 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass, field
 from enum import Enum
 
-ENGINE_SCHEMA_VERSION = "3"   # 2: QualityReport.view; 3: symmetry ratios replace step_time_asymmetry
+ENGINE_SCHEMA_VERSION = "4"   # 2: QualityReport.view; 3: symmetry ratios; 4: distances may be ESTIMATED
 
 DISCLAIMER = (
     "Prototype for abnormal-gait awareness only. It does not diagnose, predict "
@@ -66,6 +66,24 @@ class Measurement:
     @classmethod
     def unavailable(cls, unit: str, reason: str) -> "Measurement":
         return cls(None, unit, MeasurementStatus.UNAVAILABLE, reason)
+
+
+@dataclass(frozen=True)
+class SubjectInfo:
+    """What is known about the person and the camera, for distance ESTIMATES.
+
+    One camera has no metric scale: stride length, step width and speed can only
+    be estimated, using the person's height (and, in a front view, the camera's
+    vertical field of view). Without them, those metrics stay UNAVAILABLE.
+    """
+    height_m: float | None = None
+    camera_vfov_deg: float | None = None    # vertical field of view of the recorded frame
+
+    def __post_init__(self):
+        if self.height_m is not None and not 0.8 <= self.height_m <= 2.3:
+            raise ValueError("height_m must be between 0.8 and 2.3")
+        if self.camera_vfov_deg is not None and not 10 <= self.camera_vfov_deg <= 170:
+            raise ValueError("camera_vfov_deg must be between 10 and 170")
 
 
 @dataclass(frozen=True)

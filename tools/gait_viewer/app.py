@@ -32,7 +32,7 @@ sys.path.insert(0, str(ROOT / "gait_engine"))
 from gait_engine.config import EngineConfig  # noqa: E402
 from gait_engine.pipeline import analyse_detailed, measure_for_view  # noqa: E402
 from gait_engine.views import assess_view  # noqa: E402
-from gait_engine.schemas import DataOrigin  # noqa: E402
+from gait_engine.schemas import DataOrigin, SubjectInfo  # noqa: E402
 from gait_engine.video_input import open_video  # noqa: E402
 
 ALLOWED = {".mp4", ".mov", ".avi", ".webm", ".ogv", ".mkv"}
@@ -65,6 +65,10 @@ def api_analyse():
     except ValueError:
         return _error("invalid_origin", "origin must be one of: " + ", ".join(o.value for o in DataOrigin), 400)
     diagnostic = request.form.get("diagnostic") == "1"
+    try:
+        subject = _subject(request.form.get("height_cm", ""), request.form.get("camera_vfov_deg", ""))
+    except ValueError as exc:
+        return _error("invalid_subject", str(exc), 400)
 
     video_id = uuid.uuid4().hex
     path = UPLOADS / f"{video_id}{suffix}"
@@ -74,13 +78,13 @@ def api_analyse():
         path.unlink(missing_ok=True)
         return _error("busy", "Another video is being analysed. Try again when it finishes.", 409)
     try:
-        detail = analyse_detailed(lambda: open_video(path, CONFIG.limits), origin, CONFIG)
+        detail = analyse_detailed(lambda: open_video(path, CONFIG.limits), origin, CONFIG, subject)
         seq = detail.check.pose
         measurement = detail.measurement
         diagnostic_metrics = None
         if diagnostic and measurement is None and seq is not None and any(f.has_pose for f in seq.frames):
             # Developer view only: measurements of a recording that FAILED quality checks.
-            measurement = measure_for_view(seq, detail.result.quality.view, CONFIG)
+            measurement = measure_for_view(seq, detail.result.quality.view, CONFIG, subject)
             diagnostic_metrics = {k: _measurement(v) for k, v in measurement.metrics.items()}
             diagnostic_metrics["_cycles"] = measurement.cycles_detected
             diagnostic_metrics["_warnings"] = measurement.warnings
@@ -147,6 +151,19 @@ def delete_video(video_id):
 @app.errorhandler(413)
 def too_large(_):
     return _error("file_too_large", f"Videos up to {MAX_UPLOAD_MB} MB.", 413)
+
+
+def _subject(height_cm: str, fov: str) -> SubjectInfo | None:
+    """Optional height (cm) and vertical field of view (deg) -> SubjectInfo, so distances can be ESTIMATED."""
+    height_cm, fov = height_cm.strip(), fov.strip()
+    if not height_cm and not fov:
+        return None
+    try:
+        h = float(height_cm) / 100 if height_cm else None
+        f = float(fov) if fov else None
+    except ValueError:
+        raise ValueError("height_cm and camera_vfov_deg must be numbers") from None
+    return SubjectInfo(height_m=h, camera_vfov_deg=f)     # validates the ranges
 
 
 def _measurement(m):

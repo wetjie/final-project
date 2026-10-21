@@ -6,15 +6,16 @@ real corridor recordings with a reference (manual counts or another system).
 Tolerances reflect what was measured on 19 Oct 2026, including the known bias:
 stance % comes out 2-3 points low.
 """
+import math
 import unittest
 from dataclasses import replace
 from unittest import mock
 
 from gait_engine.config import EngineConfig, GaitSettings, QualityThresholds
-from gait_engine.frontal import FRONT_AWAY_NOTE, FRONT_METRICS, FRONT_NOTE, FRONT_UNSUPPORTED, measure_front
+from gait_engine.frontal import FRONT_AWAY_NOTE, FRONT_METRICS, FRONT_NOTE, FRONT_UNVALIDATED, measure_front
 from gait_engine.pipeline import measure_for_view
 from gait_engine.quality import assess
-from gait_engine.schemas import MeasurementStatus
+from gait_engine.schemas import MeasurementStatus, SubjectInfo
 from gait_engine.views import FRONT, SIDE, front_segments
 from helpers import front_walk_sequence, sequence
 
@@ -100,12 +101,16 @@ class LabellingTests(unittest.TestCase):
         self.assertIn(FRONT_NOTE, m.warnings)
         self.assertEqual(m.events["method"], "front_still_foot (experimental)")
 
-    def test_only_evidence_supported_metrics_are_reported(self):
+    def test_extra_metrics_are_computed_and_labelled_unvalidated(self):
         _, m = run()
-        measured = {n for n, x in m.metrics.items() if x.status is MeasurementStatus.MEASURED}
-        self.assertEqual(measured, set(FRONT_METRICS))
-        for name in ("stance_pct_left", "swing_time_symmetry_ratio", "stride_time_variability"):
-            self.assertEqual(m.metrics[name].note, FRONT_UNSUPPORTED)
+        for name in FRONT_METRICS:
+            self.assertNotIn(FRONT_UNVALIDATED, m.metrics[name].note)
+        for name in ("stance_pct_left", "stance_pct_right", "swing_time_symmetry_ratio",
+                     "stance_time_symmetry_ratio", "stride_time_variability"):
+            self.assertIs(m.metrics[name].status, MeasurementStatus.MEASURED, name)
+            self.assertIn(FRONT_UNVALIDATED, m.metrics[name].note)
+        self.assertAlmostEqual(value(m, "stance_pct_left"), 60, delta=5)          # truth 60 %
+        self.assertAlmostEqual(value(m, "swing_time_symmetry_ratio"), 1.0, delta=0.06)
 
     def test_frame_rate_below_validated_is_flagged(self):
         for fps, flagged in ((20.0, True), (29.6, False), (30.0, False)):   # 29.6 = a nominal 30 fps phone
@@ -113,10 +118,30 @@ class LabellingTests(unittest.TestCase):
             m = measure_for_view(seq, FRONT, CFG)
             self.assertEqual(any("below the 30 fps" in w for w in m.warnings), flagged, fps)
 
-    def test_distances_never_measured(self):
+    def test_distances_need_height(self):
         _, m = run()
         for name in ("stride_length", "step_width", "walking_speed"):
             self.assertIs(m.metrics[name].status, MeasurementStatus.UNAVAILABLE)
+            self.assertIn("height", m.metrics[name].note)
+
+    def test_distances_are_estimated_from_height_and_fov(self):
+        # the simulated camera has a focal length of 1 image height (vertical FOV 2*atan(0.5)),
+        # and its torso is 0.47 m, so the matching height is 0.47 / 0.288
+        subj = SubjectInfo(height_m=0.47 / 0.288, camera_vfov_deg=math.degrees(2 * math.atan(0.5)))
+        seq = front_walk_sequence()
+        m = measure_for_view(seq, assess(seq, CFG.quality).view, CFG, subj)
+        truth = {"walking_speed": 1.00, "stride_length": 1.10, "step_width": 0.22}
+        for name, expected in truth.items():
+            self.assertIs(m.metrics[name].status, MeasurementStatus.ESTIMATED, name)
+            self.assertAlmostEqual(m.metrics[name].value, expected, delta=0.05 * expected, msg=name)
+            self.assertIn("pinhole" if name != "step_width" else "height", m.metrics[name].note)
+
+    def test_step_width_needs_only_height(self):
+        seq = front_walk_sequence()
+        m = measure_for_view(seq, assess(seq, CFG.quality).view, CFG, SubjectInfo(height_m=0.47 / 0.288))
+        self.assertIs(m.metrics["step_width"].status, MeasurementStatus.ESTIMATED)
+        self.assertIs(m.metrics["walking_speed"].status, MeasurementStatus.UNAVAILABLE)
+        self.assertIn("field of view", m.metrics["walking_speed"].note)
 
     def test_short_walk_gives_no_timing(self):
         seq = front_walk_sequence(duration_s=1.5)

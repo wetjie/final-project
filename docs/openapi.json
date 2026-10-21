@@ -986,6 +986,81 @@
       }
     },
     "/elderly/{elderly_id}/devices/{device_id}": {
+      "patch": {
+        "summary": "Rename a camera or set its vertical field of view",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {},
+                    "error": {
+                      "$ref": "#/components/schemas/Error"
+                    },
+                    "meta": {
+                      "type": "object",
+                      "properties": {
+                        "request_id": {
+                          "type": "string"
+                        },
+                        "timestamp": {
+                          "type": "string",
+                          "format": "date-time"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/E401"
+          },
+          "404": {
+            "$ref": "#/components/responses/E404"
+          },
+          "422": {
+            "$ref": "#/components/responses/E422"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeviceUpdate"
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "elderly_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "device_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
       "delete": {
         "summary": "Remove a device",
         "responses": {
@@ -1217,6 +1292,12 @@
                       "simulated"
                     ],
                     "default": "local_video"
+                  },
+                  "camera_vfov_deg": {
+                    "type": "number",
+                    "minimum": 10,
+                    "maximum": 170,
+                    "description": "optional: vertical field of view of the video, for front-view speed / stride length estimates"
                   }
                 }
               }
@@ -1237,7 +1318,7 @@
     },
     "/recordings/{session_id}": {
       "get": {
-        "summary": "Recording with quality report, metrics (measured / unavailable) and assessment",
+        "summary": "Recording with quality report, metrics (measured / estimated / unavailable) and assessment",
         "responses": {
           "200": {
             "description": "Success",
@@ -2187,6 +2268,12 @@
               "male",
               "other"
             ]
+          },
+          "height_cm": {
+            "type": "integer",
+            "minimum": 100,
+            "maximum": 220,
+            "description": "optional: lets distances be ESTIMATED"
           }
         }
       },
@@ -2231,6 +2318,26 @@
           "is_simulated": {
             "type": "boolean",
             "description": "demo mode only"
+          },
+          "camera_vfov_deg": {
+            "type": "number",
+            "minimum": 10,
+            "maximum": 170,
+            "description": "vertical field of view of the frames (degrees)"
+          }
+        }
+      },
+      "DeviceUpdate": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "camera_vfov_deg": {
+            "type": "number",
+            "minimum": 10,
+            "maximum": 170,
+            "description": "vertical field of view of the frames (degrees)"
           }
         }
       }

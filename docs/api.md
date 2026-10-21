@@ -33,8 +33,8 @@ Passwords are stored as scrypt hashes, refresh tokens and device keys as SHA-256
 | GET / PATCH / DELETE | `/elderly/{id}` | Profile; DELETE removes **all** its recordings, results and devices |
 | POST | `/elderly/{id}/members` | Share with another registered family member (by email) |
 | GET / POST | `/elderly/{id}/devices` | Cameras; POST returns `device_key` **once** |
-| DELETE | `/elderly/{id}/devices/{device_id}` | Remove a camera |
-| GET / POST | `/elderly/{id}/recordings` | List (newest first, `?status=`) / upload a video (multipart `video`, optional `origin`) |
+| PATCH / DELETE | `/elderly/{id}/devices/{device_id}` | Rename a camera or set `camera_vfov_deg` / remove it |
+| GET / POST | `/elderly/{id}/recordings` | List (newest first, `?status=`) / upload a video (multipart `video`, optional `origin`, optional `camera_vfov_deg`) |
 | GET / DELETE | `/recordings/{id}` | Full result / delete |
 | POST | `/recordings/{id}/retry` | Retry a failed analysis (only while the video is still stored) |
 | GET | `/elderly/{id}/trends?metric=&days=` | Per-walk values and daily pooled values |
@@ -111,3 +111,9 @@ $H = "Authorization: Bearer " + $r.data.tokens.access_token
 $e = curl.exe -s -X POST "$B/elderly" -H $H -H "Content-Type: application/json" -d '{"full_name":"Grandpa","age":78}' | ConvertFrom-Json
 curl.exe -s -X POST "$B/elderly/$($e.data.id)/recordings" -H $H -F "video=@walk.mp4"
 ```
+
+## Height and camera field of view (optional)
+
+- `height_cm` on the elderly profile (100–220) lets the engine **estimate** distances: stride length and walking speed (side view), step width (front view).
+- `camera_vfov_deg` (10–170): the vertical field of view of the recorded frames. Set it on a device (`POST`/`PATCH` devices), and its sessions copy it; or send it with an upload. The front view needs it, as well as the height, for walking speed and stride length.
+- Distances are always `estimated`, never `measured`, and the note gives the assumption. Trends accept them and give each point's `status`.

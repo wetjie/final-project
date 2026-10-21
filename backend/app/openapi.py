@@ -53,6 +53,7 @@ def _q(name, schema, desc=""):
 
 def spec() -> dict:
     s = {"type": "string"}
+    fov = {"type": "number", "minimum": 10, "maximum": 170, "description": "vertical field of view of the frames (degrees)"}
     page = [_q("limit", {"type": "integer", "minimum": 1, "maximum": 100, "default": 20}),
             _q("offset", {"type": "integer", "minimum": 0, "default": 0})]
     paths = {
@@ -82,7 +83,10 @@ def spec() -> dict:
             "get": _op("Devices; status never_seen / online / offline from real contact times only"),
             "post": _op("Register a camera; the device_key is returned once", ok_status="201", body=_ref("DeviceCreate"),
                         errors=("401", "403", "404", "422"))},
-        "/elderly/{elderly_id}/devices/{device_id}": {"delete": _op("Remove a device")},
+        "/elderly/{elderly_id}/devices/{device_id}": {
+            "patch": _op("Rename a camera or set its vertical field of view", body=_ref("DeviceUpdate"),
+                         errors=("401", "404", "422")),
+            "delete": _op("Remove a device")},
         "/elderly/{elderly_id}/recordings": {
             "get": _op("Recordings, newest first", params=page + [_q("status", {"type": "string",
                        "enum": ["receiving", "queued", "processing", "done", "failed"]})]),
@@ -90,9 +94,12 @@ def spec() -> dict:
                         multipart={"type": "object", "required": ["video"], "properties": {
                             "video": {"type": "string", "format": "binary",
                                       "description": "mp4 / mov / avi / webm / mkv, up to MAX_UPLOAD_MB"},
-                            "origin": {"type": "string", "enum": ["local_video", "simulated"], "default": "local_video"}}})},
+                            "origin": {"type": "string", "enum": ["local_video", "simulated"], "default": "local_video"},
+                            "camera_vfov_deg": {"type": "number", "minimum": 10, "maximum": 170,
+                                                "description": "optional: vertical field of view of the video, "
+                                                               "for front-view speed / stride length estimates"}}})},
         "/recordings/{session_id}": {
-            "get": _op("Recording with quality report, metrics (measured / unavailable) and assessment"),
+            "get": _op("Recording with quality report, metrics (measured / estimated / unavailable) and assessment"),
             "delete": _op("Delete a recording and its results", errors=("401", "404", "409"))},
         "/recordings/{session_id}/retry": {"post": _op("Retry a failed analysis (only if the video is still stored)",
                                                        ok_status="202", errors=("401", "404", "409"))},
@@ -162,14 +169,18 @@ def spec() -> dict:
                 "Elderly": {"type": "object", "properties": {"full_name": s, "age": {"type": "integer", "minimum": 0,
                                                                                       "maximum": 130},
                                                               "gender": {"type": "string",
-                                                                         "enum": ["female", "male", "other"]}}},
+                                                                         "enum": ["female", "male", "other"]},
+                                                              "height_cm": {"type": "integer", "minimum": 100,
+                                                                            "maximum": 220, "description":
+                                                                            "optional: lets distances be ESTIMATED"}}},
                 "Heartbeat": {"type": "object", "properties": {
                     "firmware_version": s, "uptime_s": {"type": "integer"}, "rssi_dbm": {"type": "integer"},
                     "free_heap": {"type": "integer"}, "free_psram": {"type": "integer"},
                     "last_burst_frames": {"type": "integer"}, "last_burst_fps": {"type": "number"},
                     "temperature_c": {"type": "number"}}},
                 "DeviceCreate": {"type": "object", "required": ["name"], "properties": {
-                    "name": s, "is_simulated": {"type": "boolean", "description": "demo mode only"}}},
+                    "name": s, "is_simulated": {"type": "boolean", "description": "demo mode only"}, "camera_vfov_deg": fov}},
+                "DeviceUpdate": {"type": "object", "properties": {"name": s, "camera_vfov_deg": fov}},
             },
         },
     }

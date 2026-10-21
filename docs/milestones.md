@@ -352,3 +352,23 @@ The owner asked for walking away from the camera to be measured too. Simply enab
 All published values fall between 84.6 and 92.3 steps/min. **Caveat**: the away stretch that passed in full video B (86 vs 93) disagreed when the same walk was cut into a separate clip (B1, 85 vs 100.5). Results near the 10% limit depend on where a stretch is cut. Still not validated against a reference.
 
 **Tests**: gait engine **100/100** (new: away measured and labelled, towards-only setting, split-stance merging, a disagreeing stretch dropped while others are kept); backend 47/47; tools 6/6.
+
+## All metrics computed (21 Oct 2026, owner's request)
+
+The owner asked for the `unavailable` metrics to be computed and for the stance phase to be computed in the front view too. Details and evidence: `docs/metric-evidence.md` §7.
+
+| Metric | Side view | Front view |
+| --- | --- | --- |
+| Cadence, stride time, step time | measured | measured (experimental) |
+| Stance % L/R, swing/stance symmetry ratios | measured | **now measured**, labelled not validated |
+| Stride-time CV | **now from 4 cycles**, labelled below 20 | **now computed**, labelled |
+| Stride length, walking speed | **estimated** with height | **estimated** with height + camera vertical FOV |
+| Step width | unavailable (cannot be seen from the side) | **estimated** with height |
+
+- Engine: `SubjectInfo(height_m, camera_vfov_deg)`; `ENGINE_SCHEMA_VERSION` is now "4".
+- Backend: `height_cm` on the elderly profile, `camera_vfov_deg` on devices (new `PATCH /elderly/{id}/devices/{device_id}`) and on uploads; migration `2feae9f935e6`. Trends accept estimated values and give their status.
+- Viewer: optional height (cm) and vertical FOV (°) fields.
+
+**Synthetic checks only**: a simulated front walker (truth 1.00 m/s, 1.10 m stride, 0.22 m width, 60 % stance) gave 1.003 m/s, 1.112 m, 0.221 m, 56.8 / 58.4 %. The side fixture with 1.70 m gave stride 0.701 m and 0.441 m/s. These test the arithmetic; nothing is validated on real people. The camera FOV of the phone and the ESP32 is not known and was not assumed.
+
+**Tests**: gait engine 104/104; backend 51/51; tools 7/7.

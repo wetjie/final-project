@@ -345,7 +345,8 @@ def front_distances(seq: PoseSequence, segs, stances, stride_s: float, note: str
                 widths.append(abs(float(lm[27, X] - lm[28, X])) * w * torso_m / size[st.start - g.start])
     dist_note = f"{FRONT_DISTANCE_NOTE}; {note}"
     width_note = (f"estimated from the person's height (torso = 0.288 x height, Winter 2009); "
-                  f"front-view distances are imprecise (Stenum et al. 2024); {note}")
+                  f"did NOT pass the motion-capture check (60 % accuracy, ~5 cm too wide; "
+                  f"docs/accuracy-protocol.md); {note}")
     out = {"step_width": (Measurement(round(float(np.mean(widths)), 3), "m", MeasurementStatus.ESTIMATED, width_note)
                           if widths else Measurement.unavailable("m", "no heel strikes to measure step width"))}
     if f_px is None:

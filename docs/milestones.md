@@ -372,3 +372,34 @@ The owner asked for the `unavailable` metrics to be computed and for the stance 
 **Synthetic checks only**: a simulated front walker (truth 1.00 m/s, 1.10 m stride, 0.22 m width, 60 % stance) gave 1.003 m/s, 1.112 m, 0.221 m, 56.8 / 58.4 %. The side fixture with 1.70 m gave stride 0.701 m and 0.441 m/s. These test the arithmetic; nothing is validated on real people. The camera FOV of the phone and the ESP32 is not known and was not assumed.
 
 **Tests**: gait engine 104/104; backend 51/51; tools 7/7.
+
+## Accuracy against motion capture (22 Oct 2026, owner's target: ≥ 80 %)
+
+Reference: the **GPJATK** dataset (Kwolek et al. 2019). It has video synchronised with Vicon mocap, 32 people, and front and side cameras. Licence: CC BY-NC-ND plus the release agreement, which the owner accepted. The data stays local.
+
+The protocol was fixed before any result was seen (`docs/accuracy-protocol.md`). Iterating used only the dev set (odd IDs); the test set (even IDs) was run once, on frozen commit `e12825b`.
+
+**Test-set result: all temporal metrics pass in both views.**
+- Front: accuracy 0.86–0.98, coverage 0.85–0.90.
+- Side: accuracy 0.94–0.98, coverage 0.95–1.00.
+- At 20 fps: still all pass.
+
+| | Before (21 Oct code, dev) | After (test set) |
+| --- | --- | --- |
+| Side cadence | accuracy 0.71, coverage 0.56 | 0.97, 1.00 |
+| Front cadence | coverage 0.09–0.18 | 0.94–0.98, 0.90 |
+| Front stance % | coverage ~0.1 | 0.86–0.91, 0.85–0.90 |
+
+**Not yet good enough**:
+- Front step width: 0.60, labelled as failing the check.
+- Stance % runs 4–10 points low, so only a third to two thirds of front walks are within ±10 %.
+- Event-time F1: front 0.34, side 0.73.
+- No older adults, stroke, corridor or ESP32 data in the reference.
+
+**Also in this change**:
+- per-stride records (`gait_strides`), with daily pooling of CV and symmetry from strides
+- 95 % bootstrap intervals per metric (`interval`)
+- engine schema 5
+- migrations `1b978fd50093` and `8cc863f8797a`
+
+**Tests**: gait engine 120/120, backend 53/53, tools 7/7.

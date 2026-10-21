@@ -17,3 +17,20 @@ The Random Forest is trained **only on real, labelled data**. No synthetic or in
 - The backend refuses to load a model that has no model card.
 
 `data/` is git-ignored: raw datasets are never committed.
+
+## Accuracy evaluation against motion capture (`evaluation/`)
+
+Protocol and results: `docs/accuracy-protocol.md`. To reproduce:
+
+1. Get the GPJATK dataset from Zenodo (record 15130800). Accept its release agreement (scientific use, no redistribution) and extract it into `data/gpjatk/` (without `Edges/` and `Silhouettes/`).
+2. Run these commands:
+
+```
+cd training/evaluation
+python cache_poses.py --workers 3     # MediaPipe once per video, about 2 h on a CPU
+python evaluate.py --split dev        # iterate here
+python evaluate.py --split test       # once, with frozen code
+python evaluate.py --split test --fps 20
+```
+
+`results/` (per-walk values) is git-ignored; only aggregate numbers are published.

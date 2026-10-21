@@ -12,6 +12,7 @@ This repository is published as open access. Only components whose licences allo
 | [MediaPipe](https://github.com/google-ai-edge/mediapipe) + `pose_landmarker` model | Apache-2.0 (model card: Apache-2.0) | Pose estimation | 2 |
 | [myogait](https://github.com/IDMDataHub/myogait), [gaitkit](https://github.com/IDMDataHub/gaitkit) | MIT (gaitkit's optional ONNX/DeepEvent models have their own terms and are not used) | Gait events and cycles | 3 |
 | [OpenCV](https://github.com/opencv/opencv) | Apache-2.0 | Image decoding | 2 |
+| [c3d](https://github.com/EmbodiedCognition/py-c3d) | MIT | Reading motion-capture files (evaluation only, `training/evaluation`) | accuracy check |
 | [scikit-learn](https://github.com/scikit-learn/scikit-learn) | BSD-3-Clause | Random Forest | 4 |
 | [espressif/esp32-camera](https://github.com/espressif/esp32-camera), arduino-esp32 core | Apache-2.0 / LGPL-2.1 | Camera driver, board core | 7 |
 | [fl_chart](https://github.com/imaNNeo/fl_chart) | MIT | App charts | 6 |
@@ -36,3 +37,9 @@ GAVD annotations (MIT) and the Van Criekinge et al. 2023 gait dataset are downlo
 | `gait_engine/tests/fixtures/beach_walk_pose.npz`: pose landmarks derived from "Walking in the sands" by sgu18ify ([Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Walking_in_the_sands.webm)) | CC BY 3.0. Only landmarks were derived; no images are included | Regression test for gait measurements |
 
 Other clips used in testing are downloaded into the git-ignored `gait_engine/tests/clips/` folder and are not redistributed. Their sources and licences are listed in `docs/milestones.md`.
+
+## Datasets used for evaluation (not redistributed)
+
+| Dataset | Licence | Used for |
+| --- | --- | --- |
+| GPJATK (B. Kwolek, A. Michalczuk, T. Krzeszowski, A. Switonski, H. Josinski, K. Wojciechowski, "Calibrated and synchronized multi-view video and motion capture dataset for evaluation of gait recognition", *Multimedia Tools and Applications* 78(22):32437–32465, 2019, doi:10.1007/s11042-019-07945-y) | CC BY-NC-ND 4.0 + GPJATK Release Agreement (scientific use, no redistribution) | Accuracy check against motion capture (`docs/accuracy-protocol.md`). The data and per-walk results stay in git-ignored folders; only aggregate results are published. |

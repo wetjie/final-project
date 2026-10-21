@@ -101,3 +101,21 @@ The owner asked for the metrics that were `unavailable` to be computed, and for 
 | Front view: walking speed and stride length `estimated` with a pinhole camera model | ⚠️ estimate | Distance to camera Z = f · torso_m / torso_px, with f = (image height / 2) / tan(vertical FOV / 2); speed = slope of Z over each kept straight stretch (weighted by duration); stride length = speed × stride time. Needs the height **and** the camera's vertical field of view, which must be entered (it is never guessed). Front-view distances are imprecise (Stenum et al. 2024). |
 
 **Checks** (synthetic data, so they test the arithmetic, not accuracy on real people): a simulated front walker with known truth (1.00 m/s, stride 1.10 m, step width 0.22 m, stance 60 %) gave 1.003 m/s, 1.112 m, 0.221 m and 56.8 / 58.4 %. The side fixture with height 1.70 m gave stride 0.701 m and 0.441 m/s (speed ≈ stride length / stride time). Nothing here has been validated against a reference on real recordings.
+
+## 8. Checked against motion capture (22 Oct 2026)
+
+The engine was evaluated against the GPJATK motion-capture dataset (Kwolek et al. 2019), with the protocol fixed in advance and a held-out test set: `docs/accuracy-protocol.md`.
+
+On the test set, cadence, stride time, step time and stance % all pass the owner's 80 % target, in both views:
+- **Front view**: accuracy 0.86–0.98, coverage 0.85–0.90.
+- **Side view**: accuracy 0.94–0.98, coverage 0.95–1.00.
+
+Front step width fails (0.60) and is labelled so.
+
+The methods behind this, and their sources:
+- **Label-free cycles**: alternating heel strikes; steps outside median ± 3 MAD are dropped (Leys et al. 2013).
+- **Front heel strikes** at the ankle-distance extrema (Stenum et al. 2024).
+- **Autocorrelation cross-check**: the same idea as trunk-accelerometry step regularity (Moe-Nilssen & Helbostad 2004).
+- **Bootstrap intervals**: Efron & Tibshirani 1993.
+
+The front-view label (`FRONT_NOTE`) stays: these results are healthy adults in a lab, not the corridor or the ESP32.

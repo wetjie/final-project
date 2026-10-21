@@ -58,3 +58,65 @@ As a stress test, the test set is also run with the video reduced to 20 fps, mat
 - 22 Oct 2026, before any result was computed: `ActorsData.txt` gives heights for only 20 of the 32 people. Distance estimates are therefore scored only for those 20. Heights are never estimated from the mocap, because the app would not have that either.
 - 22 Oct 2026, a bug fix found by checking the reference on dev data before any engine result was scored: the walking direction is now taken from the pelvis path low-passed at 0.5 Hz. The per-frame pelvis velocity sways about ±8° within each step, which made the reference step width about 0.03 m when the heel markers were 0.08–0.11 m apart.
 - 22 Oct 2026, implementation fix: the reference checks (missing markers, left/right alternation) now apply only inside the video window, not to the 1 s filter padding around it. Before this, 60 dev walks were dropped, mostly for stray events while the person stood still outside the video. This was found after the first dev scores, and it changes only which walks are evaluable, not how they are scored.
+
+## Results
+
+Code: commit `e12825b` (frozen before the test run). People with odd IDs form the development set, even IDs the test set. The test set was run **once**. Healthy adults, lab, 25 fps, 960×540. "Accuracy" = 1 − |engine − mocap| / mocap, averaged over the walks with a published value.
+
+### Test set (held out, run once): passes
+
+| View | Metric | Accuracy | Coverage | Within ±10 % | Mean abs. error | Bias |
+| --- | --- | --- | --- | --- | --- | --- |
+| Front, towards (39 walks) | cadence | 0.940 | 0.90 | 0.89 | 5.5 steps/min | +4.5 |
+| | stride time | 0.963 | 0.90 | 0.91 | 0.048 s | −0.032 |
+| | step time | 0.953 | 0.90 | 0.91 | 0.031 s | −0.026 |
+| | stance % L / R | 0.903 / 0.906 | 0.87 / 0.85 | 0.56 / 0.64 | 6.4 / 6.2 pts | −1.3 / −0.0 |
+| Front, away (39 walks) | cadence | 0.975 | 0.90 | 1.00 | 2.6 steps/min | +0.8 |
+| | stride time | 0.977 | 0.90 | 1.00 | 0.027 s | −0.006 |
+| | step time | 0.975 | 0.90 | 1.00 | 0.015 s | −0.004 |
+| | stance % L / R | 0.877 / 0.857 | 0.90 / 0.90 | 0.34 / 0.23 | 8.2 / 9.5 pts | −8.2 / −9.5 |
+| Side (78 walks) | cadence | 0.974 | 1.00 | 0.95 | 2.6 steps/min | −0.2 |
+| | stride time | 0.980 | 1.00 | 0.95 | 0.024 s | −0.008 |
+| | step time | 0.975 | 1.00 | 0.96 | 0.015 s | +0.002 |
+| | stance % L / R | 0.939 / 0.936 | 0.96 / 0.95 | 0.80 / 0.86 | 4.1 / 4.2 pts | −4.0 / −3.4 |
+
+Every temporal metric passes, in both views and in both front directions.
+
+**Distance estimates** (people with a known height; the camera field of view from the calibration):
+
+| View | Stride length | Walking speed | Step width |
+| --- | --- | --- | --- |
+| Front | 0.895 | 0.927 | **0.604 (fails)**, +0.047 m bias |
+| Side | 0.854 | 0.823 | not available from the side |
+
+**Event timing** (F1, ±80 ms; reported only): side 0.73, front 0.34. Front is lower mainly because far frames are not used and the front view reports no toe offs.
+
+**20 fps stress test** (test set with every 5th frame dropped, ESP32-like): front 0.88–0.97 accuracy, 0.82–0.86 coverage; side 0.93–0.97, 0.94–1.00. All temporal metrics still pass.
+
+### Development set (used for iterating)
+
+Final code: front 0.85–0.97 accuracy, 0.81–0.96 coverage per direction; side 0.92–0.97, 0.81–0.88. All pass.
+
+Before the changes (the code as of 21 Oct 2026, on the first dev walks cached):
+- Side: cadence accuracy 0.71 with 56 % coverage.
+- Front: 9–18 % coverage. Its strict per-stretch cross-check withheld almost everything.
+
+### What was changed on the dev set, and why
+
+| Change | Evidence on dev |
+| --- | --- |
+| Label-free cycles (`events.py`) | MediaPipe swapped the legs, so one contact counted for both feet: side cadence 148 vs 95 steps/min. |
+| Front heel strikes from ankle-distance extrema | The still-foot detector was the odd one out in all 12 walks where the methods disagreed. |
+| Front stance % = stance duration / stride time | Independent of ordering the contacts; coverage rose from 0.55 to 0.84. |
+| Torso ≥ 8 % of frame height | Far frames made MediaPipe's feet jump by about ±50 px. |
+| Turn ≥ 0.4 s | 14 % of straight-walk frames had been cut as "turns" (1–3 frame shoulder glitches). |
+| Side-view limit 15° → 20° | True side views measured up to 18.6°, front views from 19.7°. Hip travel also separates them. |
+| Pose coverage may be below 60 % if ≥ 2 s of walking has a person | People 6 m or more away are not detected at first. |
+| Steady-state trimming off | It removed more good data than it helped on 4-stride walks. |
+
+### Limits (stated wherever these results are quoted)
+
+- Healthy adults (mostly 20–35 years old), a lab, good light, 25 fps. **No older adults, no stroke, not the owner's corridor, not the ESP32 camera.**
+- Stance % is underestimated, by about 4 points from the side and 5–10 points walking away. Fewer than half of front walks are within ±10 %, so it is a coarse value.
+- Front step width does not reach 80 % and is labelled as failing the reference check.
+- The reference itself is Zeni et al. 2008 on markers, not force plates. A velocity-threshold method (Ghoussayni et al. 2004) disagreed by about 200 ms, because it marks foot-flat; it was not used.

@@ -71,3 +71,18 @@ Each formula in the gait engine is checked against a source that was opened and 
 | F | Every default in `config.py` is tagged `[evidence]`, `[library]` or `[engineering]` | `config.py` |
 
 Counting note: our cycle count includes left and right cycles together, as GAITRite stride counts do. Commandeur et al. 2024 describe one 6.4 m mat pass as "~10 strides".
+
+## 6. Front-view robustness rules (21 Oct 2026)
+
+These rules were added after testing on the owner's two corridor videos of 21 Oct 2026.
+
+| Rule | Status | Basis |
+| --- | --- | --- |
+| Only stretches walking **towards** the camera are measured (`front_directions = "towards"`) | ✅ | [Stenum et al. 2024](https://journals.plos.org/digitalhealth/article?id=10.1371/journal.pdig.0000467): walking away is less precise. On the owner's videos, every "away" pass gave the two methods disagreeing badly (e.g. 140 vs 165 steps/min). |
+| Second, independent method: heel strikes at the peaks of the vertical distance between the ankles | ✅ method | The front-view event method of Stenum et al. 2024, re-implemented from the paper (their code is GPL-3.0 and was not used) |
+| Publish only if both methods agree on cadence **within 10 %**, and stride time ≈ 2 × step time within 10 % | ⚠️ evidence-informed | Stenum et al. 2024: front-view step-time error ~0.05 s on ~0.5–0.6 s steps, i.e. ~10 %. The tolerance itself is our choice. |
+| Front-view cadence = 60 / mean step time | ⚠️ | Equivalent to 120 / stride time, but a short pass has more steps than complete strides |
+| Turns excluded: shoulder width / torso length below 60 % of its median, plus 0.5 s either side | ❌ engineering | Set on the owner's video A (~0.63 walking straight, 0.03–0.27 in turns) |
+| A stretch with any implausible event is dropped; the other stretches are kept | ❌ engineering | Replaces "any implausible event withholds the whole recording" |
+| A detected pose is a person only if mean leg visibility ≥ 0.5, it is no wider than tall, and (for a second person) at least half the main person's height and not a duplicate (IoU < 0.5); the person followed is the one closest to the previous frame's | ❌ engineering | A towel on a hook and a "ghost" pose during a turn were counted as people. The ghost was even followed as the main person, because the largest pose was chosen. |
+| Frame-rate warning below 28.5 fps (30 fps − 5 %) | ⚠️ | Nominal 30 fps cameras report 29.6–30 fps; the validation studies used 30 Hz devices |

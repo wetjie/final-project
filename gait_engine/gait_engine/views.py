@@ -7,8 +7,9 @@
         detector in `frontal.py`.
 
 Front-view walking is found as stretches where the body's size in the image
-changes steadily (approaching = growing, receding = shrinking). Turns and
-standing still are left out. Frames where part of the body is outside the
+changes steadily (approaching = growing, receding = shrinking). Standing still
+is left out, and so are turns: while turning the body is side-on, so its
+shoulder width shrinks relative to its torso length (`turning_mask`). Frames where part of the body is outside the
 picture are left out too, because a person walking up to the camera always
 ends up too close to it.
 """
@@ -88,11 +89,35 @@ def torso_lengths(seq: PoseSequence) -> np.ndarray:
     return out
 
 
+def turning_mask(seq: PoseSequence, t: QualityThresholds) -> np.ndarray:
+    """Frames during a turn (body side-on: shoulder width / torso length drops), plus a margin.
+
+    Also flags implausible spikes of the ratio (jittering landmarks)."""
+    fps = seq.source.fps or 1.0
+    w, h = seq.source.width or 1, seq.source.height or 1
+    ratio = np.full(len(seq.frames), np.nan)
+    for i, f in enumerate(seq.frames):
+        if f.landmarks is not None:
+            px = f.landmarks[:, [X, Y]] * [w, h]
+            torso = np.linalg.norm(px[[11, 12]].mean(0) - px[[23, 24]].mean(0))
+            if torso > 0:
+                ratio[i] = np.linalg.norm(px[11] - px[12]) / torso
+    if np.all(np.isnan(ratio)):
+        return np.zeros(len(seq.frames), bool)
+    med = float(np.nanmedian(ratio))
+    bad = (ratio < t.front_turn_ratio_fraction * med) | (ratio > t.front_glitch_ratio_fraction * med)
+    margin = int(round(t.front_turn_margin_s * fps))
+    out = np.zeros_like(bad)
+    for i in np.flatnonzero(bad):
+        out[max(0, i - margin):i + margin + 1] = True
+    return out
+
+
 def front_segments(seq: PoseSequence, t: QualityThresholds) -> list[WalkSegment]:
     fps = seq.source.fps
     if not fps:
         return []
-    usable = in_frame_mask(seq)
+    usable = in_frame_mask(seq) & ~turning_mask(seq, t)
     torso = torso_lengths(seq)
     usable &= torso > 0
     b, a = butter(2, min(t.front_size_filter_hz / (fps / 2), 0.99))

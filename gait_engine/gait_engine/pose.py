@@ -1,9 +1,14 @@
 """Pose estimation with the MediaPipe Tasks PoseLandmarker (VIDEO mode).
 
 Each frame gets the 33 MediaPipe landmarks of ONE person plus how many people
-were detected. The landmarker runs with num_poses=2 only so that a second
-person in view can be reported by the quality checks; when two people are
-found, the larger (usually nearer) one is kept.
+were detected. The landmarker runs with num_poses=2 so that a second person in
+view can be reported by the quality checks.
+
+MediaPipe sometimes returns poses that are not people, e.g. a towel on a hook,
+or a "ghost" pose spanning the person and the background while they turn. A
+pose only counts as a person when it is plausible (see `select_people`), and
+the person followed is the one continuing from the previous frame, not simply
+the largest pose.
 
 `PoseSequence.to_myogait_pivot()` converts the result into myogait's pivot
 format, which the gait measurements in Milestone 3 consume.
@@ -148,6 +153,7 @@ class PoseEstimator:
 
     def run(self, source: FrameSource) -> PoseSequence:
         seq = PoseSequence(source.info, model=self.model_name)
+        prev = None                      # person followed in the previous frame
         for frame in source.frames():
             if frame.rgb is None:
                 seq.frames.append(PoseFrame(frame.index, frame.timestamp_ms, False, None, 0))
@@ -156,12 +162,15 @@ class PoseEstimator:
             luma = float(cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY).mean())
             image = self._mp.Image(image_format=self._mp.ImageFormat.SRGB, data=np.ascontiguousarray(rgb))
             result = self._landmarker.detect_for_video(image, frame.timestamp_ms)
-            people = [
+            poses = [
                 np.array([[lm.x, lm.y, lm.z, lm.visibility] for lm in pose], dtype=np.float32)
                 for pose in result.pose_landmarks
             ]
-            main = max(people, key=_body_area) if people else None
-            seq.frames.append(PoseFrame(frame.index, frame.timestamp_ms, True, luma, len(people), main))
+            h, w = rgb.shape[:2]
+            main, people = select_people(poses, prev, w / h, self.settings)
+            if main is not None:
+                prev = main
+            seq.frames.append(PoseFrame(frame.index, frame.timestamp_ms, True, luma, people, main))
         return seq
 
     def _fit(self, rgb: np.ndarray) -> np.ndarray:
@@ -172,6 +181,42 @@ class PoseEstimator:
         return cv2.resize(rgb, (int(w * scale), int(h * scale)), interpolation=cv2.INTER_AREA)
 
 
-def _body_area(landmarks: np.ndarray) -> float:
-    xs, ys = landmarks[:, X], landmarks[:, Y]
-    return float((xs.max() - xs.min()) * (ys.max() - ys.min()))
+def _box(lm: np.ndarray, aspect: float) -> tuple[float, float, float, float]:
+    """Bounding box in units of image height (x scaled by width/height, so boxes are in true proportion)."""
+    xs, ys = lm[:, X] * aspect, lm[:, Y]
+    return float(xs.min()), float(ys.min()), float(xs.max()), float(ys.max())
+
+
+def _iou(a, b) -> float:
+    inter = max(0.0, min(a[2], b[2]) - max(a[0], b[0])) * max(0.0, min(a[3], b[3]) - max(a[1], b[1]))
+    union = (a[2] - a[0]) * (a[3] - a[1]) + (b[2] - b[0]) * (b[3] - b[1]) - inter
+    return inter / union if union > 0 else 0.0
+
+
+def is_plausible_person(lm: np.ndarray, aspect: float, s: PoseSettings) -> bool:
+    """Legs reasonably visible, and the body no wider than tall (a standing / walking person)."""
+    x0, y0, x1, y1 = _box(lm, aspect)
+    return (float(lm[LEG_LANDMARKS, VIS].mean()) >= s.person_min_leg_visibility
+            and (x1 - x0) <= s.person_max_width_to_height * (y1 - y0))
+
+
+def select_people(poses: list[np.ndarray], prev: np.ndarray | None, aspect: float,
+                  s: PoseSettings) -> tuple[np.ndarray | None, int]:
+    """(landmarks of the person to follow, number of distinct plausible people)."""
+    if not poses:
+        return None, 0
+    plausible = [p for p in poses if is_plausible_person(p, aspect, s)]
+    candidates = plausible or poses       # nothing plausible: still follow something, but count no people
+    if prev is not None:
+        hip = lambda p: np.array([p[[23, 24], X].mean() * aspect, p[[23, 24], Y].mean()])  # noqa: E731
+        main = min(candidates, key=lambda p: float(np.linalg.norm(hip(p) - hip(prev))))
+    else:
+        main = max(candidates, key=lambda p: _box(p, aspect)[3] - _box(p, aspect)[1])
+    if not plausible:
+        return main, 0
+    mb = _box(main, aspect)
+    main_h = mb[3] - mb[1]
+    others = [p for p in plausible if p is not main
+              and _iou(_box(p, aspect), mb) < s.person_duplicate_iou
+              and (_box(p, aspect)[3] - _box(p, aspect)[1]) >= s.person_min_height_ratio * main_h]
+    return main, (1 if any(p is main for p in plausible) else 0) + len(others)   # identity: arrays have no truth value

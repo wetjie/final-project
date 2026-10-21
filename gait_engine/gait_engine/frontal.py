@@ -8,19 +8,20 @@ separates stance from swing:
     stance starts  = heel strike (HS)      stance ends = toe off (TO)
 
 Only straight walking stretches from `views.front_segments` are used (turns and
-too-close frames excluded), and by default only stretches walking TOWARDS the
-camera: walking away is less precise (Stenum et al. 2024), which the owner's
-corridor videos confirmed. A stance that touches the start or end of a stretch
-is cut off, so its start or end is not an event. Cycles (HS to the next HS of
-the same foot) never cross stretches. A stretch with any implausible event
-(cycle length, stance %, left/right alternation) is dropped as a whole; the
-others are kept.
+too-close frames excluded), walking towards AND away from the camera (owner's
+decision). A stance that touches the start or end of a stretch is cut off, so
+its start or end is not an event. Cycles (HS to the next HS of the same foot)
+never cross stretches.
 
-Values are published only if two checks agree within 10 %:
-  - cadence from this detector vs. an independent second method, heel strikes
-    at the peaks of the vertical distance between the two ankles (the
-    front-view method of Stenum et al. 2024, re-implemented from the paper);
-  - stride time vs. 2 x step time (internal consistency).
+Each stretch is kept only if (a) all its events are plausible (cycle length,
+stance %, left/right alternation) and (b) its cadence agrees within 10 % with
+an independent second method: heel strikes at the peaks of the vertical
+distance between the two ankles (the front-view method of Stenum et al. 2024,
+re-implemented from the paper). Walking away is less precise (Stenum et al.
+2024), so this per-stretch check matters most there, and results that include
+walking away carry FRONT_AWAY_NOTE.
+
+Over the kept stretches, stride time must also be ~2 x step time (within 10 %).
 Cadence is 60 / mean step time: in a short corridor pass there are more steps
 than complete strides.
 
@@ -50,6 +51,7 @@ FRONT_NOTE = "front view: experimental event detector, not yet validated"
 FRONT_UNSUPPORTED = ("not reported for front view: published studies support only averaged "
                      "temporal measures (Stenum et al. 2024; Mehdizadeh et al. 2021)")
 FRONT_METRICS = ("cadence", "stride_time", "step_time")
+FRONT_AWAY_NOTE = "includes walking away from the camera, which is less precise (Stenum et al. 2024)"
 FOOT = {"left": (27, 29, 31), "right": (28, 30, 32)}   # ankle, heel, toe
 
 
@@ -85,12 +87,33 @@ def detect_stances(seq: PoseSequence, segments: list[WalkSegment], s: GaitSettin
             speed = np.linalg.norm(np.gradient(foot, t, axis=0), axis=1) / scale
             threshold = s.front_stance_speed_fraction * np.percentile(speed, 90)
             still = speed < threshold
+            found = []
             for r0, r1 in runs(still):
                 if (r1 - r0) / fps >= s.front_min_stance_s:
-                    stances.append(Stance(
+                    found.append(Stance(
                         side, seg.start + r0, seg.start + r1, k, cut_start=r0 == 0, cut_end=r1 == len(speed),
                         start_s=_crossing(t, speed, threshold, r0), end_s=_crossing(t, speed, threshold, r1)))
+            stances += merge_split_stances(found, s.front_min_swing_s)
     return sorted(stances, key=lambda st: st.start)
+
+
+def merge_split_stances(stances: list[Stance], min_swing_s: float) -> list[Stance]:
+    """One foot's still periods less than `min_swing_s` apart are one stance.
+
+    A real swing takes longer, so such a gap is a jitter inside one stance
+    (seen from behind, the heel lifts before the toes leave the floor, and the
+    legs hide each other). Without this, walking away was counted as ~1.5x the
+    real number of steps.
+    """
+    out: list[Stance] = []
+    for st in stances:                      # one foot, one stretch, in time order
+        if out and st.start_s - out[-1].end_s < min_swing_s:
+            prev = out[-1]
+            out[-1] = Stance(prev.side, prev.start, st.end, prev.segment, prev.cut_start, st.cut_end,
+                             prev.start_s, st.end_s)
+        else:
+            out.append(st)
+    return out
 
 
 def _crossing(t, speed, threshold, i) -> float:
@@ -181,28 +204,37 @@ def measure_front(seq: PoseSequence, segments: list[WalkSegment], s: GaitSetting
     stances = detect_stances(seq, used, s)
     events = events_from_stances(stances, seq)
     warnings = [FRONT_NOTE]
-    strides, steps, second, kept = [], [], [], []
+    strides, steps, second, kept, kept_dirs = [], [], [], [], set()
+    tol = s.front_max_disagreement
     for k, g in enumerate(used):
         st, sp, problems = _stretch_events(stances, k, s)
-        label = f"{t(g.start):.2f}-{t(g.end - 1):.2f} s"
+        label = f"{t(g.start):.2f}-{t(g.end - 1):.2f} s ({g.direction})"
         if problems and s.require_valid_events:
             warnings.append(f"stretch {label} dropped: " + "; ".join(problems))
             continue
+        hs = ankle_distance_strikes(seq, g, s)
+        gaps = [b - a for a, b in zip(hs, hs[1:])]
+        if not sp or not gaps:
+            warnings.append(f"stretch {label} dropped: too few steps to cross-check")
+            continue
+        c1, c2 = 60.0 / float(np.mean(sp)), 60.0 / float(np.mean(gaps))
+        if abs(c1 - c2) / ((c1 + c2) / 2) > tol:
+            warnings.append(f"stretch {label} dropped: the two methods disagree ({c1:.1f} vs {c2:.1f} steps/min)")
+            continue
         strides += st
         steps += sp
+        second += gaps
         kept.append(label)
-        hs = ankle_distance_strikes(seq, g, s)
-        second += [b - a for a, b in zip(hs, hs[1:])]
+        kept_dirs.add(g.direction)
     events["segments"] = [{"start": g.start, "end": g.end, "direction": g.direction} for g in used]
     events["kept_stretches"] = kept
 
     if len(strides) < s.min_cycles or not steps:
         return _no_timing(metrics, len(strides), warnings + [
-            f"only {len(strides)} gait cycle(s) in plausible stretches walking towards the camera"], events)
+            f"only {len(strides)} gait cycle(s) in stretches that passed the checks"], events)
     step = float(np.mean(steps))
     stride = float(np.mean(strides))
     cadence = 60.0 / step
-    tol = s.front_max_disagreement
     if abs(stride - 2 * step) / stride > tol:
         return _no_timing(metrics, len(strides), warnings + [
             f"stride time {stride:.2f} s and 2 x step time {2 * step:.2f} s disagree by more than {tol:.0%}"], events)
@@ -217,9 +249,12 @@ def measure_front(seq: PoseSequence, segments: list[WalkSegment], s: GaitSetting
     warnings.append(f"cadence confirmed by a second method: {cadence:.1f} vs {cadence2:.1f} steps/min")
 
     note = FRONT_NOTE
+    if "away" in kept_dirs:
+        note = f"{note}; {FRONT_AWAY_NOTE}"
+        warnings.append(FRONT_AWAY_NOTE)
     if len(strides) < s.min_strides_reliable_mean:
         low = LOW_RELIABILITY.format(n=s.min_strides_reliable_mean)
-        note = f"{FRONT_NOTE}; {low}"
+        note = f"{note}; {low}"
         warnings.append(low)
 
     def measured(name, value):

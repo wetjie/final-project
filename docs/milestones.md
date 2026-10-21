@@ -327,3 +327,28 @@ The published cadences (88–92 steps/min) are consistent across passes. **None 
 **Tests**: gait engine **97/97** (new: person selection, turn exclusion, cross-check agreement and disagreement, stretch-level dropping, away withheld by default, fps tolerance); backend 47/47; tools 6/6.
 
 **Still open**: why video B's towards-stretch gives implausibly long stance phases; a reference measurement (steps counted, or a stopwatch) to validate the front view.
+
+## Front view: walking away included (21 Oct 2026, owner's decision)
+
+The owner asked for walking away from the camera to be measured too. Simply enabling it would have let bad stretches through: on the corridor videos, every away stretch gave the still-foot detector **~1.5× too many steps** (136–147 vs 93–99 steps/min from the ankle-distance method).
+
+**Cause and fix**: seen from behind, one stance phase was split in two (the heel lifts before the toes leave the floor, and the legs hide each other). Still periods of one foot less than **0.2 s** apart are now merged into one stance, because a real swing takes ~0.35–0.45 s. Toe-only detection was tried and was worse.
+
+**Rules now**
+- Both directions are measured, but **each stretch must pass its own cross-check**: plausible events, and cadence within 10% of the ankle-distance method.
+- Results that include walking away carry the note "includes walking away from the camera, which is less precise (Stenum et al. 2024)".
+- `front_directions = "towards"` restores the towards-only setting.
+
+**Results**
+
+| Recording | Result |
+| --- | --- |
+| Full video A | 87.9 steps/min (2 towards stretches; the away stretch was dropped, methods 89 vs 99) |
+| **Full video B** | **84.6 steps/min**, from 1 away + 1 towards stretch (previously withheld), labelled as including walking away |
+| Oct-19 corridor | Its away stretch passes, but has only 1 cycle, so it's withheld |
+| Passes A2 / A4 | 92.3 / 87.6, unchanged |
+| Away passes A3, B1 | Dropped: the methods disagree |
+
+All published values fall between 84.6 and 92.3 steps/min. **Caveat**: the away stretch that passed in full video B (86 vs 93) disagreed when the same walk was cut into a separate clip (B1, 85 vs 100.5). Results near the 10% limit depend on where a stretch is cut. Still not validated against a reference.
+
+**Tests**: gait engine **100/100** (new: away measured and labelled, towards-only setting, split-stance merging, a disagreeing stretch dropped while others are kept); backend 47/47; tools 6/6.

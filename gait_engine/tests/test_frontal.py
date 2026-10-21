@@ -11,7 +11,7 @@ from dataclasses import replace
 from unittest import mock
 
 from gait_engine.config import EngineConfig, GaitSettings, QualityThresholds
-from gait_engine.frontal import FRONT_METRICS, FRONT_NOTE, FRONT_UNSUPPORTED, measure_front
+from gait_engine.frontal import FRONT_AWAY_NOTE, FRONT_METRICS, FRONT_NOTE, FRONT_UNSUPPORTED, measure_front
 from gait_engine.pipeline import measure_for_view
 from gait_engine.quality import assess
 from gait_engine.schemas import MeasurementStatus
@@ -62,17 +62,23 @@ class SimulatedTimingTests(unittest.TestCase):
         self.assertAlmostEqual(value(m, "step_time"), 0.55, delta=0.02)
         self.assertGreaterEqual(m.cycles_detected, 4)
 
-    def test_walking_away_is_withheld_by_default(self):
+    def test_walking_away_is_measured_and_labelled(self):
         _, m = run(towards=False, start_m=2.5)
+        self.assertAlmostEqual(value(m, "stride_time"), 1.10, delta=0.03)
+        self.assertAlmostEqual(value(m, "cadence"), 109.1, delta=3)
+        self.assertIn(FRONT_AWAY_NOTE, m.metrics["cadence"].note)
+        self.assertIn(FRONT_AWAY_NOTE, m.warnings)
+
+    def test_towards_only_setting_withholds_walking_away(self):
+        cfg = replace(CFG, gait=replace(CFG.gait, front_directions="towards"))
+        seq = front_walk_sequence(towards=False, start_m=2.5)
+        m = measure_for_view(seq, assess(seq, cfg.quality).view, cfg)
         self.assertIs(m.metrics["cadence"].status, MeasurementStatus.UNAVAILABLE)
         self.assertIn("walk towards the camera", m.metrics["cadence"].note)
 
-    def test_walking_away_when_allowed(self):
-        cfg = replace(CFG, gait=replace(CFG.gait, front_directions="both"))
-        seq = front_walk_sequence(towards=False, start_m=2.5)
-        m = measure_for_view(seq, assess(seq, cfg.quality).view, cfg)
-        self.assertAlmostEqual(value(m, "stride_time"), 1.10, delta=0.03)
-        self.assertAlmostEqual(value(m, "cadence"), 109.1, delta=3)
+    def test_walking_towards_has_no_away_label(self):
+        _, m = run()
+        self.assertNotIn(FRONT_AWAY_NOTE, m.metrics["cadence"].note)
 
     def test_asymmetric_walker_keeps_correct_mean_timing(self):
         _, m = run(left_step_s=0.6)        # steps 0.6 / 0.5 s: stride still 1.10 s, mean step 0.55 s
@@ -130,6 +136,29 @@ class CrossCheckTests(unittest.TestCase):
         xc = m.events["cross_check"]
         self.assertAlmostEqual(xc["cadence_still_foot"], xc["cadence_ankle_distance"], delta=0.1 * xc["cadence_still_foot"])
         self.assertTrue(any("confirmed by a second method" in w for w in m.warnings))
+
+    def test_a_disagreeing_stretch_is_dropped(self):
+        from gait_engine.frontal import measure_front
+        seq = front_walk_sequence(duration_s=6)
+        segs = front_segments(seq, CFG.quality)
+        two = [replace(segs[0], end=segs[0].start + 90), replace(segs[0], start=segs[0].start + 90)]
+        real = __import__("gait_engine.frontal", fromlist=["ankle_distance_strikes"]).ankle_distance_strikes
+
+        def second(seq_, g, s_):          # second method gives nonsense for the second stretch only
+            return [g.start / 30 + 0.3 * i for i in range(8)] if g.start == two[1].start else real(seq_, g, s_)
+        with mock.patch("gait_engine.frontal.ankle_distance_strikes", side_effect=second):
+            m = measure_front(seq, two, GaitSettings())
+        self.assertIs(m.metrics["cadence"].status, MeasurementStatus.MEASURED)
+        self.assertEqual(len(m.events["kept_stretches"]), 1)
+        self.assertTrue(any("methods disagree" in w for w in m.warnings))
+
+    def test_split_stances_are_merged(self):
+        from gait_engine.frontal import Stance, merge_split_stances
+        a = Stance("left", 0, 10, 0, False, False, 0.00, 0.33)
+        b = Stance("left", 13, 20, 0, False, False, 0.43, 0.66)     # 0.10 s gap: same stance
+        c = Stance("left", 33, 40, 0, False, False, 1.10, 1.33)     # 0.44 s gap: a real swing
+        merged = merge_split_stances([a, b, c], 0.2)
+        self.assertEqual([(m.start_s, m.end_s) for m in merged], [(0.00, 0.66), (1.10, 1.33)])
 
     def test_disagreeing_methods_publish_nothing(self):
         # second method finds strikes every 0.4 s (150 steps/min) instead of ~0.55 s

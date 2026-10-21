@@ -90,8 +90,13 @@ class GaitSettings:
     max_cycle_s: float = 2.5
     min_stance_pct: float = 35.0         # [library] myogait drops cycles outside this stance range
     max_stance_pct: float = 80.0
-    front_directions: str = "towards"    # [evidence] "towards" or "both": walking away is less precise
-                                         #   (Stenum et al. 2024; confirmed on the owner's videos)
+    front_directions: str = "both"       # [owner's decision, 21 Oct 2026] "both" or "towards".
+                                         #   Walking away is less precise (Stenum et al. 2024), so every
+                                         #   stretch must pass its own two-method cross-check, and results
+                                         #   that include walking away are labelled (FRONT_AWAY_NOTE)
+    front_min_swing_s: float = 0.2       # [engineering, physiological] two still periods of one foot less
+                                         #   than this apart are one stance (a swing takes ~0.35-0.45 s);
+                                         #   fixed over-counted steps when walking away
     front_max_disagreement: float = 0.10  # [evidence-informed] front-view step-time error ~0.05 s on
                                          #   ~0.5 s steps (Stenum et al. 2024) -> two methods must agree
                                          #   within 10 % on cadence, and stride time ~= 2 x step time

@@ -91,7 +91,7 @@ python -m gait_engine path\to\clip.mp4 --origin simulated
 | View | Camera | Walk | Method |
 | --- | --- | --- | --- |
 | **Side** | Beside the walking path, about 3 m away | 2–4 m across the picture | myogait's Zeni method (published; cadence cross-checked) |
-| **Front** (corridor) | At the end of a corridor, about eye or waist height | Straight **towards** the camera; walking away is not measured (less precise) | **Experimental** still-foot detector, cross-checked against an independent ankle-distance method (Stenum et al. 2024). Turns are excluded automatically, and results are published only when both methods agree within 10%. Every value carries the note "experimental, not yet validated" |
+| **Front** (corridor) | At the end of a corridor, about eye or waist height | Straight towards or away from the camera (walking away is less precise and is labelled so) | **Experimental** still-foot detector, cross-checked on every stretch against an independent ankle-distance method (Stenum et al. 2024). Turns are excluded automatically; a stretch is used only if both methods agree within 10%. Every value carries the note "experimental, not yet validated" |
 
 Walking on the spot, diagonally, or with a moving camera fails with `unsupported_view`. In a front-view recording, frames where the person is too close to fit in the picture are left out of the analysis automatically.
 

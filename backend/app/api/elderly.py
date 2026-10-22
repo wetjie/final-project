@@ -12,13 +12,16 @@ from ..validation import EMAIL_RE, Fields, json_body
 from . import api_v1
 
 GENDERS = ("female", "male", "other")
+HEIGHT_CM = (100, 220)      # matches gait_engine SubjectInfo (0.8-2.3 m), narrowed to adults
+VFOV_DEG = (10, 170)        # matches gait_engine SubjectInfo
 
 
 @api_v1.post("/elderly")
 @require_auth
 def create_elderly():
     v = (Fields(json_body()).string("full_name", required=True).integer("age", minimum=0, maximum=130)
-         .string("gender", choices=GENDERS).done())
+         .string("gender", choices=GENDERS).integer("height_cm", minimum=HEIGHT_CM[0], maximum=HEIGHT_CM[1])
+         .done())
     elderly = ElderlyUser(**v)
     elderly.family_members.append(g.family_member)
     db.session.add(elderly)
@@ -46,7 +49,8 @@ def get_elderly(elderly_id):
 def update_elderly(elderly_id):
     elderly = elderly_for_current_user(elderly_id)
     v = (Fields(json_body(), partial=True).string("full_name").integer("age", minimum=0, maximum=130)
-         .string("gender", choices=GENDERS).done())
+         .string("gender", choices=GENDERS).integer("height_cm", minimum=HEIGHT_CM[0], maximum=HEIGHT_CM[1])
+         .done())
     if "full_name" in v and v["full_name"] is None:
         v.pop("full_name")
     for key, value in v.items():
@@ -90,11 +94,13 @@ def add_member(elderly_id):
 def create_device(elderly_id):
     """Register a camera. The device key is returned ONCE; only its hash is stored."""
     elderly = elderly_for_current_user(elderly_id)
-    v = Fields(json_body()).string("name", required=True, max_len=64).boolean("is_simulated").done()
+    v = (Fields(json_body()).string("name", required=True, max_len=64).boolean("is_simulated")
+         .number("camera_vfov_deg", minimum=VFOV_DEG[0], maximum=VFOV_DEG[1]).done())
     if v.get("is_simulated") and not current_app.config["DEMO_MODE"]:
         raise Forbidden("Simulated devices are only allowed in demo mode.")
     key = new_device_key()
-    device = Device(elderly=elderly, name=v["name"], key_hash=sha256(key), is_simulated=v.get("is_simulated", False))
+    device = Device(elderly=elderly, name=v["name"], key_hash=sha256(key), is_simulated=v.get("is_simulated", False),
+                    camera_vfov_deg=v.get("camera_vfov_deg"))
     db.session.add(device)
     db.session.commit()
     data = device.to_dict(current_app.config["DEVICE_OFFLINE_AFTER_S"])
@@ -108,6 +114,24 @@ def list_devices(elderly_id):
     elderly = elderly_for_current_user(elderly_id)
     after = current_app.config["DEVICE_OFFLINE_AFTER_S"]
     return ok([d.to_dict(after) for d in sorted(elderly.devices, key=lambda d: d.created_at)])
+
+
+@api_v1.patch("/elderly/<elderly_id>/devices/<device_id>")
+@require_auth
+def update_device(elderly_id, device_id):
+    """Rename a camera or set the vertical field of view of the frames it sends."""
+    elderly = elderly_for_current_user(elderly_id)
+    device = db.session.get(Device, device_id)
+    if device is None or device.elderly_id != elderly.id:
+        raise NotFound("Device not found.")
+    v = (Fields(json_body(), partial=True).string("name", max_len=64)
+         .number("camera_vfov_deg", minimum=VFOV_DEG[0], maximum=VFOV_DEG[1]).done())
+    if v.get("name"):
+        device.name = v["name"]
+    if "camera_vfov_deg" in v:
+        device.camera_vfov_deg = v["camera_vfov_deg"]
+    db.session.commit()
+    return ok(device.to_dict(current_app.config["DEVICE_OFFLINE_AFTER_S"]))
 
 
 @api_v1.delete("/elderly/<elderly_id>/devices/<device_id>")

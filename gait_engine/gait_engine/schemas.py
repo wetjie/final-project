@@ -15,7 +15,8 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass, field
 from enum import Enum
 
-ENGINE_SCHEMA_VERSION = "3"   # 2: QualityReport.view; 3: symmetry ratios replace step_time_asymmetry
+ENGINE_SCHEMA_VERSION = "5"   # 2: QualityReport.view; 3: symmetry ratios; 4: distances may be ESTIMATED;
+                              # 5: GaitResult.strides (per-stride records) and Measurement.interval
 
 DISCLAIMER = (
     "Prototype for abnormal-gait awareness only. It does not diagnose, predict "
@@ -52,10 +53,16 @@ class Measurement:
     unit: str
     status: MeasurementStatus
     note: str | None = None
+    # 95 % bootstrap interval over the walk's strides (how much the value could move
+    # with other strides of the same walk); NOT an accuracy bound against a reference
+    interval: tuple[float, float] | None = None
 
     def __post_init__(self):
         if not isinstance(self.status, MeasurementStatus):
             raise TypeError("status must be a MeasurementStatus")
+        if self.interval is not None:
+            if self.value is None or len(self.interval) != 2 or self.interval[0] > self.interval[1]:
+                raise ValueError("interval must be (low, high) around a value")
         if self.status is MeasurementStatus.UNAVAILABLE and self.value is not None:
             raise ValueError("an unavailable measurement must have value=None")
         if self.status is not MeasurementStatus.UNAVAILABLE and self.value is None:
@@ -66,6 +73,24 @@ class Measurement:
     @classmethod
     def unavailable(cls, unit: str, reason: str) -> "Measurement":
         return cls(None, unit, MeasurementStatus.UNAVAILABLE, reason)
+
+
+@dataclass(frozen=True)
+class SubjectInfo:
+    """What is known about the person and the camera, for distance ESTIMATES.
+
+    One camera has no metric scale: stride length, step width and speed can only
+    be estimated, using the person's height (and, in a front view, the camera's
+    vertical field of view). Without them, those metrics stay UNAVAILABLE.
+    """
+    height_m: float | None = None
+    camera_vfov_deg: float | None = None    # vertical field of view of the recorded frame
+
+    def __post_init__(self):
+        if self.height_m is not None and not 0.8 <= self.height_m <= 2.3:
+            raise ValueError("height_m must be between 0.8 and 2.3")
+        if self.camera_vfov_deg is not None and not 10 <= self.camera_vfov_deg <= 170:
+            raise ValueError("camera_vfov_deg must be between 10 and 170")
 
 
 @dataclass(frozen=True)
@@ -98,6 +123,25 @@ class QualityReport:
         return self.frames_with_pose / self.frames_total if self.frames_total else 0.0
 
 
+@dataclass(frozen=True)
+class StrideRecord:
+    """One gait cycle (heel strike to the next heel strike of the same foot) that
+    passed the engine's checks. Kept so strides from several short walks can be
+    pooled (e.g. for stride-time variability, which needs ~20 strides)."""
+    side: str                      # "left" | "right"
+    start_s: float                 # heel-strike time in the recording
+    duration_s: float
+    stance_pct: float | None = None   # None when the toe off was not seen or was implausible
+
+    def __post_init__(self):
+        if self.side not in ("left", "right"):
+            raise ValueError("side must be 'left' or 'right'")
+        if not self.duration_s > 0:
+            raise ValueError("duration_s must be positive")
+        if self.stance_pct is not None and not 0 < self.stance_pct < 100:
+            raise ValueError("stance_pct must be within (0, 100)")
+
+
 # Metric names shared with the database and the app (ERD: GaitAnalysis).
 METRIC_UNITS = {
     "cadence": "steps/min",
@@ -124,6 +168,7 @@ class GaitResult:
     engine_versions: dict[str, str] = field(default_factory=dict)
     warnings: tuple[str, ...] = ()
     schema_version: str = ENGINE_SCHEMA_VERSION
+    strides: tuple[StrideRecord, ...] = ()
 
     def __post_init__(self):
         unknown = set(self.metrics) - set(METRIC_UNITS)
@@ -134,7 +179,7 @@ class GaitResult:
                 raise ValueError(f"{name} must be in {METRIC_UNITS[name]}, got {m.unit}")
         if not self.quality.passed:
             measured = [n for n, m in self.metrics.items() if m.status is not MeasurementStatus.UNAVAILABLE]
-            if measured:
+            if measured or self.strides:
                 raise ValueError("a recording that failed quality checks cannot carry measurements")
 
     def to_dict(self) -> dict:

@@ -37,7 +37,10 @@ class QualityRuleTests(unittest.TestCase):
 
     def test_person_detection(self):
         self.assertEqual(codes(assess(sequence(people=0))), ["no_person"])
-        self.assertEqual(codes(assess(sequence(pose_every=2))), ["low_pose_coverage"])  # 50%
+        self.assertEqual(codes(assess(sequence(pose_every=3))), ["low_pose_coverage"])  # 34 %, 1.7 s
+        # 50 % of frames but 2.5 s with a person: enough walking (far people are missed at first)
+        self.assertNotIn("low_pose_coverage", codes(assess(sequence(pose_every=2))))
+        self.assertIn("low_pose_coverage", codes(assess(sequence(n=60, pose_every=2))))      # 50 %, 1.5 s
         self.assertEqual(codes(assess(sequence(people=2))), ["multiple_people"])
 
     def test_legs_must_be_visible(self):

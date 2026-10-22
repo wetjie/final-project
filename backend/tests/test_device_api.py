@@ -73,9 +73,9 @@ def test_full_burst_is_analysed(client, user, elderly, device, analyzer, app):
     seen = {}
     real = analyzer.__class__.__call__
 
-    def spy(self, path, origin):
+    def spy(self, path, origin, subject=None):
         seen["path"], seen["origin"], seen["chunks"] = path, origin, sorted(os.listdir(path))
-        return real(self, path, origin)
+        return real(self, path, origin, subject)
     analyzer.__class__.__call__ = spy
     r = client.post(f"/api/v1/device/sessions/{sid}/finish", json={"frames": total}, headers=dh)
     assert r.status_code == 202 and r.get_json()["data"]["status"] == "done"

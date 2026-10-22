@@ -96,7 +96,8 @@ def open_session():
     _touch()
     origin = "simulated" if g.device.is_simulated else "device"
     s = MonitoringSession(elderly_id=g.device.elderly_id, device_id=g.device.id, origin=origin, status="receiving",
-                          motion_detected=v.get("motion_detected", True))
+                          motion_detected=v.get("motion_detected", True),
+                          camera_vfov_deg=g.device.camera_vfov_deg)
     db.session.add(s)
     db.session.flush()
     path = _burst_dir(s.id)

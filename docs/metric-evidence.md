@@ -18,7 +18,7 @@ Each formula in the gait engine is checked against a source that was opened and 
 | Plausible stance 35–80 %, cycle 0.4–2.5 s | Cycles outside are dropped | ⚠️ | myogait's built-in bounds (code comment: implausible values "indicate event detection errors"); no paper cited for these exact numbers |
 | Step-time asymmetry | Symmetry index \|L − R\| / ((L + R)/2) × 100 | ⚠️ | The symmetry index is from Robinson, Herzog & Nigg 1987, *J Manipulative Physiol Ther* 10(4):172–176. The citation was confirmed through secondary sources; the full text was not opened. **But** for stroke, [Patterson et al. 2010](https://experts.mcmaster.ca/scholarly-works/1644239) (161 people post-stroke) recommends the **symmetry ratio** for **step length, swing time and stance time** as the standard. [Herzog et al. 1989](https://www.bisp-surf.de/Record/PU198910038039/Details) warns that the index inflates for small values. |
 | Stride-time variability | CV = SD / mean × 100 of cycle durations | ✅ formula | Beauchet et al. 2017: CoV = (SD / mean) × 100. [Hausdorff 2005](https://pmc.ncbi.nlm.nih.gov/articles/PMC1185560/): variability may relate to falls more closely than mean values do. |
-| Distances / speed | Always `unavailable` | ✅ | One uncalibrated camera has no metric scale. Front-view step-length asymmetry correlated only r = 0.23 with motion capture ([Stenum et al. 2024](https://journals.plos.org/digitalhealth/article?id=10.1371/journal.pdig.0000467)). |
+| Distances / speed | `estimated` only, and only when the person's height is given (see §7); otherwise `unavailable` | ⚠️ owner's decision | One uncalibrated camera has no metric scale of its own. Front-view step-length asymmetry correlated only r = 0.23 with motion capture ([Stenum et al. 2024](https://journals.plos.org/digitalhealth/article?id=10.1371/journal.pdig.0000467)). Never `measured`. |
 
 ## 2. How many strides are needed
 
@@ -67,7 +67,7 @@ Each formula in the gait engine is checked against a source that was opened and 
 | B | `min_cycles_for_variability` 4 → **20** | `config.py` |
 | C | Fewer than **10** cycles: values stay `measured`, but carry the note "fewer than 10 strides: low reliability (… Commandeur et al. 2024)", plus a warning. Combining walks to reach 10 is left to the backend (Milestone 5). | `gait.py`, `frontal.py` |
 | D | Recordings under **30 fps** get the warning "below the 30 fps used in the validation studies" (not a failure) | `pipeline.measure_for_view` |
-| E | Front view reports only cadence, stride time and step time. Stance %, symmetry ratios and variability are `unavailable` with the literature reason. | `frontal.py` (`FRONT_METRICS`, `FRONT_UNSUPPORTED`) |
+| E | Front view reports only cadence, stride time and step time. Stance %, symmetry ratios and variability are `unavailable` with the literature reason. | `frontal.py` (`FRONT_METRICS`, `FRONT_UNSUPPORTED`). **Superseded 21 Oct 2026 by §7** (owner's decision). |
 | F | Every default in `config.py` is tagged `[evidence]`, `[library]` or `[engineering]` | `config.py` |
 
 Counting note: our cycle count includes left and right cycles together, as GAITRite stride counts do. Commandeur et al. 2024 describe one 6.4 m mat pass as "~10 strides".
@@ -78,7 +78,7 @@ These rules were added after testing on the owner's two corridor videos of 21 Oc
 
 | Rule | Status | Basis |
 | --- | --- | --- |
-| Only stretches walking **towards** the camera are measured (`front_directions = "towards"`) | ✅ | [Stenum et al. 2024](https://journals.plos.org/digitalhealth/article?id=10.1371/journal.pdig.0000467): walking away is less precise. On the owner's videos, every "away" pass gave the two methods disagreeing badly (e.g. 140 vs 165 steps/min). |
+| Both directions measured (`front_directions = "both"`), but **each stretch must pass its own two-method cross-check**, and results including walking away are labelled | ⚠️ owner's decision | [Stenum et al. 2024](https://journals.plos.org/digitalhealth/article?id=10.1371/journal.pdig.0000467): walking away is less precise. The owner chose to include it (21 Oct 2026) to get more walking per corridor pass. `front_directions = "towards"` restores the evidence-preferred setting. |
 | Second, independent method: heel strikes at the peaks of the vertical distance between the ankles | ✅ method | The front-view event method of Stenum et al. 2024, re-implemented from the paper (their code is GPL-3.0 and was not used) |
 | Publish only if both methods agree on cadence **within 10 %**, and stride time ≈ 2 × step time within 10 % | ⚠️ evidence-informed | Stenum et al. 2024: front-view step-time error ~0.05 s on ~0.5–0.6 s steps, i.e. ~10 %. The tolerance itself is our choice. |
 | Front-view cadence = 60 / mean step time | ⚠️ | Equivalent to 120 / stride time, but a short pass has more steps than complete strides |
@@ -86,3 +86,36 @@ These rules were added after testing on the owner's two corridor videos of 21 Oc
 | A stretch with any implausible event is dropped; the other stretches are kept | ❌ engineering | Replaces "any implausible event withholds the whole recording" |
 | A detected pose is a person only if mean leg visibility ≥ 0.5, it is no wider than tall, and (for a second person) at least half the main person's height and not a duplicate (IoU < 0.5); the person followed is the one closest to the previous frame's | ❌ engineering | A towel on a hook and a "ghost" pose during a turn were counted as people. The ghost was even followed as the main person, because the largest pose was chosen. |
 | Frame-rate warning below 28.5 fps (30 fps − 5 %) | ⚠️ | Nominal 30 fps cameras report 29.6–30 fps; the validation studies used 30 Hz devices |
+| One foot's still periods less than 0.2 s apart count as one stance (`front_min_swing_s`) | ⚠️ physiological reasoning | A swing phase takes ~0.35–0.45 s, longer in older adults, so a shorter gap can't be a step. Without this, walking away was over-counted ~1.5× (e.g. 142 vs 93 steps/min against the ankle-distance method); with it, the methods agree (86 vs 93). |
+
+## 7. More metrics computed (21 Oct 2026, owner's decisions)
+
+The owner asked for the metrics that were `unavailable` to be computed, and for the stance phase in both views. What was done, and what it rests on:
+
+| Change | Status | Basis and limits |
+| --- | --- | --- |
+| Front view: stance % (L/R), swing- and stance-time symmetry ratios, stride-time CV are computed from the still-foot detector's own events | ⚠️ owner's decision, not validated | Same definitions as the side view (Beauchet 2017; Patterson 2010). Published front-view studies report only averaged temporal measures (Stenum et al. 2024; Mehdizadeh et al. 2021), so these carry the note "front-view value, not validated against a reference". |
+| Stride-time CV from **≥ 4 cycles** (`min_cycles_variability_any`); fewer than 20 cycles is labelled | ⚠️ owner's decision | Kroneberg 2019 / Commandeur 2024 need 15–30 strides. Below 20 (`min_cycles_for_variability`) the note says so. Trends never pool CV. |
+| Side view: stride length and walking speed `estimated` from the person's height | ⚠️ estimate | myogait 0.9.1 scales pixels with femur length = 0.245 × height ([Winter 2009](https://doi.org/10.1002/9780470549148), anthropometric table). Accuracy depends on the camera being perpendicular to the walk and the person staying at one distance. Step width is not visible from the side: `unavailable`. |
+| Front view: step width `estimated` from the height | ⚠️ estimate | Sideways gap between the ankles at heel strike, converted with torso length = 0.288 × height (Winter 2009: shoulder–hip ≈ 0.818 − 0.530 of height). The focal length cancels, so only the height is needed. |
+| Front view: walking speed and stride length `estimated` with a pinhole camera model | ⚠️ estimate | Distance to camera Z = f · torso_m / torso_px, with f = (image height / 2) / tan(vertical FOV / 2); speed = slope of Z over each kept straight stretch (weighted by duration); stride length = speed × stride time. Needs the height **and** the camera's vertical field of view, which must be entered (it is never guessed). Front-view distances are imprecise (Stenum et al. 2024). |
+
+**Checks** (synthetic data, so they test the arithmetic, not accuracy on real people): a simulated front walker with known truth (1.00 m/s, stride 1.10 m, step width 0.22 m, stance 60 %) gave 1.003 m/s, 1.112 m, 0.221 m and 56.8 / 58.4 %. The side fixture with height 1.70 m gave stride 0.701 m and 0.441 m/s (speed ≈ stride length / stride time). Nothing here has been validated against a reference on real recordings.
+
+## 8. Checked against motion capture (22 Oct 2026)
+
+The engine was evaluated against the GPJATK motion-capture dataset (Kwolek et al. 2019), with the protocol fixed in advance and a held-out test set: `docs/accuracy-protocol.md`.
+
+On the test set, cadence, stride time, step time and stance % all pass the owner's 80 % target, in both views:
+- **Front view**: accuracy 0.86–0.98, coverage 0.85–0.90.
+- **Side view**: accuracy 0.94–0.98, coverage 0.95–1.00.
+
+Front step width fails (0.60) and is labelled so.
+
+The methods behind this, and their sources:
+- **Label-free cycles**: alternating heel strikes; steps outside median ± 3 MAD are dropped (Leys et al. 2013).
+- **Front heel strikes** at the ankle-distance extrema (Stenum et al. 2024).
+- **Autocorrelation cross-check**: the same idea as trunk-accelerometry step regularity (Moe-Nilssen & Helbostad 2004).
+- **Bootstrap intervals**: Efron & Tibshirani 1993.
+
+The front-view label (`FRONT_NOTE`) stays: these results are healthy adults in a lab, not the corridor or the ESP32.

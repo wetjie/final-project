@@ -31,7 +31,7 @@ def client(app):
     return app.test_client()
 
 
-def fake_result(passed=True, cycles=12, cadence=104.5, origin="simulated", view="side"):
+def fake_result(passed=True, cycles=12, cadence=104.5, origin="simulated", view="side", speed=None, strides=()):
     """A GaitResult built with the real contract (SIMULATED test data, not a measurement)."""
     load_engine()
     from gait_engine.schemas import (METRIC_UNITS, DataOrigin, GaitResult, Measurement, MeasurementStatus,
@@ -42,8 +42,12 @@ def fake_result(passed=True, cycles=12, cadence=104.5, origin="simulated", view=
     if passed:
         metrics["cadence"] = Measurement(cadence, "steps/min", MeasurementStatus.MEASURED)
         metrics["stride_time"] = Measurement(round(120 / cadence, 3), "s", MeasurementStatus.MEASURED)
+        if speed is not None:
+            metrics["walking_speed"] = Measurement(speed, "m/s", MeasurementStatus.ESTIMATED, "test: estimated")
+    from gait_engine.schemas import StrideRecord
+    records = tuple(StrideRecord(side, 1.0 + i, d, pct) for i, (side, d, pct) in enumerate(strides))
     return GaitResult(DataOrigin(origin), quality, metrics, cycles if passed else 0,
-                      {"gait_engine": "test"}, ("test warning",) if passed else ())
+                      {"gait_engine": "test"}, ("test warning",) if passed else (), strides=records)
 
 
 @pytest.fixture()
@@ -54,8 +58,11 @@ def analyzer(app):
         error = None
         calls = 0
 
-        def __call__(self, path, origin):
+        subject = None
+
+        def __call__(self, path, origin, subject=None):
             Fake.calls += 1
+            Fake.subject = subject
             if self.error is not None:
                 raise self.error
             return (self.result or fake_result(origin=origin)), {"width": 640, "height": 480, "duration_s": 10.0}

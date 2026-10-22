@@ -56,10 +56,13 @@ def assess(seq: PoseSequence, t: QualityThresholds = QualityThresholds()) -> Qua
         coverage = len(posed) / total
         if not posed:
             issues.append(QualityIssue("no_person", "No person was detected in the recording."))
-        elif coverage < t.min_pose_coverage:
+        elif coverage < t.min_pose_coverage and not (fps and len(posed) / fps >= t.min_posed_s):
+            # a short fraction is fine when there is still enough walking: a person far down a
+            # corridor is often not detected at first (GPJATK dev set: 43-59 % coverage, 2.3-3.6 s usable)
             issues.append(QualityIssue(
                 "low_pose_coverage",
-                f"A person was detected in only {coverage:.0%} of frames; at least {t.min_pose_coverage:.0%} is needed."))
+                f"A person was detected in only {coverage:.0%} of frames ({len(posed) / fps if fps else 0:.1f} s); "
+                f"at least {t.min_pose_coverage:.0%} of frames or {t.min_posed_s:g} s is needed."))
 
         multi = sum(f.people >= 2 for f in decoded) / len(decoded)
         if multi > t.max_multi_person_fraction:

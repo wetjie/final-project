@@ -46,13 +46,17 @@ class AnalysisDetail:
     measurement: object | None       # gait.GaitMeasurement (with events); None when quality failed
 
 
-def analyse(open_source, origin: DataOrigin, config: EngineConfig | None = None) -> GaitResult:
+def analyse(open_source, origin: DataOrigin, config: EngineConfig | None = None, subject=None) -> GaitResult:
     """Full analysis of one recording. Never raises for a bad recording: it comes
-    back with quality.passed = False and every metric UNAVAILABLE."""
-    return analyse_detailed(open_source, origin, config).result
+    back with quality.passed = False and every metric UNAVAILABLE.
+
+    `subject` (schemas.SubjectInfo) enables distance ESTIMATES (height; front view
+    also the camera's field of view)."""
+    return analyse_detailed(open_source, origin, config, subject).result
 
 
-def analyse_detailed(open_source, origin: DataOrigin, config: EngineConfig | None = None) -> AnalysisDetail:
+def analyse_detailed(open_source, origin: DataOrigin, config: EngineConfig | None = None,
+                     subject=None) -> AnalysisDetail:
     """`analyse()` plus the intermediate pose frames and gait events (for viewers and debugging)."""
     from . import __version__
 
@@ -69,21 +73,24 @@ def analyse_detailed(open_source, origin: DataOrigin, config: EngineConfig | Non
         metrics = {name: Measurement.unavailable(unit, reason) for name, unit in METRIC_UNITS.items()}
         return AnalysisDetail(GaitResult(origin, check.quality, metrics, 0, versions), check, None)
 
-    m = measure_for_view(check.pose, check.quality.view, config)
-    result = GaitResult(origin, check.quality, m.metrics, m.cycles_detected, versions, tuple(m.warnings))
+    m = measure_for_view(check.pose, check.quality.view, config, subject)
+    from .uncertainty import add_intervals
+    m.metrics = add_intervals(m.metrics, m.strides)
+    result = GaitResult(origin, check.quality, m.metrics, m.cycles_detected, versions, tuple(m.warnings),
+                        strides=tuple(m.strides))
     return AnalysisDetail(result, check, m)
 
 
-def measure_for_view(seq: PoseSequence, view: str | None, config: EngineConfig):
+def measure_for_view(seq: PoseSequence, view: str | None, config: EngineConfig, subject=None):
     """Side view (or unknown): myogait's Zeni pipeline. Front view: the experimental detector."""
     from .gait import measure
-    from .views import FRONT, front_segments
+    from .views import FRONT
 
     if view == FRONT:
-        from .frontal import measure_front
-        m = measure_front(seq, front_segments(seq, config.quality), config.gait)
+        from .frontal import front_stretches, measure_front
+        m = measure_front(seq, front_stretches(seq, config.quality, config.gait), config.gait, subject)
     else:
-        m = measure(seq, config.gait)
+        m = measure(seq, config.gait, subject)
     fps = seq.source.fps
     # nominal "30 fps" cameras report 29.6-30 fps, so a 5 % tolerance (28.5 fps) is allowed
     if fps and fps < config.quality.validated_min_fps * 0.95:

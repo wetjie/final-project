@@ -5,3 +5,4 @@ pandas>=2.0
 scipy>=1.11
 joblib>=1.4
 matplotlib>=3.8
+c3d==0.6.0           # MIT; reads GPJATK motion capture (training/evaluation)

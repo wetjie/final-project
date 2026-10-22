@@ -99,6 +99,7 @@ class ElderlyUser(db.Model):
     full_name = db.Column(db.String(120), nullable=False)
     age = db.Column(db.Integer)
     gender = db.Column(db.String(16))
+    height_cm = db.Column(db.Integer)            # optional; lets the engine ESTIMATE distances (metres)
     created_at = db.Column(db.DateTime, nullable=False, default=utcnow)
     family_members = db.relationship("FamilyMember", secondary=family_elderly, back_populates="elderly")
     sessions = db.relationship("MonitoringSession", back_populates="elderly", cascade="all, delete-orphan")
@@ -106,7 +107,7 @@ class ElderlyUser(db.Model):
 
     def to_dict(self):
         return {"id": self.id, "full_name": self.full_name, "age": self.age, "gender": self.gender,
-                "created_at": iso(self.created_at)}
+                "height_cm": self.height_cm, "created_at": iso(self.created_at)}
 
 
 class Device(db.Model):
@@ -119,6 +120,7 @@ class Device(db.Model):
     last_seen_at = db.Column(db.DateTime)                                # set only when the device contacts us
     firmware_version = db.Column(db.String(32))
     last_heartbeat = db.Column(db.JSON)          # what the device last reported (rssi, uptime, fps ...)
+    camera_vfov_deg = db.Column(db.Float)        # vertical field of view of the sent frames, entered by the owner
     created_at = db.Column(db.DateTime, nullable=False, default=utcnow)
     elderly = db.relationship("ElderlyUser", back_populates="devices")
 
@@ -132,7 +134,7 @@ class Device(db.Model):
         return {"id": self.id, "elderly_id": self.elderly_id, "name": self.name, "is_simulated": self.is_simulated,
                 "status": self.status(offline_after_s), "last_seen_at": iso(self.last_seen_at),
                 "firmware_version": self.firmware_version, "last_heartbeat": self.last_heartbeat,
-                "created_at": iso(self.created_at)}
+                "camera_vfov_deg": self.camera_vfov_deg, "created_at": iso(self.created_at)}
 
 
 class MonitoringSession(db.Model):
@@ -148,6 +150,7 @@ class MonitoringSession(db.Model):
     error_message = db.Column(db.String(500))
     attempts = db.Column(db.Integer, nullable=False, default=0)
     motion_detected = db.Column(db.Boolean)                    # PIR trigger (device uploads, M7)
+    camera_vfov_deg = db.Column(db.Float)      # upload form, or copied from the device; used for front-view distances
     captured_at = db.Column(db.DateTime, nullable=False, default=utcnow)
     created_at = db.Column(db.DateTime, nullable=False, default=utcnow, index=True)
     finished_at = db.Column(db.DateTime)
@@ -160,7 +163,7 @@ class MonitoringSession(db.Model):
         return {
             "id": self.id, "elderly_id": self.elderly_id, "origin": self.origin, "status": self.status,
             "captured_at": iso(self.captured_at), "created_at": iso(self.created_at),
-            "finished_at": iso(self.finished_at),
+            "finished_at": iso(self.finished_at), "camera_vfov_deg": self.camera_vfov_deg,
             "quality_passed": None if a is None else a.quality_passed,
             "view": None if a is None else a.view,
             "assessment_outcome": None if a is None or a.assessment is None else a.assessment.outcome,
@@ -212,6 +215,8 @@ class GaitAnalysis(db.Model):
     metrics = db.relationship("GaitMetric", back_populates="analysis", cascade="all, delete-orphan",
                               order_by="GaitMetric.name")
     assessment = db.relationship("Assessment", back_populates="analysis", uselist=False, cascade="all, delete-orphan")
+    strides = db.relationship("GaitStride", back_populates="analysis", cascade="all, delete-orphan",
+                              order_by="GaitStride.start_s")
 
     def to_dict(self):
         return {
@@ -221,6 +226,7 @@ class GaitAnalysis(db.Model):
                         "mean_landmark_visibility": self.mean_landmark_visibility, "issues": self.quality_issues},
             "cycles_detected": self.cycles_detected,
             "metrics": {m.name: m.to_dict() for m in self.metrics},
+            "strides": [s.to_dict() for s in self.strides],
             "warnings": self.warnings,
             "engine_versions": self.engine_versions,
             "analysed_at": iso(self.analysed_at),
@@ -237,11 +243,32 @@ class GaitMetric(db.Model):
     unit = db.Column(db.String(16), nullable=False)
     status = db.Column(db.String(16), nullable=False)    # measured | estimated | unavailable
     note = db.Column(db.String(500))
+    interval_low = db.Column(db.Float)     # 95 % bootstrap interval over the walk's strides (engine schema 5+)
+    interval_high = db.Column(db.Float)
     analysis = db.relationship("GaitAnalysis", back_populates="metrics")
     __table_args__ = (db.UniqueConstraint("analysis_id", "name"),)
 
     def to_dict(self):
-        return {"value": self.value, "unit": self.unit, "status": self.status, "note": self.note}
+        interval = None if self.interval_low is None else [self.interval_low, self.interval_high]
+        return {"value": self.value, "unit": self.unit, "status": self.status, "note": self.note,
+                "interval": interval}
+
+
+class GaitStride(db.Model):
+    """One gait cycle that passed the engine's checks (engine schema 5+), so short
+    walks on the same day can be pooled for variability and symmetry."""
+    __tablename__ = "gait_strides"
+    id = db.Column(db.String(36), primary_key=True, default=new_id)
+    analysis_id = db.Column(db.String(36), db.ForeignKey("gait_analyses.id", ondelete="CASCADE"), nullable=False, index=True)
+    side = db.Column(db.String(8), nullable=False)        # left | right
+    start_s = db.Column(db.Float, nullable=False)          # heel-strike time within the recording
+    duration_s = db.Column(db.Float, nullable=False)
+    stance_pct = db.Column(db.Float)                       # NULL when the toe off was not seen / implausible
+    analysis = db.relationship("GaitAnalysis", back_populates="strides")
+
+    def to_dict(self):
+        return {"side": self.side, "start_s": self.start_s, "duration_s": self.duration_s,
+                "stance_pct": self.stance_pct}
 
 
 class Assessment(db.Model):

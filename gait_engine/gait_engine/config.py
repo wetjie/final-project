@@ -51,13 +51,16 @@ class QualityThresholds:
     dark_luma: float = 40.0              # [engineering] mean luma (0-255) below this = dark frame
     bright_luma: float = 235.0           # [engineering] mean luma above this = washed-out frame
     max_bad_light_fraction: float = 0.5  # [engineering] fail when more than half the frames are dark/washed out
-    min_pose_coverage: float = 0.6       # [engineering] fraction of frames with a detected person
+    min_pose_coverage: float = 0.6       # [engineering] fraction of frames with a detected person ...
+    min_posed_s: float = 2.0             # [dev set] ... unless at least this long has a person (far people
+                                         #   are often missed at first); same as min_front_walk_s
     min_leg_visibility: float = 0.5      # [engineering] mean MediaPipe visibility of hip-to-foot landmarks
     max_multi_person_fraction: float = 0.1  # [engineering] fail when >10% of frames show two or more people
     max_out_of_frame_fraction: float = 0.1  # [engineering] fail when >10% of pose frames put a key landmark outside the image
     max_corrupt_fraction: float = 0.1    # [engineering] undecodable frames in a burst
     # Side view.
-    max_side_view_deviation_deg: float = 15.0   # [library] myogait.detect_sagittal_alignment default
+    max_side_view_deviation_deg: float = 20.0   # [dev set] was 15 (myogait default): true side views
+                                                #   measured up to 18.6 deg on GPJATK dev, front views >= 19.7
     min_walk_travel_body_heights: float = 0.5   # [engineering] crossing 2-4 m is ~1-2 body heights
     # Front view (walking towards / away from the camera). Set on one corridor clip.
     min_front_walk_s: float = 2.0               # [engineering] total straight walking needed
@@ -67,8 +70,10 @@ class QualityThresholds:
     # Turns: the body is side-on, so shoulder width / torso length drops (owner's corridor
     # videos: ~0.63 walking straight, 0.03-0.27 in turns). [engineering]
     front_turn_ratio_fraction: float = 0.6      # below 60 % of the median ratio = turning
-    front_glitch_ratio_fraction: float = 1.6    # above 160 % = implausible landmarks
     front_turn_margin_s: float = 0.5            # also exclude this long before and after
+    front_min_turn_s: float = 0.4               # [dev set] a turn lasts longer; shorter dips of the
+                                                #   ratio are landmark glitches (14 % of straight
+                                                #   GPJATK frames were wrongly cut without this)
 
 
 @dataclass(frozen=True)
@@ -78,25 +83,42 @@ class GaitSettings:
     min_strides_reliable_mean: int = 10  # [evidence] ~10 strides for reliable mean cadence / stride time
                                          #   (Commandeur et al. 2024); fewer -> "low reliability" note (C)
     min_cycles_for_variability: int = 20  # [evidence] stride-time CV needs ~15-20 strides (Kroneberg et
-                                         #   al. 2019) or 20-30 (Commandeur et al. 2024) (B)
+                                         #   al. 2019) or 20-30 (Commandeur et al. 2024); fewer -> label
+    min_cycles_variability_any: int = 4  # [owner's decision] a CV is still computed from >= 4 cycles,
+                                         #   labelled low reliability below min_cycles_for_variability
     min_cycles_per_side_for_symmetry: int = 2  # [engineering] cycles per side for a symmetry ratio
-    require_valid_events: bool = True    # [library] publish nothing when myogait.validate_events finds any issue
     # Front-view detector (experimental): a planted foot stands still in the image.
     front_foot_filter_hz: float = 6.0    # [library] myogait's event filter cutoff; not confirmed for video
-    front_stance_speed_fraction: float = 0.3  # [engineering] same idea as the Taati lab's 35 % of peak
+    front_stance_speed_fraction: float = 0.5  # [dev set] was 0.3; same idea as the Taati lab's 35 % of peak
                                          #   ankle vertical velocity (Sabo et al. 2022); our value
     front_min_stance_s: float = 0.15     # [engineering] shorter still periods are noise
     min_cycle_s: float = 0.4             # [library] myogait's plausible cycle range
     max_cycle_s: float = 2.5
     min_stance_pct: float = 35.0         # [library] myogait drops cycles outside this stance range
     max_stance_pct: float = 80.0
-    front_directions: str = "towards"    # [evidence] "towards" or "both": walking away is less precise
-                                         #   (Stenum et al. 2024; confirmed on the owner's videos)
+    front_directions: str = "both"       # [owner's decision, 21 Oct 2026] "both" or "towards".
+                                         #   Walking away is less precise (Stenum et al. 2024), so every
+                                         #   stretch must pass its own two-method cross-check, and results
+                                         #   that include walking away are labelled (FRONT_AWAY_NOTE)
+    front_min_swing_s: float = 0.2       # [engineering, physiological] two still periods of one foot less
+                                         #   than this apart are one stance (a swing takes ~0.35-0.45 s);
+                                         #   fixed over-counted steps when walking away
     front_max_disagreement: float = 0.10  # [evidence-informed] front-view step-time error ~0.05 s on
                                          #   ~0.5 s steps (Stenum et al. 2024) -> two methods must agree
                                          #   within 10 % on cadence, and stride time ~= 2 x step time
     front_peak_prominence: float = 0.25  # [engineering] ankle-distance peaks: >= 25 % of its 95th percentile
     front_min_step_s: float = 0.3        # [engineering] closest two heel strikes can be
+    # Cycles from events, both views (events.cycles_from_events). Chosen on the GPJATK
+    # development set only (docs/accuracy-protocol.md); the test set was not used.
+    min_step_s: float = 0.3              # [engineering] closer strikes are one contact (cadence <= 200)
+    max_step_s: float = 1.0              # [engineering] a longer gap is a missed contact (cadence >= 60)
+    trim_steady_state: bool = False      # [dev set] dropping first/last steps hurt on short walks
+    outlier_mad_k: float = 3.0           # [evidence] median +- 3 MAD (Leys et al. 2013)
+    front_event_snap_s: float = 0.3     # [dev set] shown strikes move to a still-foot onset this close
+    front_label_match_s: float = 0.15   # [dev set] a still-foot onset this close to an ankle-distance
+                                         #   strike gives that strike its side
+    front_min_torso_fraction: float = 0.08  # [dev set] farther frames (torso < 8 % of the image
+                                         #   height) gave jittering feet in MediaPipe
 
 
 @dataclass(frozen=True)

@@ -92,7 +92,9 @@ def torso_lengths(seq: PoseSequence) -> np.ndarray:
 def turning_mask(seq: PoseSequence, t: QualityThresholds) -> np.ndarray:
     """Frames during a turn (body side-on: shoulder width / torso length drops), plus a margin.
 
-    Also flags implausible spikes of the ratio (jittering landmarks)."""
+    Only a drop lasting `front_min_turn_s` counts: shorter dips and spikes of the
+    ratio are shoulder-landmark glitches, and cutting a margin around each of them
+    removed 14 % of the frames of straight motion-capture walks (GPJATK dev set)."""
     fps = seq.source.fps or 1.0
     w, h = seq.source.width or 1, seq.source.height or 1
     ratio = np.full(len(seq.frames), np.nan)
@@ -105,11 +107,13 @@ def turning_mask(seq: PoseSequence, t: QualityThresholds) -> np.ndarray:
     if np.all(np.isnan(ratio)):
         return np.zeros(len(seq.frames), bool)
     med = float(np.nanmedian(ratio))
-    bad = (ratio < t.front_turn_ratio_fraction * med) | (ratio > t.front_glitch_ratio_fraction * med)
+    low = ratio < t.front_turn_ratio_fraction * med
     margin = int(round(t.front_turn_margin_s * fps))
-    out = np.zeros_like(bad)
-    for i in np.flatnonzero(bad):
-        out[max(0, i - margin):i + margin + 1] = True
+    min_len = max(1, int(round(t.front_min_turn_s * fps)))
+    out = np.zeros(len(ratio), bool)
+    for a, b in runs(low):
+        if b - a >= min_len:
+            out[max(0, a - margin):b + margin] = True
     return out
 
 

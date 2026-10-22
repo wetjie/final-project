@@ -1,4 +1,5 @@
 """Elderly profiles and devices."""
+from conftest import video_upload
 from app.models import Device
 from app.security import sha256
 
@@ -37,3 +38,36 @@ def test_simulated_device_needs_demo_mode(client, app, user, elderly):
     app.config["DEMO_MODE"] = True
     r = client.post(url, json={"name": "mock", "is_simulated": True}, headers=user["h"])
     assert r.status_code == 201 and r.get_json()["data"]["is_simulated"] is True
+
+
+def test_height_and_camera_fov_reach_the_engine(client, user, elderly, analyzer):
+    eid = elderly["id"]
+    assert client.patch(f"/api/v1/elderly/{eid}", json={"height_cm": 90}, headers=user["h"]).status_code == 422
+    r = client.patch(f"/api/v1/elderly/{eid}", json={"height_cm": 165}, headers=user["h"])
+    assert r.status_code == 200 and r.get_json()["data"]["height_cm"] == 165
+    up = client.post(f"/api/v1/elderly/{eid}/recordings", data={**video_upload(), "camera_vfov_deg": "200"},
+                     headers=user["h"])
+    assert up.status_code == 422 and "camera_vfov_deg" in up.get_json()["error"]["details"]
+    up = client.post(f"/api/v1/elderly/{eid}/recordings", data={**video_upload(), "camera_vfov_deg": "48.5"},
+                     headers=user["h"])
+    assert up.status_code == 202 and up.get_json()["data"]["camera_vfov_deg"] == 48.5
+    assert analyzer.subject.height_m == 1.65 and analyzer.subject.camera_vfov_deg == 48.5
+
+
+def test_device_fov_is_used_for_its_sessions(client, user, elderly, analyzer):
+    eid = elderly["id"]
+    d = client.post(f"/api/v1/elderly/{eid}/devices", json={"name": "cam", "camera_vfov_deg": 41.0},
+                    headers=user["h"]).get_json()["data"]
+    assert d["camera_vfov_deg"] == 41.0
+    r = client.patch(f"/api/v1/elderly/{eid}/devices/{d['id']}", json={"camera_vfov_deg": 43.5}, headers=user["h"])
+    assert r.status_code == 200 and r.get_json()["data"]["camera_vfov_deg"] == 43.5
+    assert client.patch(f"/api/v1/elderly/{eid}/devices/{d['id']}", json={"camera_vfov_deg": "x"},
+                        headers=user["h"]).status_code == 422
+    sid = client.post("/api/v1/device/sessions", json={}, headers={"X-Device-Key": d["device_key"]}
+                      ).get_json()["data"]["session_id"]
+    assert client.get(f"/api/v1/recordings/{sid}", headers=user["h"]).get_json()["data"]["camera_vfov_deg"] == 43.5
+
+
+def test_no_height_or_fov_means_no_subject(client, user, elderly, analyzer):
+    client.post(f"/api/v1/elderly/{elderly['id']}/recordings", data=video_upload(), headers=user["h"])
+    assert analyzer.subject is None

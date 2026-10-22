@@ -35,7 +35,7 @@ def test_upload_through_real_engine(client, user, elderly, app):
     a = client.get(f"/api/v1/recordings/{rec['id']}", headers=user["h"]).get_json()["data"]["analysis"]
     codes = {i["code"] for i in a["quality"]["issues"]}
     assert a["quality"]["passed"] is False and {"too_dark", "no_person"} <= codes
-    assert a["schema_version"] == "3" and a["engine_versions"]["myogait"] == "0.9.1"
+    assert a["schema_version"] == "5" and a["engine_versions"]["myogait"] == "0.9.1"
     assert a["quality"]["frames_total"] == 80
 
 

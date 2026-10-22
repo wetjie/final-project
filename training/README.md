@@ -34,3 +34,7 @@ python evaluate.py --split test --fps 20
 ```
 
 `results/` (per-walk values) is git-ignored; only aggregate numbers are published.
+
+## Field check in the corridor (`evaluation/field_compare.py`)
+
+Procedure and pass rule: `docs/field-validation.md`. The corridor camera (ESP32 result JSON, or a video) is compared, pass by pass, with a side-phone video of the same walk (the side view passed the motion-capture check) and, optionally, a manual step count. Tests: `python -m pytest training/evaluation/test_field_compare.py`.

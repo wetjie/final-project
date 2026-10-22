@@ -13,6 +13,7 @@ This repository is published as open access. Only components whose licences allo
 | [myogait](https://github.com/IDMDataHub/myogait), [gaitkit](https://github.com/IDMDataHub/gaitkit) | MIT (gaitkit's optional ONNX/DeepEvent models have their own terms and are not used) | Gait events and cycles | 3 |
 | [OpenCV](https://github.com/opencv/opencv) | Apache-2.0 | Image decoding | 2 |
 | [MediaPipe Tasks for the web](https://www.npmjs.com/package/@mediapipe/tasks-vision) 0.10.14 + `pose_landmarker_lite` | Apache-2.0 | Live skeleton in the gait viewer's computer-camera mode (loaded from the jsDelivr CDN at run time, not copied) | viewer |
+| [pypdf](https://github.com/py-pdf/pypdf) | BSD-3-Clause | Reading the M4 dataset's supplementary tables (training only) | 4 |
 | [c3d](https://github.com/EmbodiedCognition/py-c3d) | MIT | Reading motion-capture files (evaluation only, `training/evaluation`) | accuracy check |
 | [scikit-learn](https://github.com/scikit-learn/scikit-learn) | BSD-3-Clause | Random Forest | 4 |
 | [espressif/esp32-camera](https://github.com/espressif/esp32-camera), arduino-esp32 core | Apache-2.0 / LGPL-2.1 | Camera driver, board core | 7 |
@@ -43,4 +44,5 @@ Other clips used in testing are downloaded into the git-ignored `gait_engine/tes
 
 | Dataset | Licence | Used for |
 | --- | --- | --- |
+| Van Criekinge T. et al., "A full-body motion capture gait dataset of 138 able-bodied adults across the life span and 50 stroke survivors", *Scientific Data* 10:852, 2023, doi:10.1038/s41597-023-02767-y | data CC0 (figshare), article CC BY 4.0 | Training and testing the Milestone 4 Random Forest (`docs/m4-protocol.md`). The data stays local; the trained model is not committed. |
 | GPJATK (B. Kwolek, A. Michalczuk, T. Krzeszowski, A. Switonski, H. Josinski, K. Wojciechowski, "Calibrated and synchronized multi-view video and motion capture dataset for evaluation of gait recognition", *Multimedia Tools and Applications* 78(22):32437–32465, 2019, doi:10.1007/s11042-019-07945-y) | CC BY-NC-ND 4.0 + GPJATK Release Agreement (scientific use, no redistribution) | Accuracy check against motion capture (`docs/accuracy-protocol.md`). The data and per-walk results stay in git-ignored folders; only aggregate results are published. |

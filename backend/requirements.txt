@@ -12,3 +12,6 @@ requests>=2.32.4,<3
 gunicorn>=23.0; sys_platform != "win32"
 waitress>=3.0; sys_platform == "win32"
 PyJWT>=2.8,<3
+# Milestone 4 Random Forest: the saved model needs the exact scikit-learn it was trained with
+scikit-learn==1.5.2
+joblib>=1.4,<2

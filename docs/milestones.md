@@ -403,3 +403,28 @@ The protocol was fixed before any result was seen (`docs/accuracy-protocol.md`).
 - migrations `1b978fd50093` and `8cc863f8797a`
 
 **Tests**: gait engine 120/120, backend 53/53, tools 7/7.
+
+## Milestone 4: Random Forest (23 Oct 2026)
+
+**Data**: Van Criekinge et al. 2023, 186 usable participants (138 able-bodied, 48 people 14–139 days after a first stroke). Data CC0, article CC BY 4.0. The protocol was fixed before the data was opened (`docs/m4-protocol.md`).
+
+**Features**: only the camera engine's timing measures. Stance % is taken as higher/lower side, so it is label-free.
+
+**Results**: the test set (38 people) was run once.
+
+| | Balanced accuracy |
+| --- | --- |
+| Development CV | 0.94 |
+| **Test** | **0.91** (95 % CI 0.79–1.00), AUC 0.95, sensitivity 0.90, specificity 0.93 |
+| Age-matched (able-bodied ≥ 50) | 0.89 |
+| With real front-view camera errors | 0.84 |
+| With real side-view camera errors | 0.88 |
+
+It passes the protocol, so the backend uses it (`random_forest`, `gait_rf_v1`). It needs ≥ 10 strides per walk; shorter walks are `not_assessed`. The model card is `training/reports/gait_rf_v1_model_card.md`.
+
+**Honest limits**:
+- The model mostly uses cadence and stride/step time, so it is close to a slow-walking detector, and false flags are expected in healthy slow walkers.
+- It was trained on subacute stroke, not on gait before a stroke.
+- The test set is small.
+
+**Tests**: backend 58/58 (new: the model is used only with a passing, matching card; flag / no flag / not assessed).

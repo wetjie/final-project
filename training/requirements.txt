@@ -1,8 +1,9 @@
 # Training/evaluation (Milestone 4)
-scikit-learn>=1.5
+scikit-learn==1.5.2       # pinned: the backend loads models saved with it
 numpy>=1.26
 pandas>=2.0
 scipy>=1.11
 joblib>=1.4
 matplotlib>=3.8
 c3d==0.6.0           # MIT; reads GPJATK motion capture (training/evaluation)
+pypdf==4.3.1         # BSD-3; reads ages from the dataset's supplementary tables

@@ -1,0 +1,80 @@
+{
+ "version": "gait_rf_v1",
+ "created": "2026-10-23",
+ "sklearn": "1.5.2",
+ "purpose": "abnormal-gait awareness flag: does a walk's timing resemble the subacute post-stroke group more than able-bodied adults? Not a diagnosis, prediction or exclusion of stroke; no flag is not 'normal'.",
+ "data": {
+  "source": "Van Criekinge et al. 2023, Scientific Data 10:852, doi:10.1038/s41597-023-02767-y (data CC0, article CC BY 4.0)",
+  "participants": 186,
+  "able_bodied": 138,
+  "stroke": 48,
+  "stroke_phase": "subacute, 14-139 days after a first stroke",
+  "capture": "Vicon motion capture, barefoot, self-selected speed, 12 m walkway",
+  "events": "Vicon Nexus (markers + force plates)"
+ },
+ "features": [
+  "cadence",
+  "stride_time",
+  "step_time",
+  "stance_pct_high",
+  "stance_pct_low",
+  "swing_time_symmetry_ratio",
+  "stance_time_symmetry_ratio",
+  "stride_time_variability"
+ ],
+ "threshold": 0.3646049519710919,
+ "params": {
+  "max_depth": null,
+  "min_samples_leaf": 3
+ },
+ "evaluation": {
+  "cv_balanced_accuracy": 0.942,
+  "test": {
+   "auc": 0.95,
+   "sensitivity": 0.9,
+   "specificity": 0.929,
+   "balanced_accuracy": 0.914
+  },
+  "test_ci95": {
+   "auc": [
+    0.833,
+    1.0
+   ],
+   "sensitivity": [
+    0.667,
+    1.0
+   ],
+   "specificity": [
+    0.815,
+    1.0
+   ],
+   "balanced_accuracy": [
+    0.786,
+    1.0
+   ]
+  },
+  "test_n": 38,
+  "age_matched_balanced_accuracy": 0.891,
+  "camera_noise_front_balanced_accuracy": 0.844,
+  "camera_noise_side_balanced_accuracy": 0.884,
+  "permutation_importance": {
+   "cadence": 0.025,
+   "stride_time": 0.024,
+   "step_time": 0.024,
+   "stance_pct_high": 0.01,
+   "stance_pct_low": 0.006,
+   "swing_time_symmetry_ratio": 0.0,
+   "stance_time_symmetry_ratio": 0.0,
+   "stride_time_variability": 0.0
+  }
+ },
+ "passes_protocol": true,
+ "min_cycles": 10,
+ "limits": [
+  "Mostly uses cadence / stride / step time: largely a slow-walking detector; slow gait is common in healthy older adults, so false flags are expected.",
+  "Trained on subacute stroke; gait after a stroke is not the gait before one; the target users (older adults living alone) were not in the data.",
+  "Trained on motion capture pooled over ~12-15 strides per person; camera walks are noisier (camera-noise check: front 0.84, side 0.88 balanced accuracy).",
+  "Small test set (38 people, 10 with stroke): wide confidence intervals.",
+  "Single centre, barefoot, one walkway; very slow walkers (steps > 1 s) are withheld by the engine and never assessed."
+ ]
+}

@@ -237,7 +237,8 @@ static int captureBurst() {
   while (true) {
     uint32_t now = millis();
     if (digitalRead(PIR_PIN) == HIGH) lastPirHigh = now;
-    if (now - start >= BURST_MAX_MS || now - lastPirHigh >= BURST_TAIL_MS || n >= BURST_MAX_FRAMES) break;
+    if (now - start >= BURST_MAX_MS || n >= BURST_MAX_FRAMES) break;
+    if (now - start >= BURST_MIN_MS && now - lastPirHigh >= BURST_TAIL_MS) break;
     camera_fb_t* fb = esp_camera_fb_get();
     if (!fb) {
       grabFailures++;

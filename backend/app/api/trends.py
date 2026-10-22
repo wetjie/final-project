@@ -32,7 +32,8 @@ from . import api_v1
 
 POOLABLE = ("cadence", "stride_time", "step_time", "stance_pct_left", "stance_pct_right",
             "stride_length", "walking_speed", "step_width")
-POINT_ONLY = ("swing_time_symmetry_ratio", "stance_time_symmetry_ratio", "stride_time_variability")
+POINT_ONLY = ("swing_time_symmetry_ratio", "stance_time_symmetry_ratio", "step_time_symmetry_ratio",
+              "stride_time_variability")
 MIN_RELIABLE_CYCLES = 10
 MIN_RELIABLE_CV_STRIDES = 20      # Kroneberg et al. 2019; Commandeur et al. 2024
 MIN_CV_STRIDES = 4                # gait_engine GaitSettings.min_cycles_variability_any (owner's decision)
@@ -72,7 +73,7 @@ def trends(elderly_id):
             daily.append({"date": day.isoformat(), "walks": len(walks), "cycles": cycles,
                           "value": None if mean is None else round(mean, 3),
                           "reliable": cycles >= MIN_RELIABLE_CYCLES})
-    else:
+    elif metric != "step_time_symmetry_ratio":      # steps are not stored per stride: points only
         daily = _pooled_from_strides(elderly.id, since, metric)
     return ok({"metric": metric, "unit": unit, "days": days, "points": points, "daily": daily,
                "simulated_points": sum(1 for p in points if p["origin"] == "simulated")})

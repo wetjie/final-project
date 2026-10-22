@@ -34,6 +34,7 @@ import numpy as np
 class EventCycles:
     strikes: list[tuple[float, str]]                 # (time, side) after merging and side assignment
     steps: list[float] = field(default_factory=list)
+    step_sides: list[str] = field(default_factory=list)   # side of the strike that ends each step
     strides: list[tuple[str, float, float | None, float]] = field(default_factory=list)  # side, duration, stance %, start
     runs: int = 0
     dropped: list[str] = field(default_factory=list)
@@ -94,12 +95,13 @@ def cycles_from_events(hs: dict[str, list[float]], to: dict[str, list[float]], *
     out = EventCycles(strikes, runs=len(runs))
 
     # candidate steps / strides per run, with steady-state trimming
-    cand_steps, cand_strides = [], []
+    cand_steps, cand_sides, cand_strides = [], [], []
     for r in runs:
         idx = r[1:-1] if trim_steady_state and len(r) >= 4 else r
         lo, hi = (r[1], r[-2]) if trim_steady_state and len(r) >= 4 else (r[0], r[-1])
         for a, b in zip(idx, idx[1:]):
             cand_steps.append(times[b] - times[a])
+            cand_sides.append(strikes[b][1])
         for k in range(lo, hi - 1):
             if k + 2 > hi:
                 break
@@ -123,6 +125,7 @@ def cycles_from_events(hs: dict[str, list[float]], to: dict[str, list[float]], *
 
     ks = keep(cand_steps)
     out.steps = [s for s, k in zip(cand_steps, ks) if k]
+    out.step_sides = [d for d, k in zip(cand_sides, ks) if k]
     out.dropped += [f"step of {s:.2f} s is an outlier" for s, k in zip(cand_steps, ks) if not k]
     kd = keep([c[1] for c in cand_strides])
     out.strides = [c for c, k in zip(cand_strides, kd) if k]

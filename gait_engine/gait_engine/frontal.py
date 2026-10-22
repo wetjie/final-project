@@ -174,9 +174,20 @@ def ankle_distance_strikes(seq: PoseSequence, seg: WalkSegment, s: GaitSettings)
     fps = seq.source.fps
     prom = s.front_peak_prominence * float(np.percentile(np.abs(d), 95))
     dist = max(1, int(round(s.front_min_step_s * fps)))
-    peaks = np.concatenate([find_peaks(d, prominence=prom, distance=dist)[0],
-                            find_peaks(-d, prominence=prom, distance=dist)[0]])
-    return sorted(seq.frames[seg.start + int(i)].timestamp_ms / 1000 for i in peaks)
+    times = np.array([seq.frames[i].timestamp_ms / 1000 for i in range(seg.start, seg.end)])
+    out = []
+    for sign in (1, -1):
+        for i in find_peaks(sign * d, prominence=prom, distance=dist)[0]:
+            # sub-frame peak position (parabola through 3 samples): without it, steps of
+            # e.g. 16.5 frames alternate 16 / 17 frames and fake a 6 % step asymmetry
+            shift = 0.0
+            if 0 < i < len(d) - 1:
+                y0, y1, y2 = sign * d[i - 1], sign * d[i], sign * d[i + 1]
+                den = y0 - 2 * y1 + y2
+                shift = max(-0.5, min(0.5, 0.5 * (y0 - y2) / den)) if den != 0 else 0.0
+            j = int(i + np.sign(shift)) if shift else int(i)
+            out.append(float(times[i] + abs(shift) * (times[j] - times[i])))
+    return sorted(out)
 
 
 def independent_cadences(seq: PoseSequence, segs: list[WalkSegment], s: GaitSettings,
@@ -265,6 +276,7 @@ def measure_front(seq: PoseSequence, segments: list[WalkSegment], s: GaitSetting
     metrics.update(timing_metrics(c, s, note, FRONT_UNVALIDATED))
     stride = float(np.mean([x[1] for x in c.strides]))
     metrics.update(_stance_from_durations(stances, stride, s, f"{note}; {FRONT_UNVALIDATED}"))
+    metrics["step_time_symmetry_ratio"] = _step_ratio_from_onsets(stances, s, f"{note}; {FRONT_UNVALIDATED}")
     metrics.update(front_distances(seq, used, stances, metrics["stride_time"].value, note, subject))
     return GaitMeasurement(metrics, len(c.strides), warnings, events, stride_records(c, s))
 
@@ -282,6 +294,22 @@ def _snapped_events(c, onsets, s: GaitSettings) -> dict:
             if near:
                 e["time"] = round(float(min(near, key=lambda t: abs(t - e["time"]))), 4)
     return events
+
+
+def _step_ratio_from_onsets(stances: list[Stance], s: GaitSettings, note: str) -> Measurement:
+    """Step-time symmetry from consecutive still-foot onsets of opposite feet. The ankle-distance
+    extrema time the cadence well but blur unequal steps (simulated 0.6 / 0.5 s steps: 1.11 vs 1.24
+    from the onsets, truth 1.2), so the onsets are used for this ratio."""
+    onsets = sorted((st.start_s, st.side) for st in stances if not st.cut_start)
+    steps = {"left": [], "right": []}
+    for (t0, a), (t1, b) in zip(onsets, onsets[1:]):
+        if a != b and s.min_step_s <= t1 - t0 <= s.max_step_s:
+            steps[b].append(t1 - t0)
+    need = s.min_cycles_per_side_for_symmetry
+    if min(len(v) for v in steps.values()) < need:
+        return Measurement.unavailable("ratio", f"fewer than {need} steps ending on each foot")
+    return Measurement(round(symmetry_ratio(float(np.mean(steps["left"])), float(np.mean(steps["right"]))), 3),
+                       "ratio", MeasurementStatus.MEASURED, note)
 
 
 def _stance_from_durations(stances: list[Stance], stride_s: float, s: GaitSettings, note: str) -> dict:

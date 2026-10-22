@@ -7,7 +7,7 @@ separates stance from swing:
 
     stance starts  = heel strike (HS)      stance ends = toe off (TO)
 
-Frames are used when the whole body is in the frame, the person is not turning
+Frames are used when the torso and feet are in the frame (the head may be cut off), the person is not turning
 (`views.turning_mask`) and is near enough for stable landmarks (torso >= 8 % of
 the image height; farther away MediaPipe's feet jitter by tens of pixels).
 
@@ -46,6 +46,7 @@ from .gait import (LOW_RELIABILITY, NEED_HEIGHT, NO_METRES, TIMING_METRICS, Gait
 from .periodicity import stride_period
 from .pose import X, Y, PoseSequence
 from .schemas import METRIC_UNITS, Measurement, MeasurementStatus
+from .pose import FRONT_FRAME_LANDMARKS
 from .views import WalkSegment, in_frame_mask, runs, torso_lengths, turning_mask
 
 FRONT_NOTE = "front view: experimental event detector, not yet validated"
@@ -79,7 +80,7 @@ def front_stretches(seq: PoseSequence, t: QualityThresholds, s: GaitSettings) ->
         return []
     torso = torso_lengths(seq)
     h = seq.source.height or 1
-    usable = in_frame_mask(seq) & ~turning_mask(seq, t) & (np.nan_to_num(torso) >= s.front_min_torso_fraction * h)
+    usable = in_frame_mask(seq, FRONT_FRAME_LANDMARKS) & ~turning_mask(seq, t) & (np.nan_to_num(torso) >= s.front_min_torso_fraction * h)
     out = []
     for a, b in runs(usable):
         if (b - a) / fps < t.front_min_segment_s:

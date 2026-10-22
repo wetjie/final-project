@@ -10,8 +10,8 @@ from __future__ import annotations
 import numpy as np
 
 from .config import QualityThresholds
-from .pose import FRAME_CHECK_LANDMARKS, LEG_LANDMARKS, VIS, X, Y, PoseSequence
-from .views import FRONT, assess_view, side_view_measures  # noqa: F401  (re-exported)
+from .pose import FRAME_CHECK_LANDMARKS, FRONT_FRAME_LANDMARKS, LEG_LANDMARKS, VIS, X, Y, PoseSequence
+from .views import FRONT, assess_view, in_frame_mask, side_view_measures  # noqa: F401  (re-exported)
 from .schemas import QualityIssue, QualityReport
 from .video_input import InputError
 
@@ -74,13 +74,21 @@ def assess(seq: PoseSequence, t: QualityThresholds = QualityThresholds()) -> Qua
     if posed:
         stacked = np.stack([f.landmarks for f in posed])
         mean_vis = round(float(stacked[:, :, VIS].mean()), 4)
-        leg_vis = float(stacked[:, LEG_LANDMARKS, VIS].mean())
+        view = assess_view(seq, stacked, t)
+        # front view: judge the legs on the frames that are used (walking towards the camera always
+        # ends with the feet out of the picture; those frames are left out of the analysis anyway)
+        used = stacked
+        if view.view == FRONT:
+            mask = in_frame_mask(seq, FRONT_FRAME_LANDMARKS)
+            used_frames = [f.landmarks for f, m in zip(seq.frames, mask) if m]
+            if used_frames:
+                used = np.stack(used_frames)
+        leg_vis = float(used[:, LEG_LANDMARKS, VIS].mean())
         if leg_vis < t.min_leg_visibility:
             issues.append(QualityIssue(
                 "low_leg_visibility",
                 f"Legs and feet were not clearly visible (mean visibility {leg_vis:.2f}, "
                 f"needs {t.min_leg_visibility:.2f}). Keep the whole body in view."))
-        view = assess_view(seq, stacked, t)
         if view.view != FRONT:
             # MediaPipe extrapolates landmarks of cut-off body parts, often with high
             # visibility, so a partly framed body is caught by position, not visibility.

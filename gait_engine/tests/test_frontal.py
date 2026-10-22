@@ -88,6 +88,12 @@ class SimulatedTimingTests(unittest.TestCase):
         self.assertAlmostEqual(value(m, "stride_time"), 1.10, delta=0.03)
         self.assertAlmostEqual(value(m, "step_time"), 0.55, delta=0.02)
 
+    def test_step_time_symmetry_ratio(self):
+        _, m = run(left_step_s=0.6, duration_s=6)      # truth 0.6 / 0.5 = 1.2
+        self.assertAlmostEqual(value(m, "step_time_symmetry_ratio"), 1.2, delta=0.06)
+        _, m = run(duration_s=6)                        # symmetric: 1.0
+        self.assertAlmostEqual(value(m, "step_time_symmetry_ratio"), 1.0, delta=0.05)
+
     def test_slow_walk(self):
         _, m = run(stride_s=1.4, stance_frac=0.65, speed_mps=0.6, duration_s=6)
         self.assertAlmostEqual(value(m, "cadence"), 85.7, delta=3)

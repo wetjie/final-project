@@ -15,6 +15,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 from features import FEATURES, participant_features, read_events, trial_cycles  # noqa: E402
+EXTRA = ("step_time_symmetry_ratio",)
 
 DATA = HERE.parent / "data" / "vancriekinge"
 
@@ -46,7 +47,7 @@ def main():
         rows.append({"participant": pid, "stroke": label, "age": age.get(pid), "trials": len(files), **feats})
     out = DATA / "features.csv"
     with open(out, "w", newline="", encoding="utf-8") as fh:
-        w = csv.DictWriter(fh, fieldnames=["participant", "stroke", "age", "trials", "n_strides", *FEATURES])
+        w = csv.DictWriter(fh, fieldnames=["participant", "stroke", "age", "trials", "n_strides", *FEATURES, *EXTRA])
         w.writeheader()
         w.writerows(rows)
     print(f"{len(rows)} participants written to {out}; skipped (too few events): {skipped}")

@@ -37,7 +37,8 @@ SIDE_DISTANCE_NOTE = ("estimated from the person's height (femur = 0.245 x heigh
 SIDE_NO_WIDTH = "a side view cannot see step width (it needs a front view)"
 TIMING_METRICS = (
     "cadence", "stride_time", "step_time", "stance_pct_left", "stance_pct_right",
-    "swing_time_symmetry_ratio", "stance_time_symmetry_ratio", "stride_time_variability",
+    "swing_time_symmetry_ratio", "stance_time_symmetry_ratio", "step_time_symmetry_ratio",
+    "stride_time_variability",
 )
 
 
@@ -92,6 +93,13 @@ def timing_metrics(c: EventCycles, s: GaitSettings, note: str | None, extra_note
         else:
             out[name] = Measurement.unavailable(
                 "ratio", f"fewer than {s.min_cycles_per_side_for_symmetry} plausible cycles per side")
+    by_side = {side: [d for d, sd in zip(c.steps, c.step_sides) if sd == side] for side in ("left", "right")}
+    if min(len(v) for v in by_side.values()) >= s.min_cycles_per_side_for_symmetry:
+        put("step_time_symmetry_ratio",
+            symmetry_ratio(float(np.mean(by_side["left"])), float(np.mean(by_side["right"]))), other)
+    else:
+        out["step_time_symmetry_ratio"] = Measurement.unavailable(
+            "ratio", f"fewer than {s.min_cycles_per_side_for_symmetry} steps ending on each foot")
     durations = [x[1] for x in c.strides]
     if len(durations) >= s.min_cycles_variability_any:
         var_note = other if len(durations) >= s.min_cycles_for_variability else \

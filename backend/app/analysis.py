@@ -189,7 +189,7 @@ def store_result(session: MonitoringSession, result, info: dict) -> None:
         analysis.strides.append(GaitStride(side=st.side, start_s=st.start_s, duration_s=st.duration_s,
                                            stance_pct=st.stance_pct))
     from .assessment import assess
-    a = assess(result, current_app.config.get("GAIT_MODEL_PATH"))
+    a = assess(result, current_app.config.get("GAIT_MODEL_PATHS"), session.elderly.age if session.elderly else None)
     analysis.assessment = Assessment(method=a.method.value, outcome=a.outcome.value, reasons=list(a.reasons),
                                      model_version=a.model_version, model_score=a.model_score,
                                      disclaimer=a.disclaimer)

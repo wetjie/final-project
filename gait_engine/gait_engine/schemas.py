@@ -15,8 +15,9 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass, field
 from enum import Enum
 
-ENGINE_SCHEMA_VERSION = "5"   # 2: QualityReport.view; 3: symmetry ratios; 4: distances may be ESTIMATED;
-                              # 5: GaitResult.strides (per-stride records) and Measurement.interval
+ENGINE_SCHEMA_VERSION = "6"   # 2: QualityReport.view; 3: symmetry ratios; 4: distances may be ESTIMATED;
+                              # 5: GaitResult.strides (per-stride records) and Measurement.interval;
+                              # 6: step_time_symmetry_ratio
 
 DISCLAIMER = (
     "Prototype for abnormal-gait awareness only. It does not diagnose, predict "
@@ -152,6 +153,8 @@ METRIC_UNITS = {
     # Symmetry ratios (Patterson et al. 2010): larger side / smaller side, 1.0 = symmetric.
     "swing_time_symmetry_ratio": "ratio",
     "stance_time_symmetry_ratio": "ratio",
+    # step time ending on one foot vs the other, larger / smaller (label-free: unequal steps)
+    "step_time_symmetry_ratio": "ratio",
     "stride_time_variability": "%",   # coefficient of variation
     "stride_length": "m",
     "step_width": "m",

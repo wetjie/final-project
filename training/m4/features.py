@@ -17,6 +17,9 @@ import numpy as np
 
 FEATURES = ("cadence", "stride_time", "step_time", "stance_pct_high", "stance_pct_low",
             "swing_time_symmetry_ratio", "stance_time_symmetry_ratio", "stride_time_variability")
+# v2 (docs/m4-v2-protocol.md): + step-time symmetry ratio and age
+FEATURES_V2 = FEATURES + ("step_time_symmetry_ratio", "age")
+FEATURES_V2_NOAGE = FEATURES + ("step_time_symmetry_ratio",)
 
 # Plausibility limits, the same as the engine's (GaitSettings): steps 0.3-1.0 s would exclude very slow
 # stroke walking, so the wider stride range of the engine is used here (0.4-2.5 s) with steps up to 1.5 s.
@@ -71,6 +74,7 @@ def read_events(path: Path) -> dict[str, dict[str, list[float]]]:
 class TrialCycles:
     strides: list[tuple[str, float, float | None]]   # side, duration, stance %
     steps: list[float]
+    step_sides: list[str] | None = None               # side of the strike ending each step
 
 
 def trial_cycles(ev: dict) -> TrialCycles:
@@ -87,8 +91,8 @@ def trial_cycles(ev: dict) -> TrialCycles:
                 pct = None
             strides.append((side, d, pct))
     merged = sorted([(t, "left") for t in ev["left"]["strike"]] + [(t, "right") for t in ev["right"]["strike"]])
-    steps = [b[0] - a[0] for a, b in zip(merged, merged[1:]) if a[1] != b[1] and 0.2 <= b[0] - a[0] <= 1.5]
-    return TrialCycles(strides, steps)
+    pairs = [(b[0] - a[0], b[1]) for a, b in zip(merged, merged[1:]) if a[1] != b[1] and 0.2 <= b[0] - a[0] <= 1.5]
+    return TrialCycles(strides, [d for d, _ in pairs], [sd for _, sd in pairs])
 
 
 def participant_features(trials: list[TrialCycles]) -> dict[str, float] | None:
@@ -112,4 +116,11 @@ def participant_features(trials: list[TrialCycles]) -> dict[str, float] | None:
     sw = {s: float(np.mean([(1 - p / 100) * d for p, d in v])) for s, v in stance.items()}
     out["stance_time_symmetry_ratio"] = max(st.values()) / min(st.values())
     out["swing_time_symmetry_ratio"] = max(sw.values()) / min(sw.values())
+    by_side = {"left": [], "right": []}
+    for t in trials:
+        for d, sd in zip(t.steps, t.step_sides or []):
+            by_side[sd].append(d)
+    if min(len(v) for v in by_side.values()) >= 2:
+        a, b = np.mean(by_side["left"]), np.mean(by_side["right"])
+        out["step_time_symmetry_ratio"] = float(max(a, b) / min(a, b))
     return out

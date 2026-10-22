@@ -121,7 +121,7 @@ def front_segments(seq: PoseSequence, t: QualityThresholds) -> list[WalkSegment]
     fps = seq.source.fps
     if not fps:
         return []
-    usable = in_frame_mask(seq, FRONT_FRAME_LANDMARKS) & ~turning_mask(seq, t)
+    usable = in_frame_mask(seq) & ~turning_mask(seq, t)        # view decision: whole body; measurement relaxes this
     torso = torso_lengths(seq)
     usable &= torso > 0
     b, a = butter(2, min(t.front_size_filter_hz / (fps / 2), 0.99))

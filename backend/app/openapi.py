@@ -107,7 +107,8 @@ def spec() -> dict:
             "Measured values per walk, and walks pooled per day (reliable when >= 10 cycles)",
             params=[_q("metric", {"type": "string", "default": "cadence", "enum": [
                 "cadence", "stride_time", "step_time", "stance_pct_left", "stance_pct_right",
-                "swing_time_symmetry_ratio", "stance_time_symmetry_ratio", "stride_time_variability"]}),
+                "swing_time_symmetry_ratio", "stance_time_symmetry_ratio", "step_time_symmetry_ratio",
+                         "stride_time_variability"]}),
                 _q("days", {"type": "integer", "minimum": 1, "maximum": 365, "default": 30})])},
         "/device/heartbeat": {"post": _op("Camera heartbeat (every 60 s); updates last_seen and status", device=True,
                                           body=_ref("Heartbeat"), errors=("401", "422"))},

@@ -1562,6 +1562,7 @@
                 "stance_pct_right",
                 "swing_time_symmetry_ratio",
                 "stance_time_symmetry_ratio",
+                "step_time_symmetry_ratio",
                 "stride_time_variability"
               ]
             },

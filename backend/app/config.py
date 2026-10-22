@@ -89,9 +89,11 @@ def load_config(instance_path: str | os.PathLike, overrides: dict | None = None)
         "MAX_CONTENT_LENGTH": _int("MAX_UPLOAD_MB", 25, minimum=1) * 1024 * 1024,
         # 0 = delete captured frames as soon as analysis finishes.
         "FRAME_RETENTION_HOURS": _int("FRAME_RETENTION_HOURS", 0),
-        # Random Forest (Milestone 4): used only if its .card.json is next to it and passed its protocol
-        "GAIT_MODEL_PATH": os.environ.get(
-            "GAIT_MODEL_PATH", str(Path(__file__).resolve().parents[2] / "training" / "models" / "gait_rf_v1.joblib")),
+        # Random Forests (Milestone 4), tried in order: v2 needs the person's age, v2_noage does not.
+        # Each is used only if its .card.json is next to it and passed its protocol.
+        "GAIT_MODEL_PATHS": [x for x in os.environ.get("GAIT_MODEL_PATHS", ";".join(
+            str(Path(__file__).resolve().parents[2] / "training" / "models" / f"{v}.joblib")
+            for v in ("gait_rf_v2", "gait_rf_v2_noage"))).split(";") if x],
         # Demo mode enables the mock device and labels all its data SIMULATED.
         "DEMO_MODE": _bool("DEMO_MODE", app_env != "production"),
         "ACCESS_TOKEN_MINUTES": _int("ACCESS_TOKEN_MINUTES", 60, minimum=1),

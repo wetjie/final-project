@@ -45,3 +45,15 @@ v1 (`docs/m4-protocol.md`, `gait_rf_v1`) mostly detects slow walking, ignores ag
 
 
 - 23 Oct 2026, before the external test: Voisard participants are taken from their **first session** only (later sessions may follow treatment), with all trials of that session pooled. Events inside the U-turn window are left out, and no stride spans the U-turn. 46 of the 250 Schreiber speed-condition rows were skipped, mostly at 0–0.4 m/s, because their steps are longer than 1.5 s. One Schreiber participant without an age is left out of the age model. v2 keeps v1's hyperparameters; they were not re-tuned, so that fewer choices are made.
+
+## Results (23 Oct 2026)
+
+The external test (Voisard) was run once, on frozen commit `4073ca9`.
+
+- **v1**: balanced accuracy 0.76 (95 % CI 0.68–0.83), specificity 0.70.
+- **v2**: balanced accuracy **0.86** (0.79–0.92), specificity 0.92, sensitivity 0.80.
+  - With front-view camera errors: 0.84.
+  - Age-matched: 0.75.
+- **v2-noage**: 0.81.
+
+**Decision**: v2 replaces v1, and v2-noage is used when the age is unknown. Details and limits: `training/reports/gait_rf_v2_model_card.md`.

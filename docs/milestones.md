@@ -428,3 +428,29 @@ It passes the protocol, so the backend uses it (`random_forest`, `gait_rf_v1`). 
 - The test set is small.
 
 **Tests**: backend 58/58 (new: the model is used only with a passing, matching card; flag / no flag / not assessed).
+
+## Milestone 4 v2 (23 Oct 2026)
+
+**What changed**:
+- Added age and a label-free step-time symmetry ratio.
+- Healthy slow walkers (Schreiber & Moissenet 2019) are now in training.
+- Training uses real camera errors.
+- The threshold is set for specificity 0.95, and every assessment comes with an explanation.
+
+**Data**: Voisard et al. 2025 (49 stroke, 73 healthy, other cohorts) is the **external test** and was run once (`docs/m4-v2-protocol.md`).
+
+| External test | v1 | **v2** |
+| --- | --- | --- |
+| Balanced accuracy | 0.76 | **0.86** (0.79–0.92) |
+| Specificity | 0.70 | **0.92** |
+| With front-view camera errors | 0.70 | **0.84** |
+
+**Internal finding**: once healthy slow walkers are included, v1's features drop from 0.93 to 0.84. v1 had largely learned "slow = stroke". v2 flags 3 % of the slowest healthy walkers; a model on v1's features flags 30 %.
+
+**Honest limits**:
+- The model is not stroke-specific: it flags 78–80 % of people with hip or knee osteoarthritis.
+- Age-matched external balanced accuracy is 0.75 (v1: 0.78).
+
+**Engine**: new `step_time_symmetry_ratio` (schema 6) and sub-frame ankle-distance peaks. GPJATK accuracy is unchanged or slightly better (front test cadence MAE 4.04 → 3.75).
+
+**Tests**: gait engine 121/121, backend 59/59.

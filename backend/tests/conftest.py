@@ -18,7 +18,7 @@ def app(tmp_path, monkeypatch):
             "SQLALCHEMY_DATABASE_URI": "sqlite://",
             "UPLOAD_DIR": str(tmp_path / "uploads"),
             "ANALYSIS_MODE": "sync",
-            "GAIT_MODEL_PATH": "",          # tests never depend on a locally trained model
+            "GAIT_MODEL_PATHS": [],         # tests never depend on a locally trained model
         }
     )
     with application.app_context():

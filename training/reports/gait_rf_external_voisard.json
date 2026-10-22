@@ -1,0 +1,179 @@
+{
+ "dataset": "Voisard et al. 2025 (external, first session, trials pooled)",
+ "n": {
+  "ACL": 11,
+  "CIPN": 19,
+  "CVA": 49,
+  "HOA": 15,
+  "HS": 73,
+  "KOA": 18,
+  "PD": 24,
+  "RIL": 51
+ },
+ "gait_rf_v1": {
+  "threshold": 0.3646049519710919,
+  "n": 122,
+  "n_stroke": 49,
+  "auc": 0.822,
+  "sensitivity": 0.816,
+  "specificity": 0.699,
+  "balanced_accuracy": 0.757,
+  "ci95": {
+   "auc": [
+    0.74,
+    0.894
+   ],
+   "sensitivity": [
+    0.706,
+    0.918
+   ],
+   "specificity": [
+    0.592,
+    0.803
+   ],
+   "balanced_accuracy": [
+    0.682,
+    0.834
+   ]
+  },
+  "age_matched": {
+   "auc": 0.802,
+   "sensitivity": 0.816,
+   "specificity": 0.75,
+   "balanced_accuracy": 0.783,
+   "n_healthy": 20
+  },
+  "camera_noise_front": {
+   "auc": 0.798,
+   "sensitivity": 0.829,
+   "specificity": 0.578,
+   "balanced_accuracy": 0.703
+  },
+  "camera_noise_side": {
+   "auc": 0.817,
+   "sensitivity": 0.812,
+   "specificity": 0.656,
+   "balanced_accuracy": 0.734
+  },
+  "flag_rate_other_cohorts": {
+   "PD": 0.375,
+   "HOA": 0.867,
+   "KOA": 0.833,
+   "ACL": 0.636,
+   "CIPN": 0.474,
+   "RIL": 0.569
+  }
+ },
+ "gait_rf_v2": {
+  "threshold": 0.1848792115955293,
+  "n": 122,
+  "n_stroke": 49,
+  "auc": 0.912,
+  "sensitivity": 0.796,
+  "specificity": 0.918,
+  "balanced_accuracy": 0.857,
+  "ci95": {
+   "auc": [
+    0.852,
+    0.966
+   ],
+   "sensitivity": [
+    0.685,
+    0.905
+   ],
+   "specificity": [
+    0.847,
+    0.974
+   ],
+   "balanced_accuracy": [
+    0.792,
+    0.922
+   ]
+  },
+  "age_matched": {
+   "auc": 0.772,
+   "sensitivity": 0.796,
+   "specificity": 0.7,
+   "balanced_accuracy": 0.748,
+   "n_healthy": 20
+  },
+  "camera_noise_front": {
+   "auc": 0.889,
+   "sensitivity": 0.796,
+   "specificity": 0.874,
+   "balanced_accuracy": 0.835
+  },
+  "camera_noise_side": {
+   "auc": 0.895,
+   "sensitivity": 0.794,
+   "specificity": 0.898,
+   "balanced_accuracy": 0.846
+  },
+  "flag_rate_other_cohorts": {
+   "PD": 0.375,
+   "HOA": 0.8,
+   "KOA": 0.778,
+   "ACL": 0.364,
+   "CIPN": 0.474,
+   "RIL": 0.56
+  }
+ },
+ "gait_rf_v2_noage": {
+  "threshold": 0.2854813133028628,
+  "n": 122,
+  "n_stroke": 49,
+  "auc": 0.86,
+  "sensitivity": 0.714,
+  "specificity": 0.904,
+  "balanced_accuracy": 0.809,
+  "ci95": {
+   "auc": [
+    0.789,
+    0.927
+   ],
+   "sensitivity": [
+    0.592,
+    0.839
+   ],
+   "specificity": [
+    0.831,
+    0.971
+   ],
+   "balanced_accuracy": [
+    0.738,
+    0.88
+   ]
+  },
+  "age_matched": {
+   "auc": 0.848,
+   "sensitivity": 0.714,
+   "specificity": 0.85,
+   "balanced_accuracy": 0.782,
+   "n_healthy": 20
+  },
+  "camera_noise_front": {
+   "auc": 0.807,
+   "sensitivity": 0.674,
+   "specificity": 0.822,
+   "balanced_accuracy": 0.748
+  },
+  "camera_noise_side": {
+   "auc": 0.816,
+   "sensitivity": 0.638,
+   "specificity": 0.871,
+   "balanced_accuracy": 0.754
+  },
+  "flag_rate_other_cohorts": {
+   "PD": 0.083,
+   "HOA": 0.533,
+   "KOA": 0.556,
+   "ACL": 0.455,
+   "CIPN": 0.211,
+   "RIL": 0.314
+  }
+ },
+ "decision": {
+  "v2_replaces_v1": true,
+  "v1_generalises": true
+ }
+}

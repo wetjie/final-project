@@ -124,10 +124,8 @@ def api_analyse():
             ],
         }
         if measurement is not None and measurement.events:
-            times = [f.timestamp_ms / 1000 for f in seq.frames]
             payload["events"] = {
-                key: [e.get("time", times[e["frame"]]) for e in measurement.events.get(key, [])
-                      if 0 <= e["frame"] < len(times)]
+                key: [float(e["time"]) for e in measurement.events.get(key, []) if "time" in e]
                 for key in ("left_hs", "right_hs", "left_to", "right_to")
             }
     return jsonify(payload)
@@ -146,6 +144,16 @@ def delete_video(video_id):
     for p in UPLOADS.glob(f"{Path(video_id).name}.*"):
         p.unlink(missing_ok=True)
     return jsonify({"deleted": video_id})
+
+
+@app.errorhandler(Exception)
+def unexpected(exc):
+    """Always JSON, never an HTML error page (the page parses every reply as JSON)."""
+    from werkzeug.exceptions import HTTPException
+    if isinstance(exc, HTTPException):
+        return _error(exc.name.lower().replace(" ", "_"), exc.description or exc.name, exc.code)
+    app.logger.exception("viewer error")
+    return _error("internal_error", f"{type(exc).__name__}: {exc}", 500)
 
 
 @app.errorhandler(413)

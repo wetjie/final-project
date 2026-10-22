@@ -47,6 +47,25 @@ class ViewerTests(unittest.TestCase):
         self.assertEqual(r.status_code, 400)
         self.assertEqual(r.get_json()["error"]["code"], "invalid_subject")
 
+    def test_events_and_errors_are_json(self):
+        """Events carry only times (engine schema 5); an unexpected error is a JSON 500."""
+        import types
+        from unittest import mock
+        seq = types.SimpleNamespace(frames=[], source=types.SimpleNamespace(fps=30, width=640, height=480))
+        m = types.SimpleNamespace(events={"left_hs": [{"time": 1.2}], "right_hs": [{"time": 1.8}]}, metrics={})
+        result = types.SimpleNamespace(to_dict=lambda: {}, quality=types.SimpleNamespace(view="front"))
+        detail = types.SimpleNamespace(check=types.SimpleNamespace(pose=seq), measurement=m, result=result)
+        data = {"video": (io.BytesIO(b"x"), "a.mp4")}
+        with mock.patch.object(viewer, "analyse_detailed", return_value=detail):
+            r = self.client.post("/api/analyse", data=data, content_type="multipart/form-data")
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.get_json()["events"]["left_hs"], [1.2])
+        with mock.patch.object(viewer, "analyse_detailed", side_effect=RuntimeError("boom")):
+            r = self.client.post("/api/analyse", data={"video": (io.BytesIO(b"x"), "a.mp4")},
+                                 content_type="multipart/form-data")
+        self.assertEqual(r.status_code, 500)
+        self.assertEqual(r.get_json()["error"]["code"], "internal_error")
+
     def test_video_names_cannot_escape_upload_folder(self):
         self.assertEqual(self.client.get("/video/..%2F..%2Fapp.py").status_code, 404)
 

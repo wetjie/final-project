@@ -87,3 +87,46 @@ class ViewerTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DeviceRecordingTests(unittest.TestCase):
+    def setUp(self):
+        self.client = viewer.app.test_client()
+
+    def test_latest_device_burst_is_replayed(self):
+        import struct
+        import cv2
+        import numpy as np
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp) / "abc123_burst"
+            folder.mkdir()
+            jpg = cv2.imencode(".jpg", np.full((240, 320, 3), 8, np.uint8))[1].tobytes()
+            body = b"PGB1" + b"".join(struct.pack("<II", k * 100, len(jpg)) + jpg for k in range(30))
+            (folder / "chunk_00000.pgb").write_bytes(body)
+            old = viewer.DEVICE_UPLOADS
+            viewer.DEVICE_UPLOADS = Path(tmp)
+            try:
+                r = self.client.get("/api/device/latest")
+                self.assertEqual(r.status_code, 200, r.get_json())
+                d = r.get_json()
+                self.assertTrue(d["new"])
+                self.assertEqual(d["device"]["frames"], 30)
+                self.assertAlmostEqual(d["device"]["fps"], 10.0, places=1)
+                self.assertEqual(d["result"]["origin"], "device")
+                self.assertTrue(d["video_url"].endswith(".webm"))
+                self.assertEqual(self.client.get(d["video_url"]).status_code, 200)
+                again = self.client.get("/api/device/latest?after=abc123").get_json()
+                self.assertFalse(again["new"])
+            finally:
+                viewer.DEVICE_UPLOADS = old
+
+    def test_no_device_recording(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            old = viewer.DEVICE_UPLOADS
+            viewer.DEVICE_UPLOADS = Path(tmp) / "missing"
+            try:
+                r = self.client.get("/api/device/latest")
+                self.assertEqual(r.status_code, 404)
+                self.assertEqual(r.get_json()["error"]["code"], "no_device_recording")
+            finally:
+                viewer.DEVICE_UPLOADS = old

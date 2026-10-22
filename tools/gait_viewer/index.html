@@ -102,6 +102,12 @@
       <div class="status">填身高后可<strong>估算</strong>步长、速度（侧面）和步宽（正面）；正面的速度与步长还需要镜头垂直视角。距离永远是估算值，不是测量值。</div>
       <label class="inline"><input id="diagnostic" type="checkbox"> 质量未通过时也计算指标（仅诊断）</label>
       <button id="submit" type="submit" disabled>分析</button>
+      <div class="status">
+        <strong>ESP32 设备录像</strong>：
+        <button id="deviceLatest" type="button">看最新一次录像</button>
+        <label class="inline"><input id="deviceAuto" type="checkbox"> 自动显示新录像（每 5 秒检查）</label>
+        <span id="deviceInfo"></span>
+      </div>
       <div id="status" class="status"></div>
     </form>
   </section>
@@ -264,6 +270,36 @@ $("form").addEventListener("submit", async e => {
     $("submit").disabled = false;
   }
 });
+
+// ---------- ESP32 device recordings ----------
+let lastDeviceId = null, deviceBusy = false;
+async function loadDevice(onlyNew) {
+  if (deviceBusy) return;
+  deviceBusy = true;
+  const q = new URLSearchParams();
+  if (onlyNew && lastDeviceId) q.set("after", lastDeviceId);
+  if ($("heightCm").value) q.set("height_cm", $("heightCm").value);
+  if ($("vfov").value) q.set("camera_vfov_deg", $("vfov").value);
+  if (!onlyNew || lastDeviceId) setStatus('<span class="spinner"></span>正在分析最新设备录像…');
+  try {
+    const res = await fetch("/api/device/latest?" + q);
+    const json = await res.json();
+    if (!res.ok) throw new Error(json.error ? `${json.error.message}（${json.error.code}）` : res.statusText);
+    if (json.new === false) { if (!onlyNew) setStatus("没有新的设备录像。"); return; }
+    lastDeviceId = json.id;
+    const d = json.device;
+    $("deviceInfo").textContent = `最新：${d.frames} 帧，${d.seconds} 秒，${d.fps} fps`;
+    setStatus(json.result.quality.passed ? "设备录像分析完成。"
+      : "设备录像未通过质量检查（原因见下方）。骨架仍会显示，方便你看自己有没有完整入镜。", !json.result.quality.passed);
+    show(json);
+  } catch (err) {
+    setStatus(`设备录像：${err.message}`, true);
+  } finally {
+    deviceBusy = false;
+  }
+}
+$("deviceLatest").addEventListener("click", () => loadDevice(false));
+setInterval(() => { if ($("deviceAuto").checked) loadDevice(true); }, 5000);
 
 function setStatus(html, error = false) {
   $("status").innerHTML = html;

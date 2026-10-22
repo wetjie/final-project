@@ -105,7 +105,8 @@
       <div class="status">
         <strong>电脑摄像头</strong>：
         <button id="camOpen" type="button">打开摄像头</button>
-        <button id="camRecord" type="button" disabled>倒数 3 秒后录 10 秒并分析</button>
+        <button id="camRecord" type="button" disabled>开始（有人走动就录，走掉就停）</button>
+        <button id="camStop" type="button" disabled>停止并分析</button>
         <span id="camInfo"></span>
         <div><video id="cam" autoplay muted playsinline style="max-width:100%;max-height:360px;display:none;background:#000"></video></div>
       </div>
@@ -310,7 +311,6 @@ setInterval(() => { if ($("deviceAuto").checked) loadDevice(true); }, 5000);
 
 // ---------- computer camera ----------
 const cam = $("cam");
-const CAM_SECONDS = 10, CAM_COUNTDOWN = 3;
 $("camOpen").addEventListener("click", async () => {
   try {
     const stream = await navigator.mediaDevices.getUserMedia({
@@ -337,36 +337,74 @@ function packFrames(frames) {        // PGB1: "PGB1" + per frame uint32 ts_ms, u
   return buf;
 }
 
+// Recording follows the person: it starts when the picture moves and stops when nothing
+// has moved for CAM_IDLE_S (the person left or stopped), or at CAM_MAX_S, the engine's limit.
+const CAM_IDLE_S = 2.0, CAM_MAX_S = 60, CAM_MOTION_PIXELS = 0.004;
+let camStopRequested = false;
+$("camStop").addEventListener("click", () => { camStopRequested = true; });
+
+function motionMeter() {            // fraction of pixels that changed, on a 64x36 grey copy
+  const c = document.createElement("canvas");
+  c.width = 64; c.height = 36;
+  const g = c.getContext("2d", { willReadFrequently: true });
+  let prev = null;
+  return () => {
+    g.drawImage(cam, 0, 0, 64, 36);
+    const px = g.getImageData(0, 0, 64, 36).data;
+    const grey = new Uint8Array(64 * 36);
+    for (let k = 0; k < grey.length; k++) grey[k] = (px[4 * k] + px[4 * k + 1] + px[4 * k + 2]) / 3;
+    let changed = 0;
+    if (prev) for (let k = 0; k < grey.length; k++) if (Math.abs(grey[k] - prev[k]) > 25) changed++;
+    prev = grey;
+    return changed / grey.length;
+  };
+}
+
 $("camRecord").addEventListener("click", async () => {
   $("camRecord").disabled = true;
-  for (let i = CAM_COUNTDOWN; i > 0; i--) {
-    setStatus(`<strong>${i}</strong> 秒后开始录制，请走到起点…`);
-    await new Promise(r => setTimeout(r, 1000));
-  }
+  $("camStop").disabled = false;
+  camStopRequested = false;
   const canvas = document.createElement("canvas");
   const scale = Math.min(1, 960 / cam.videoWidth);          // keep frames small enough to upload fast
   canvas.width = Math.round(cam.videoWidth * scale);
   canvas.height = Math.round(cam.videoHeight * scale);
   const ctx = canvas.getContext("2d");
+  const motion = motionMeter();
   const frames = [], pending = [];
-  const start = performance.now();
+  let start = null, lastMotion = null;
+  setStatus("等待有人走进画面…（保持这个页面在前台）");
   await new Promise(resolve => {
+    const next = () => (cam.requestVideoFrameCallback ? cam.requestVideoFrameCallback(grab) : requestAnimationFrame(grab));
     const grab = (now) => {
+      const moving = motion() > CAM_MOTION_PIXELS;
+      if (moving) lastMotion = now;
+      if (start === null) {                                   // armed, waiting for motion
+        if (camStopRequested) return resolve();
+        if (moving) start = now; else return next();
+      }
       const t = Math.round(now - start);
-      if (t >= CAM_SECONDS * 1000) return resolve();
+      if (camStopRequested || t >= CAM_MAX_S * 1000 || now - lastMotion >= CAM_IDLE_S * 1000) return resolve();
       ctx.drawImage(cam, 0, 0, canvas.width, canvas.height);
       pending.push(new Promise(ok => canvas.toBlob(async b => { frames.push({ ts: t, jpg: await b.arrayBuffer() }); ok(); },
                                                    "image/jpeg", 0.85)));
-      setStatus(`<span style="color:#c00">● 录制中</span> ${(t / 1000).toFixed(1)} / ${CAM_SECONDS} 秒，${frames.length} 帧`);
-      if (cam.requestVideoFrameCallback) cam.requestVideoFrameCallback(grab); else requestAnimationFrame(grab);
+      setStatus(`<span style="color:#c00">● 录制中</span> ${(t / 1000).toFixed(1)} 秒，${frames.length} 帧`
+                + `（没人动 ${CAM_IDLE_S} 秒自动停止，最长 ${CAM_MAX_S} 秒）`);
+      next();
     };
-    if (cam.requestVideoFrameCallback) cam.requestVideoFrameCallback(grab); else requestAnimationFrame(grab);
+    next();
   });
+  $("camStop").disabled = true;
   await Promise.all(pending);
   frames.sort((a, b) => a.ts - b.ts);
   const unique = frames.filter((f, i) => i === 0 || f.ts > frames[i - 1].ts);
-  const fps = unique.length / CAM_SECONDS;
-  setStatus(`<span class="spinner"></span>录了 ${unique.length} 帧（${fps.toFixed(1)} fps），正在分析…`);
+  if (unique.length < 2) {
+    setStatus("没有录到画面。");
+    $("camRecord").disabled = false;
+    return;
+  }
+  const seconds = (unique[unique.length - 1].ts - unique[0].ts) / 1000;
+  const fps = (unique.length - 1) / Math.max(seconds, 0.001);
+  setStatus(`<span class="spinner"></span>录了 ${seconds.toFixed(1)} 秒、${unique.length} 帧（${fps.toFixed(1)} fps），正在分析…`);
   const q = new URLSearchParams();
   if ($("heightCm").value) q.set("height_cm", $("heightCm").value);
   if ($("vfov").value) q.set("camera_vfov_deg", $("vfov").value);
@@ -375,7 +413,7 @@ $("camRecord").addEventListener("click", async () => {
                                                     headers: { "Content-Type": "application/octet-stream" } });
     const json = await res.json();
     if (!res.ok) throw new Error(json.error ? `${json.error.message}（${json.error.code}）` : res.statusText);
-    setStatus(json.result.quality.passed ? `分析完成（${unique.length} 帧，${fps.toFixed(1)} fps）。`
+    setStatus(json.result.quality.passed ? `分析完成（${seconds.toFixed(1)} 秒，${fps.toFixed(1)} fps）。`
       : "未通过质量检查（原因见下方），骨架仍会显示。", !json.result.quality.passed);
     show(json);
   } catch (err) {

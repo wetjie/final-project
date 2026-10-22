@@ -137,3 +137,25 @@ class DeviceRecordingTests(unittest.TestCase):
                 self.assertEqual(r.get_json()["error"]["code"], "no_device_recording")
             finally:
                 viewer.DEVICE_UPLOADS = old
+
+
+class WebcamTests(unittest.TestCase):
+    def setUp(self):
+        self.client = viewer.app.test_client()
+
+    def test_browser_frames_are_analysed(self):
+        import struct
+        jpg = cv2.imencode(".jpg", np.full((240, 320, 3), 8, np.uint8))[1].tobytes()
+        body = b"PGB1" + b"".join(struct.pack("<II", 5000 + k * 33, len(jpg)) + jpg for k in range(60))
+        r = self.client.post("/api/webcam", data=body, content_type="application/octet-stream")
+        self.assertEqual(r.status_code, 200, r.get_json())
+        d = r.get_json()
+        self.assertEqual(d["device"]["frames"], 60)
+        self.assertAlmostEqual(d["device"]["fps"], 30.3, delta=0.2)
+        self.assertEqual(d["result"]["origin"], "local_video")
+        self.assertEqual(d["pose"]["frames"][0]["t"], 0.0)          # times start at 0
+
+    def test_bad_body_is_rejected(self):
+        r = self.client.post("/api/webcam", data=b"nope", content_type="application/octet-stream")
+        self.assertEqual(r.status_code, 400)
+        self.assertEqual(r.get_json()["error"]["code"], "bad_frames")

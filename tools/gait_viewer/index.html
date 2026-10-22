@@ -103,6 +103,13 @@
       <label class="inline"><input id="diagnostic" type="checkbox"> 质量未通过时也计算指标（仅诊断）</label>
       <button id="submit" type="submit" disabled>分析</button>
       <div class="status">
+        <strong>电脑摄像头</strong>：
+        <button id="camOpen" type="button">打开摄像头</button>
+        <button id="camRecord" type="button" disabled>倒数 3 秒后录 10 秒并分析</button>
+        <span id="camInfo"></span>
+        <div><video id="cam" autoplay muted playsinline style="max-width:100%;max-height:360px;display:none;background:#000"></video></div>
+      </div>
+      <div class="status">
         <strong>ESP32 设备录像</strong>：
         <button id="deviceLatest" type="button">看最新一次录像</button>
         <label class="inline"><input id="deviceAuto" type="checkbox"> 自动显示新录像（每 5 秒检查）</label>
@@ -300,6 +307,83 @@ async function loadDevice(onlyNew) {
 }
 $("deviceLatest").addEventListener("click", () => loadDevice(false));
 setInterval(() => { if ($("deviceAuto").checked) loadDevice(true); }, 5000);
+
+// ---------- computer camera ----------
+const cam = $("cam");
+const CAM_SECONDS = 10, CAM_COUNTDOWN = 3;
+$("camOpen").addEventListener("click", async () => {
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({
+      video: { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } }, audio: false });
+    cam.srcObject = stream;
+    cam.style.display = "block";
+    $("camRecord").disabled = false;
+    const s = stream.getVideoTracks()[0].getSettings();
+    $("camInfo").textContent = `${s.width}×${s.height}，${Math.round(s.frameRate || 0)} fps。站远一点，从头到脚都要在画面里。`;
+  } catch (err) {
+    setStatus(`打不开摄像头：${err.message}（浏览器要允许使用摄像头）`, true);
+  }
+});
+
+function packFrames(frames) {        // PGB1: "PGB1" + per frame uint32 ts_ms, uint32 length, JPEG
+  const total = 4 + frames.reduce((n, f) => n + 8 + f.jpg.byteLength, 0);
+  const buf = new Uint8Array(total), view = new DataView(buf.buffer);
+  buf.set([0x50, 0x47, 0x42, 0x31], 0);
+  let pos = 4;
+  for (const f of frames) {
+    view.setUint32(pos, f.ts, true); view.setUint32(pos + 4, f.jpg.byteLength, true);
+    buf.set(new Uint8Array(f.jpg), pos + 8); pos += 8 + f.jpg.byteLength;
+  }
+  return buf;
+}
+
+$("camRecord").addEventListener("click", async () => {
+  $("camRecord").disabled = true;
+  for (let i = CAM_COUNTDOWN; i > 0; i--) {
+    setStatus(`<strong>${i}</strong> 秒后开始录制，请走到起点…`);
+    await new Promise(r => setTimeout(r, 1000));
+  }
+  const canvas = document.createElement("canvas");
+  const scale = Math.min(1, 960 / cam.videoWidth);          // keep frames small enough to upload fast
+  canvas.width = Math.round(cam.videoWidth * scale);
+  canvas.height = Math.round(cam.videoHeight * scale);
+  const ctx = canvas.getContext("2d");
+  const frames = [], pending = [];
+  const start = performance.now();
+  await new Promise(resolve => {
+    const grab = (now) => {
+      const t = Math.round(now - start);
+      if (t >= CAM_SECONDS * 1000) return resolve();
+      ctx.drawImage(cam, 0, 0, canvas.width, canvas.height);
+      pending.push(new Promise(ok => canvas.toBlob(async b => { frames.push({ ts: t, jpg: await b.arrayBuffer() }); ok(); },
+                                                   "image/jpeg", 0.85)));
+      setStatus(`<span style="color:#c00">● 录制中</span> ${(t / 1000).toFixed(1)} / ${CAM_SECONDS} 秒，${frames.length} 帧`);
+      if (cam.requestVideoFrameCallback) cam.requestVideoFrameCallback(grab); else requestAnimationFrame(grab);
+    };
+    if (cam.requestVideoFrameCallback) cam.requestVideoFrameCallback(grab); else requestAnimationFrame(grab);
+  });
+  await Promise.all(pending);
+  frames.sort((a, b) => a.ts - b.ts);
+  const unique = frames.filter((f, i) => i === 0 || f.ts > frames[i - 1].ts);
+  const fps = unique.length / CAM_SECONDS;
+  setStatus(`<span class="spinner"></span>录了 ${unique.length} 帧（${fps.toFixed(1)} fps），正在分析…`);
+  const q = new URLSearchParams();
+  if ($("heightCm").value) q.set("height_cm", $("heightCm").value);
+  if ($("vfov").value) q.set("camera_vfov_deg", $("vfov").value);
+  try {
+    const res = await fetch("/api/webcam?" + q, { method: "POST", body: packFrames(unique),
+                                                    headers: { "Content-Type": "application/octet-stream" } });
+    const json = await res.json();
+    if (!res.ok) throw new Error(json.error ? `${json.error.message}（${json.error.code}）` : res.statusText);
+    setStatus(json.result.quality.passed ? `分析完成（${unique.length} 帧，${fps.toFixed(1)} fps）。`
+      : "未通过质量检查（原因见下方），骨架仍会显示。", !json.result.quality.passed);
+    show(json);
+  } catch (err) {
+    setStatus(`分析失败：${err.message}`, true);
+  } finally {
+    $("camRecord").disabled = false;
+  }
+});
 
 function setStatus(html, error = false) {
   $("status").innerHTML = html;

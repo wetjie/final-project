@@ -179,10 +179,45 @@ def _latest_burst() -> Path | None:
     return max(bursts)[1] if bursts else None
 
 
+def _analyse_frames(frames, video_id, label, origin, subject):
+    """Shared by device bursts and webcam captures: re-encode for playback, analyse, build the payload."""
+    import cv2
+    if len(frames) < 2:
+        return _error("too_few_frames", "The recording has fewer than 2 frames.", 422)
+    span = (frames[-1][0] - frames[0][0]) / 1000
+    fps = (len(frames) - 1) / span if span > 0 else 10.0
+    out = UPLOADS / f"{video_id}.webm"
+    if not out.exists():                         # WebM / VP8 at the mean frame rate, for the browser
+        first = cv2.imdecode(np.frombuffer(frames[0][1], np.uint8), cv2.IMREAD_COLOR)
+        h, w = first.shape[:2]
+        writer = cv2.VideoWriter(str(out), cv2.VideoWriter_fourcc(*"VP80"), fps, (w, h))
+        for _, jpg in frames:
+            img = cv2.imdecode(np.frombuffer(jpg, np.uint8), cv2.IMREAD_COLOR)
+            if img is not None:
+                writer.write(img)
+        writer.release()
+    if not _busy.acquire(blocking=False):
+        return _error("busy", "Another video is being analysed. Try again when it finishes.", 409)
+    try:
+        detail = analyse_detailed(lambda: open_frame_burst(frames, CONFIG.limits, name=label), origin, CONFIG, subject)
+        seq, measurement, diagnostic_metrics = detail.check.pose, detail.measurement, None
+        if measurement is None and seq is not None and any(f.has_pose for f in seq.frames):
+            # quality failed: still show what the engine would measure, clearly marked as diagnostic
+            measurement = measure_for_view(seq, detail.result.quality.view, CONFIG, subject)
+            diagnostic_metrics = {k: _measurement(v) for k, v in measurement.metrics.items()}
+            diagnostic_metrics["_cycles"] = measurement.cycles_detected
+            diagnostic_metrics["_warnings"] = measurement.warnings
+    finally:
+        _busy.release()
+    times = [i / fps for i in range(len(seq.frames))] if seq is not None else None
+    payload = _payload(detail, measurement, diagnostic_metrics, video_id, label, f"/video/{video_id}.webm", times)
+    payload.update({"new": True, "device": {"frames": len(frames), "fps": round(fps, 2), "seconds": round(span, 1)}})
+    return jsonify(payload)
+
+
 @app.get("/api/device/latest")
 def device_latest():
     """Analyse and replay the newest device burst. ?after=<id> returns {"new": false} if nothing newer."""
-    import cv2
     burst = _latest_burst()
     if burst is None:
         return _error("no_device_recording",
@@ -197,40 +232,27 @@ def device_latest():
         subject = _subject(request.args.get("height_cm", ""), request.args.get("camera_vfov_deg", ""))
     except ValueError as exc:
         return _error("invalid_subject", str(exc), 400)
-    if len(frames) < 2:
-        return _error("too_few_frames", "The latest recording has fewer than 2 frames.", 422)
-    # re-encode for the browser at the mean frame rate (WebM / VP8)
-    span = (frames[-1][0] - frames[0][0]) / 1000
-    fps = (len(frames) - 1) / span if span > 0 else 10.0
-    out = UPLOADS / f"{video_id}.webm"
-    if not out.exists():
-        first = cv2.imdecode(np.frombuffer(frames[0][1], np.uint8), cv2.IMREAD_COLOR)
-        h, w = first.shape[:2]
-        writer = cv2.VideoWriter(str(out), cv2.VideoWriter_fourcc(*"VP80"), fps, (w, h))
-        for _, jpg in frames:
-            img = cv2.imdecode(np.frombuffer(jpg, np.uint8), cv2.IMREAD_COLOR)
-            if img is not None:
-                writer.write(img)
-        writer.release()
-    if not _busy.acquire(blocking=False):
-        return _error("busy", "Another video is being analysed. Try again when it finishes.", 409)
+    return _analyse_frames(frames, video_id, f"ESP32 {burst.name}", DataOrigin.DEVICE, subject)
+
+
+@app.post("/api/webcam")
+def webcam():
+    """Frames captured in the browser from the computer's camera, as one PGB1 body (real capture times)."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("papa_go_burst_format", ROOT / "backend" / "app" / "burst_format.py")
+    fmt = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(fmt)
     try:
-        detail = analyse_detailed(lambda: open_frame_burst(frames, CONFIG.limits, name="device burst"),
-                                  DataOrigin.DEVICE, CONFIG, subject)
-        seq, measurement, diagnostic_metrics = detail.check.pose, detail.measurement, None
-        if measurement is None and seq is not None and any(f.has_pose for f in seq.frames):
-            # quality failed: still show what the engine would measure, clearly marked as diagnostic
-            measurement = measure_for_view(seq, detail.result.quality.view, CONFIG, subject)
-            diagnostic_metrics = {k: _measurement(v) for k, v in measurement.metrics.items()}
-            diagnostic_metrics["_cycles"] = measurement.cycles_detected
-            diagnostic_metrics["_warnings"] = measurement.warnings
-    finally:
-        _busy.release()
-    times = [i / fps for i in range(len(seq.frames))] if seq is not None else None
-    payload = _payload(detail, measurement, diagnostic_metrics, video_id, f"ESP32 {burst.name}",
-                       f"/video/{video_id}.webm", times)
-    payload.update({"new": True, "device": {"frames": len(frames), "fps": round(fps, 2), "seconds": round(span, 1)}})
-    return jsonify(payload)
+        frames = fmt.parse(request.get_data(), 2000, 2_000_000)
+    except fmt.BurstFormatError as exc:
+        return _error("bad_frames", str(exc), 400)
+    try:
+        subject = _subject(request.args.get("height_cm", ""), request.args.get("camera_vfov_deg", ""))
+    except ValueError as exc:
+        return _error("invalid_subject", str(exc), 400)
+    t0 = frames[0][0] if frames else 0
+    frames = [(ts - t0, jpg) for ts, jpg in frames]
+    return _analyse_frames(frames, "webcam_" + uuid.uuid4().hex[:12], "电脑摄像头", DataOrigin.LOCAL_VIDEO, subject)
 
 
 @app.get("/video/<name>")

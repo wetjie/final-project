@@ -56,6 +56,8 @@ static volatile int previewViewers = 0;
 static uint32_t lastHeartbeat = 0;
 static uint32_t lastUploadDone = 0;
 static uint32_t lastWifiAttempt = 0;
+static uint32_t lastRadioMs = 0;      // last time this board transmitted (PIR interference)
+static uint32_t ignoredPir = 0;
 static int lastBurstFrames = 0;
 static float lastBurstFps = 0;
 static bool cameraOk = false;
@@ -150,8 +152,11 @@ static void connectWifi(uint32_t timeoutMs) {
     delay(250);
     Serial.print(".");
   }
+  lastRadioMs = millis();
   if (WiFi.status() == WL_CONNECTED) {
-    Serial.printf("\n[wifi] connected, IP %s, RSSI %d dBm\n", WiFi.localIP().toString().c_str(), WiFi.RSSI());
+    WiFi.setTxPower(WIFI_TX_POWER);
+    Serial.printf("\n[wifi] connected, IP %s, RSSI %d dBm, tx power %.1f dBm\n", WiFi.localIP().toString().c_str(),
+                  WiFi.RSSI(), WiFi.getTxPower() / 4.0f);
   } else {
     Serial.println("\n[wifi] not connected; will retry");
   }
@@ -171,6 +176,7 @@ static int postWithRetry(const String& path, const char* contentType, const uint
         http.addHeader("X-Device-Key", DEVICE_KEY);
         http.addHeader("Content-Type", contentType);
         code = http.POST(const_cast<uint8_t*>(body), len);
+        lastRadioMs = millis();
         if (response != nullptr) *response = code > 0 ? http.getString() : String();
         http.end();
         if (code >= 200 && code < 300) return code;
@@ -180,6 +186,7 @@ static int postWithRetry(const String& path, const char* contentType, const uint
         }
       }
     }
+    lastRadioMs = millis();
     Serial.printf("[http] %s attempt %d failed (%d)\n", path.c_str(), attempt, code);
     delay(1000UL << (attempt - 1));  // 1 s, 2 s, 4 s
   }
@@ -409,7 +416,24 @@ void loop() {
 
   bool ready = burstBuf && frameRefs && chunkBuf && previewViewers == 0 &&
                (lastUploadDone == 0 || now - lastUploadDone >= COOLDOWN_MS);
-  if (ready && digitalRead(PIR_PIN) == HIGH) {
+  // A trigger counts only if the PIR's latest rise was not just after this board
+  // transmitted (radio interference); it then stays valid while the PIR is HIGH,
+  // so a person still in view when the cooldown ends is recorded.
+  static int lastPir = LOW;
+  static bool validRise = false;
+  int pir = digitalRead(PIR_PIN);
+  if (pir == HIGH && lastPir == LOW) {
+    validRise = now - lastRadioMs >= PIR_IGNORE_AFTER_TX_MS;
+    if (!validRise) {
+      ignoredPir++;
+      Serial.printf("[pir] ignored: %lu ms after a transmission (%lu so far)\n",
+                    (unsigned long)(now - lastRadioMs), (unsigned long)ignoredPir);
+    }
+  }
+  if (pir == LOW) validRise = false;
+  lastPir = pir;
+  if (ready && pir == HIGH && validRise) {
+    validRise = false;                       // the next burst needs a new rise
     uint32_t t = millis();
     while (digitalRead(PIR_PIN) == HIGH && millis() - t < PIR_CONFIRM_MS) delay(10);
     if (millis() - t >= PIR_CONFIRM_MS) {

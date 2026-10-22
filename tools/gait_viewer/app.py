@@ -9,6 +9,11 @@ Uploaded videos are kept in a temporary folder only so the page can play them
 back with the skeleton overlay; they are deleted with the "Delete video"
 button or when the server stops.
 
+"Latest device recording" replays the newest ESP32 burst the backend received
+(its upload folder, PAPA_GO_UPLOAD_DIR, default backend/instance/uploads), with
+the skeleton and results. The backend deletes bursts after analysis unless it
+runs with FRAME_RETENTION_HOURS > 0 (development only).
+
     cd papa_go_v2
     python tools/gait_viewer/app.py          # then open http://127.0.0.1:5050
 """
@@ -33,12 +38,13 @@ from gait_engine.config import EngineConfig  # noqa: E402
 from gait_engine.pipeline import analyse_detailed, measure_for_view  # noqa: E402
 from gait_engine.views import assess_view  # noqa: E402
 from gait_engine.schemas import DataOrigin, SubjectInfo  # noqa: E402
-from gait_engine.video_input import open_video  # noqa: E402
+from gait_engine.video_input import open_frame_burst, open_video  # noqa: E402
 
 ALLOWED = {".mp4", ".mov", ".avi", ".webm", ".ogv", ".mkv"}
 MAX_UPLOAD_MB = 200
 
 UPLOADS = Path(tempfile.mkdtemp(prefix="papa_go_viewer_"))
+DEVICE_UPLOADS = Path(os.environ.get("PAPA_GO_UPLOAD_DIR", ROOT / "backend" / "instance" / "uploads"))
 atexit.register(shutil.rmtree, UPLOADS, ignore_errors=True)
 
 app = Flask(__name__, static_folder=None)
@@ -91,10 +97,18 @@ def api_analyse():
     finally:
         _busy.release()
 
+    return jsonify(_payload(detail, measurement, diagnostic_metrics, video_id, upload.filename,
+                            f"/video/{video_id}{suffix}"))
+
+
+def _payload(detail, measurement, diagnostic_metrics, video_id, filename, video_url, frame_times=None):
+    """What the page shows. `frame_times` replaces the pose times when the video is played
+    at a constant rate (device bursts are re-encoded), so the skeleton stays in sync."""
+    seq = detail.check.pose
     payload = {
         "id": video_id,
-        "filename": upload.filename,
-        "video_url": f"/video/{video_id}{suffix}",
+        "filename": filename,
+        "video_url": video_url,
         "result": detail.result.to_dict(),
         "diagnostic_metrics": diagnostic_metrics,
         "view": None,
@@ -118,9 +132,9 @@ def api_analyse():
             "width": seq.source.width,
             "height": seq.source.height,
             "frames": [
-                {"t": f.timestamp_ms / 1000, "people": f.people,
+                {"t": f.timestamp_ms / 1000 if frame_times is None else frame_times[i], "people": f.people,
                  "lm": None if f.landmarks is None else np.round(f.landmarks[:, [0, 1, 3]], 4).tolist()}
-                for f in seq.frames
+                for i, f in enumerate(seq.frames)
             ],
         }
         if measurement is not None and measurement.events:
@@ -128,7 +142,117 @@ def api_analyse():
                 key: [float(e["time"]) for e in measurement.events.get(key, []) if "time" in e]
                 for key in ("left_hs", "right_hs", "left_to", "right_to")
             }
+            if frame_times is not None:          # events are in capture time; map to playback time
+                cap = [f.timestamp_ms / 1000 for f in seq.frames]
+                payload["events"] = {k: [float(np.interp(t, cap, frame_times)) for t in v]
+                                     for k, v in payload["events"].items()}
+    return payload
+
+
+def _burst_frames(folder: Path) -> list[tuple[int, bytes]]:
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("papa_go_burst_format", ROOT / "backend" / "app" / "burst_format.py")
+    fmt = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(fmt)
+    frames = []
+    for chunk in sorted(folder.glob("*.pgb")):
+        frames += fmt.parse(chunk.read_bytes(), 10_000, 2_000_000)
+    return frames
+
+
+SETTLE_S = 5.0   # a burst still being uploaded changes; wait until it has been quiet this long
+
+
+def _latest_burst() -> Path | None:
+    """Newest burst whose upload has finished (no chunk written for SETTLE_S seconds)."""
+    import time
+    if not DEVICE_UPLOADS.is_dir():
+        return None
+    now = time.time()
+    bursts = []
+    for d in DEVICE_UPLOADS.glob("*_burst"):
+        chunks = list(d.glob("*.pgb")) if d.is_dir() else []
+        if chunks:
+            last = max(c.stat().st_mtime for c in chunks)
+            if now - last >= SETTLE_S:
+                bursts.append((last, d))
+    return max(bursts)[1] if bursts else None
+
+
+def _analyse_frames(frames, video_id, label, origin, subject):
+    """Shared by device bursts and webcam captures: re-encode for playback, analyse, build the payload."""
+    import cv2
+    if len(frames) < 2:
+        return _error("too_few_frames", "The recording has fewer than 2 frames.", 422)
+    span = (frames[-1][0] - frames[0][0]) / 1000
+    fps = (len(frames) - 1) / span if span > 0 else 10.0
+    out = UPLOADS / f"{video_id}.webm"
+    if not out.exists():                         # WebM / VP8 at the mean frame rate, for the browser
+        first = cv2.imdecode(np.frombuffer(frames[0][1], np.uint8), cv2.IMREAD_COLOR)
+        h, w = first.shape[:2]
+        writer = cv2.VideoWriter(str(out), cv2.VideoWriter_fourcc(*"VP80"), fps, (w, h))
+        for _, jpg in frames:
+            img = cv2.imdecode(np.frombuffer(jpg, np.uint8), cv2.IMREAD_COLOR)
+            if img is not None:
+                writer.write(img)
+        writer.release()
+    if not _busy.acquire(blocking=False):
+        return _error("busy", "Another video is being analysed. Try again when it finishes.", 409)
+    try:
+        detail = analyse_detailed(lambda: open_frame_burst(frames, CONFIG.limits, name=label), origin, CONFIG, subject)
+        seq, measurement, diagnostic_metrics = detail.check.pose, detail.measurement, None
+        if measurement is None and seq is not None and any(f.has_pose for f in seq.frames):
+            # quality failed: still show what the engine would measure, clearly marked as diagnostic
+            measurement = measure_for_view(seq, detail.result.quality.view, CONFIG, subject)
+            diagnostic_metrics = {k: _measurement(v) for k, v in measurement.metrics.items()}
+            diagnostic_metrics["_cycles"] = measurement.cycles_detected
+            diagnostic_metrics["_warnings"] = measurement.warnings
+    finally:
+        _busy.release()
+    times = [i / fps for i in range(len(seq.frames))] if seq is not None else None
+    payload = _payload(detail, measurement, diagnostic_metrics, video_id, label, f"/video/{video_id}.webm", times)
+    payload.update({"new": True, "device": {"frames": len(frames), "fps": round(fps, 2), "seconds": round(span, 1)}})
     return jsonify(payload)
+
+
+@app.get("/api/device/latest")
+def device_latest():
+    """Analyse and replay the newest device burst. ?after=<id> returns {"new": false} if nothing newer."""
+    burst = _latest_burst()
+    if burst is None:
+        return _error("no_device_recording",
+                      f"No device recording in {DEVICE_UPLOADS}. Start the backend with FRAME_RETENTION_HOURS=24 "
+                      "so it keeps the frames, then walk past the camera.", 404)
+    session_id = burst.name.removesuffix("_burst")
+    frames = _burst_frames(burst)
+    video_id = f"{session_id}_{len(frames)}"           # changes if more chunks arrive
+    if request.args.get("after") == video_id:
+        return jsonify({"new": False, "id": video_id})
+    try:
+        subject = _subject(request.args.get("height_cm", ""), request.args.get("camera_vfov_deg", ""))
+    except ValueError as exc:
+        return _error("invalid_subject", str(exc), 400)
+    return _analyse_frames(frames, video_id, f"ESP32 {burst.name}", DataOrigin.DEVICE, subject)
+
+
+@app.post("/api/webcam")
+def webcam():
+    """Frames captured in the browser from the computer's camera, as one PGB1 body (real capture times)."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("papa_go_burst_format", ROOT / "backend" / "app" / "burst_format.py")
+    fmt = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(fmt)
+    try:
+        frames = fmt.parse(request.get_data(), 2000, 2_000_000)
+    except fmt.BurstFormatError as exc:
+        return _error("bad_frames", str(exc), 400)
+    try:
+        subject = _subject(request.args.get("height_cm", ""), request.args.get("camera_vfov_deg", ""))
+    except ValueError as exc:
+        return _error("invalid_subject", str(exc), 400)
+    t0 = frames[0][0] if frames else 0
+    frames = [(ts - t0, jpg) for ts, jpg in frames]
+    return _analyse_frames(frames, "webcam_" + uuid.uuid4().hex[:12], "电脑摄像头", DataOrigin.LOCAL_VIDEO, subject)
 
 
 @app.get("/video/<name>")

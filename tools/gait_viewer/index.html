@@ -102,6 +102,26 @@
       <div class="status">填身高后可<strong>估算</strong>步长、速度（侧面）和步宽（正面）；正面的速度与步长还需要镜头垂直视角。距离永远是估算值，不是测量值。</div>
       <label class="inline"><input id="diagnostic" type="checkbox"> 质量未通过时也计算指标（仅诊断）</label>
       <button id="submit" type="submit" disabled>分析</button>
+      <div class="status">
+        <strong>电脑摄像头</strong>：
+        <button id="camOpen" type="button">打开摄像头</button>
+        <button id="camRecord" type="button" disabled>开始（人完整入镜就录，离开就停）</button>
+        <button id="camStop" type="button" disabled>停止并分析</button>
+        <span id="camInfo"></span>
+        <div id="camLive" style="display:none;margin-top:6px">
+          <div id="camWrap" style="position:relative;display:inline-block;max-width:100%">
+            <video id="cam" autoplay muted playsinline style="display:block;max-width:100%;max-height:420px;background:#000"></video>
+            <canvas id="camOverlay" style="position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:none"></canvas>
+          </div>
+          <div id="camFrame" style="font-weight:600;margin-top:4px"></div>
+        </div>
+      </div>
+      <div class="status">
+        <strong>ESP32 设备录像</strong>：
+        <button id="deviceLatest" type="button">看最新一次录像</button>
+        <label class="inline"><input id="deviceAuto" type="checkbox"> 自动显示新录像（每 5 秒检查）</label>
+        <span id="deviceInfo"></span>
+      </div>
       <div id="status" class="status"></div>
     </form>
   </section>
@@ -262,6 +282,213 @@ $("form").addEventListener("submit", async e => {
   } finally {
     clearInterval(timer);
     $("submit").disabled = false;
+  }
+});
+
+// ---------- ESP32 device recordings ----------
+let lastDeviceId = null, deviceBusy = false;
+async function loadDevice(onlyNew) {
+  if (deviceBusy) return;
+  deviceBusy = true;
+  const q = new URLSearchParams();
+  if (onlyNew && lastDeviceId) q.set("after", lastDeviceId);
+  if ($("heightCm").value) q.set("height_cm", $("heightCm").value);
+  if ($("vfov").value) q.set("camera_vfov_deg", $("vfov").value);
+  if (!onlyNew || lastDeviceId) setStatus('<span class="spinner"></span>正在分析最新设备录像…');
+  try {
+    const res = await fetch("/api/device/latest?" + q);
+    const json = await res.json();
+    if (!res.ok) throw new Error(json.error ? `${json.error.message}（${json.error.code}）` : res.statusText);
+    if (json.new === false) { if (!onlyNew) setStatus("没有新的设备录像。"); return; }
+    lastDeviceId = json.id;
+    const d = json.device;
+    $("deviceInfo").textContent = `最新：${d.frames} 帧，${d.seconds} 秒，${d.fps} fps`;
+    setStatus(json.result.quality.passed ? "设备录像分析完成。"
+      : "设备录像未通过质量检查（原因见下方）。骨架仍会显示，方便你看自己有没有完整入镜。", !json.result.quality.passed);
+    show(json);
+  } catch (err) {
+    setStatus(`设备录像：${err.message}`, true);
+  } finally {
+    deviceBusy = false;
+  }
+}
+$("deviceLatest").addEventListener("click", () => loadDevice(false));
+setInterval(() => { if ($("deviceAuto").checked) loadDevice(true); }, 5000);
+
+// ---------- computer camera ----------
+const cam = $("cam");
+$("camOpen").addEventListener("click", async () => {
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({
+      video: { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } }, audio: false });
+    cam.srcObject = stream;
+    $("camLive").style.display = "block";
+    $("camRecord").disabled = false;
+    startLivePose();
+    const s = stream.getVideoTracks()[0].getSettings();
+    $("camInfo").textContent = `${s.width}×${s.height}，${Math.round(s.frameRate || 0)} fps。站远一点，从头到脚都要在画面里。`;
+  } catch (err) {
+    setStatus(`打不开摄像头：${err.message}（浏览器要允许使用摄像头）`, true);
+  }
+});
+
+// ---------- live skeleton (display and start/stop only; the analysis uses the server's model) ----------
+// MediaPipe Tasks for the web, Apache-2.0, pinned version, loaded from the CDN; the "lite" model is
+// enough to show where the person is and runs in real time in the browser.
+const MP_URL = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14";
+const MP_MODEL = "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task";
+const LIVE_EDGES = [[11, 12], [11, 23], [12, 24], [23, 24], [11, 13], [13, 15], [12, 14], [14, 16],
+                    [23, 25], [25, 27], [24, 26], [26, 28], [27, 29], [29, 31], [27, 31], [28, 30], [30, 32], [28, 32]];
+const FRONT_NEEDED = [11, 12, 23, 24, 27, 28];       // same rule as the engine (gait_engine.pose.FRONT_FRAME_LANDMARKS)
+const live = { model: null, person: false, complete: false, lastSeen: -1e9, lastComplete: -1e9, failed: null };
+
+async function startLivePose() {
+  try {
+    $("camFrame").textContent = "正在加载实时骨架模型…（需要联网）";
+    const { PoseLandmarker, FilesetResolver } = await import(`${MP_URL}/vision_bundle.mjs`);
+    const files = await FilesetResolver.forVisionTasks(`${MP_URL}/wasm`);
+    const make = delegate => PoseLandmarker.createFromOptions(files, {
+      baseOptions: { modelAssetPath: MP_MODEL, delegate }, runningMode: "VIDEO", numPoses: 1 });
+    live.model = await make("GPU").catch(() => make("CPU"));
+  } catch (err) {
+    live.failed = err.message;
+    $("camFrame").textContent = `实时骨架不可用（${err.message}），改用画面变化来开始和停止录制。`;
+    return;
+  }
+  const overlay = $("camOverlay"), g = overlay.getContext("2d");
+  const inside = p => p && p.x >= 0 && p.x <= 1 && p.y >= 0 && p.y <= 1;
+  const step = (now) => {
+    if (cam.videoWidth) {
+      if (overlay.width !== cam.videoWidth) { overlay.width = cam.videoWidth; overlay.height = cam.videoHeight; }
+      const res = live.model.detectForVideo(cam, now);
+      const lm = res.landmarks && res.landmarks[0];
+      g.clearRect(0, 0, overlay.width, overlay.height);
+      live.person = !!lm;
+      live.complete = !!lm && FRONT_NEEDED.every(i => inside(lm[i]));
+      if (live.person) live.lastSeen = now;
+      if (live.complete) live.lastComplete = now;
+      let msg = "未检测到人";
+      if (lm) {
+        const color = live.complete ? "#1a7f37" : "#c0392b";
+        g.lineWidth = Math.max(2, overlay.width / 300); g.strokeStyle = color; g.fillStyle = color;
+        for (const [a, b] of LIVE_EDGES) {
+          g.beginPath(); g.moveTo(lm[a].x * overlay.width, lm[a].y * overlay.height);
+          g.lineTo(lm[b].x * overlay.width, lm[b].y * overlay.height); g.stroke();
+        }
+        for (const i of FRONT_NEEDED) {
+          g.beginPath(); g.arc(lm[i].x * overlay.width, lm[i].y * overlay.height, overlay.width / 160, 0, 7); g.fill();
+        }
+        const feet = inside(lm[27]) && inside(lm[28]), head = inside(lm[0]);
+        msg = live.complete ? (head ? "✓ 全身在画面里" : "✓ 躯干和脚在画面里（头超出没关系）")
+          : !feet ? "✗ 脚超出画面：往后退，或把摄像头放低/朝下一点"
+          : "✗ 肩或髋超出画面：往后退一点";
+      }
+      $("camFrame").textContent = msg;
+      $("camFrame").style.color = live.complete ? "#1a7f37" : "#c0392b";
+    }
+    cam.requestVideoFrameCallback ? cam.requestVideoFrameCallback(step) : requestAnimationFrame(step);
+  };
+  cam.requestVideoFrameCallback ? cam.requestVideoFrameCallback(step) : requestAnimationFrame(step);
+}
+
+function packFrames(frames) {        // PGB1: "PGB1" + per frame uint32 ts_ms, uint32 length, JPEG
+  const total = 4 + frames.reduce((n, f) => n + 8 + f.jpg.byteLength, 0);
+  const buf = new Uint8Array(total), view = new DataView(buf.buffer);
+  buf.set([0x50, 0x47, 0x42, 0x31], 0);
+  let pos = 4;
+  for (const f of frames) {
+    view.setUint32(pos, f.ts, true); view.setUint32(pos + 4, f.jpg.byteLength, true);
+    buf.set(new Uint8Array(f.jpg), pos + 8); pos += 8 + f.jpg.byteLength;
+  }
+  return buf;
+}
+
+// Recording follows the person: it starts when the picture moves and stops when nothing
+// has moved for CAM_IDLE_S (the person left or stopped), or at CAM_MAX_S, the engine's limit.
+const CAM_IDLE_S = 2.0, CAM_MAX_S = 60, CAM_MOTION_PIXELS = 0.004;
+let camStopRequested = false;
+$("camStop").addEventListener("click", () => { camStopRequested = true; });
+
+function motionMeter() {            // fraction of pixels that changed, on a 64x36 grey copy
+  const c = document.createElement("canvas");
+  c.width = 64; c.height = 36;
+  const g = c.getContext("2d", { willReadFrequently: true });
+  let prev = null;
+  return () => {
+    g.drawImage(cam, 0, 0, 64, 36);
+    const px = g.getImageData(0, 0, 64, 36).data;
+    const grey = new Uint8Array(64 * 36);
+    for (let k = 0; k < grey.length; k++) grey[k] = (px[4 * k] + px[4 * k + 1] + px[4 * k + 2]) / 3;
+    let changed = 0;
+    if (prev) for (let k = 0; k < grey.length; k++) if (Math.abs(grey[k] - prev[k]) > 25) changed++;
+    prev = grey;
+    return changed / grey.length;
+  };
+}
+
+$("camRecord").addEventListener("click", async () => {
+  $("camRecord").disabled = true;
+  $("camStop").disabled = false;
+  camStopRequested = false;
+  const canvas = document.createElement("canvas");
+  const scale = Math.min(1, 960 / cam.videoWidth);          // keep frames small enough to upload fast
+  canvas.width = Math.round(cam.videoWidth * scale);
+  canvas.height = Math.round(cam.videoHeight * scale);
+  const ctx = canvas.getContext("2d");
+  const motion = motionMeter();
+  const frames = [], pending = [];
+  let start = null, lastMotion = null;
+  const byPose = !!live.model;          // live skeleton available: follow the person, else follow pixel motion
+  setStatus(byPose ? "等待有人完整进入画面…（保持这个页面在前台）" : "等待有人走进画面…（保持这个页面在前台）");
+  await new Promise(resolve => {
+    const next = () => (cam.requestVideoFrameCallback ? cam.requestVideoFrameCallback(grab) : requestAnimationFrame(grab));
+    const grab = (now) => {
+      const moving = byPose ? live.complete : motion() > CAM_MOTION_PIXELS;
+      if (moving) lastMotion = now;
+      if (start === null) {                                   // armed, waiting for a person / motion
+        if (camStopRequested) return resolve();
+        if (moving) start = now; else return next();
+      }
+      const t = Math.round(now - start);
+      // stop when no usable frame (whole torso and feet) for CAM_IDLE_S: the person left or came too close
+      if (camStopRequested || t >= CAM_MAX_S * 1000 || now - lastMotion >= CAM_IDLE_S * 1000) return resolve();
+      ctx.drawImage(cam, 0, 0, canvas.width, canvas.height);
+      pending.push(new Promise(ok => canvas.toBlob(async b => { frames.push({ ts: t, jpg: await b.arrayBuffer() }); ok(); },
+                                                   "image/jpeg", 0.85)));
+      setStatus(`<span style="color:#c00">● 录制中</span> ${(t / 1000).toFixed(1)} 秒，${frames.length} 帧`
+                + (byPose ? `（看不到完整身体 ${CAM_IDLE_S} 秒自动停止，最长 ${CAM_MAX_S} 秒）`
+                          : `（没人动 ${CAM_IDLE_S} 秒自动停止，最长 ${CAM_MAX_S} 秒）`));
+      next();
+    };
+    next();
+  });
+  $("camStop").disabled = true;
+  await Promise.all(pending);
+  frames.sort((a, b) => a.ts - b.ts);
+  const unique = frames.filter((f, i) => i === 0 || f.ts > frames[i - 1].ts);
+  if (unique.length < 2) {
+    setStatus("没有录到画面。");
+    $("camRecord").disabled = false;
+    return;
+  }
+  const seconds = (unique[unique.length - 1].ts - unique[0].ts) / 1000;
+  const fps = (unique.length - 1) / Math.max(seconds, 0.001);
+  setStatus(`<span class="spinner"></span>录了 ${seconds.toFixed(1)} 秒、${unique.length} 帧（${fps.toFixed(1)} fps），正在分析…`);
+  const q = new URLSearchParams();
+  if ($("heightCm").value) q.set("height_cm", $("heightCm").value);
+  if ($("vfov").value) q.set("camera_vfov_deg", $("vfov").value);
+  try {
+    const res = await fetch("/api/webcam?" + q, { method: "POST", body: packFrames(unique),
+                                                    headers: { "Content-Type": "application/octet-stream" } });
+    const json = await res.json();
+    if (!res.ok) throw new Error(json.error ? `${json.error.message}（${json.error.code}）` : res.statusText);
+    setStatus(json.result.quality.passed ? `分析完成（${seconds.toFixed(1)} 秒，${fps.toFixed(1)} fps）。`
+      : "未通过质量检查（原因见下方），骨架仍会显示。", !json.result.quality.passed);
+    show(json);
+  } catch (err) {
+    setStatus(`分析失败：${err.message}`, true);
+  } finally {
+    $("camRecord").disabled = false;
   }
 });
 

@@ -21,7 +21,7 @@ import numpy as np
 from scipy.signal import butter, filtfilt
 
 from .config import QualityThresholds
-from .pose import FRAME_CHECK_LANDMARKS, X, Y, PoseSequence
+from .pose import FRAME_CHECK_LANDMARKS, FRONT_FRAME_LANDMARKS, X, Y, PoseSequence
 
 SIDE = "side"
 FRONT = "front"
@@ -43,12 +43,12 @@ class ViewAssessment:
     segments: list[WalkSegment] = field(default_factory=list)   # front-view walking stretches
 
 
-def in_frame_mask(seq: PoseSequence) -> np.ndarray:
-    """Frames with a pose whose nose, shoulders, hips and ankles are all inside the image."""
+def in_frame_mask(seq: PoseSequence, landmarks=FRAME_CHECK_LANDMARKS) -> np.ndarray:
+    """Frames with a pose whose `landmarks` (default nose, shoulders, hips, ankles) are all inside the image."""
     mask = np.zeros(len(seq.frames), bool)
     for i, f in enumerate(seq.frames):
         if f.landmarks is not None:
-            xy = f.landmarks[list(FRAME_CHECK_LANDMARKS)][:, [X, Y]]
+            xy = f.landmarks[list(landmarks)][:, [X, Y]]
             mask[i] = bool(((xy >= 0) & (xy <= 1)).all())
     return mask
 
@@ -121,7 +121,7 @@ def front_segments(seq: PoseSequence, t: QualityThresholds) -> list[WalkSegment]
     fps = seq.source.fps
     if not fps:
         return []
-    usable = in_frame_mask(seq) & ~turning_mask(seq, t)
+    usable = in_frame_mask(seq, FRONT_FRAME_LANDMARKS) & ~turning_mask(seq, t)
     torso = torso_lengths(seq)
     usable &= torso > 0
     b, a = butter(2, min(t.front_size_filter_hz / (fps / 2), 0.99))

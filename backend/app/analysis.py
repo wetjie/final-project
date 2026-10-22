@@ -28,7 +28,6 @@ from .models import Assessment, GaitAnalysis, GaitMetric, GaitStride, GaitVideo,
 log = logging.getLogger(__name__)
 MAX_ATTEMPTS = 3
 ALLOWED_VIDEO_SUFFIXES = {".mp4", ".mov", ".avi", ".webm", ".mkv"}
-NO_RULES_REASON = "assessment rules are not configured yet (Milestone 8); measurements only"
 
 _queue: "queue.Queue[str]" = queue.Queue()
 _worker: threading.Thread | None = None
@@ -173,8 +172,6 @@ def process(app: Flask, session_id: str) -> None:
 
 def store_result(session: MonitoringSession, result, info: dict) -> None:
     load_engine()
-    from gait_engine.schemas import AssessmentMethod, AssessmentOutcome, AssessmentResult
-
     q = result.quality
     analysis = GaitAnalysis(
         session=session, schema_version=result.schema_version, quality_passed=q.passed, view=q.view,
@@ -191,12 +188,10 @@ def store_result(session: MonitoringSession, result, info: dict) -> None:
     for st in getattr(result, "strides", ()):
         analysis.strides.append(GaitStride(side=st.side, start_s=st.start_s, duration_s=st.duration_s,
                                            stance_pct=st.stance_pct))
-    if q.passed:
-        reasons = (NO_RULES_REASON,)
-    else:
-        reasons = ("recording failed quality checks: " + ", ".join(i.code for i in q.issues),)
-    a = AssessmentResult(AssessmentMethod.EXPERIMENTAL_RULES, AssessmentOutcome.NOT_ASSESSED, reasons)
+    from .assessment import assess
+    a = assess(result, current_app.config.get("GAIT_MODEL_PATH"))
     analysis.assessment = Assessment(method=a.method.value, outcome=a.outcome.value, reasons=list(a.reasons),
+                                     model_version=a.model_version, model_score=a.model_score,
                                      disclaimer=a.disclaimer)
     v = session.video
     if v is not None:

@@ -56,8 +56,30 @@ static volatile int previewViewers = 0;
 static uint32_t lastHeartbeat = 0;
 static uint32_t lastUploadDone = 0;
 static uint32_t lastWifiAttempt = 0;
+static uint32_t lastRadioMs = 0;      // last time this board transmitted (PIR interference)
+static uint32_t ignoredPir = 0;
 static int lastBurstFrames = 0;
 static float lastBurstFps = 0;
+static bool cameraOk = false;
+
+// ================= Status light =================
+enum Light { OFF, RECORDING, UPLOADING, DONE, WHITE };
+
+static void light(Light l) {
+  uint8_t b = STATUS_BRIGHTNESS;
+#if STATUS_RGB_PIN >= 0
+  switch (l) {
+    case RECORDING: neopixelWrite(STATUS_RGB_PIN, b, 0, 0); break;
+    case UPLOADING: neopixelWrite(STATUS_RGB_PIN, 0, 0, b); break;
+    case DONE:      neopixelWrite(STATUS_RGB_PIN, 0, b, 0); break;
+    case WHITE:     neopixelWrite(STATUS_RGB_PIN, b, b, b); break;
+    default:        neopixelWrite(STATUS_RGB_PIN, 0, 0, 0); break;
+  }
+#endif
+#if STATUS_LED_PIN >= 0
+  digitalWrite(STATUS_LED_PIN, l == OFF ? LOW : HIGH);
+#endif
+}
 
 // ================= Camera =================
 static bool initCamera() {
@@ -130,8 +152,11 @@ static void connectWifi(uint32_t timeoutMs) {
     delay(250);
     Serial.print(".");
   }
+  lastRadioMs = millis();
   if (WiFi.status() == WL_CONNECTED) {
-    Serial.printf("\n[wifi] connected, IP %s, RSSI %d dBm\n", WiFi.localIP().toString().c_str(), WiFi.RSSI());
+    WiFi.setTxPower(WIFI_TX_POWER);
+    Serial.printf("\n[wifi] connected, IP %s, RSSI %d dBm, tx power %.1f dBm\n", WiFi.localIP().toString().c_str(),
+                  WiFi.RSSI(), WiFi.getTxPower() / 4.0f);
   } else {
     Serial.println("\n[wifi] not connected; will retry");
   }
@@ -151,6 +176,7 @@ static int postWithRetry(const String& path, const char* contentType, const uint
         http.addHeader("X-Device-Key", DEVICE_KEY);
         http.addHeader("Content-Type", contentType);
         code = http.POST(const_cast<uint8_t*>(body), len);
+        lastRadioMs = millis();
         if (response != nullptr) *response = code > 0 ? http.getString() : String();
         http.end();
         if (code >= 200 && code < 300) return code;
@@ -160,6 +186,7 @@ static int postWithRetry(const String& path, const char* contentType, const uint
         }
       }
     }
+    lastRadioMs = millis();
     Serial.printf("[http] %s attempt %d failed (%d)\n", path.c_str(), attempt, code);
     delay(1000UL << (attempt - 1));  // 1 s, 2 s, 4 s
   }
@@ -197,17 +224,26 @@ static void sendHeartbeat() {
 
 // ================= Burst capture =================
 static int captureBurst() {
+  if (!cameraOk) {
+    Serial.println("[burst] skipped: camera not initialised (see [camera] at boot)");
+    return 0;
+  }
   capturing = true;
   size_t used = 0;
   int n = 0;
+  int grabFailures = 0;
   uint32_t start = millis();
   uint32_t lastPirHigh = start;
   while (true) {
     uint32_t now = millis();
     if (digitalRead(PIR_PIN) == HIGH) lastPirHigh = now;
-    if (now - start >= BURST_MAX_MS || now - lastPirHigh >= BURST_TAIL_MS || n >= BURST_MAX_FRAMES) break;
+    if (now - start >= BURST_MAX_MS || n >= BURST_MAX_FRAMES) break;
+    if (now - start >= BURST_MIN_MS && now - lastPirHigh >= BURST_TAIL_MS) break;
     camera_fb_t* fb = esp_camera_fb_get();
-    if (!fb) continue;
+    if (!fb) {
+      grabFailures++;
+      continue;
+    }
     if (used + fb->len > BURST_BUFFER_BYTES) {  // buffer full: stop, keep what we have
       esp_camera_fb_return(fb);
       Serial.println("[burst] buffer full");
@@ -223,8 +259,22 @@ static int captureBurst() {
   float span = n > 1 ? (frameRefs[n - 1].ts_ms - frameRefs[0].ts_ms) / 1000.0f : 0;
   lastBurstFrames = n;
   lastBurstFps = span > 0 ? (n - 1) / span : 0;
-  Serial.printf("[burst] %d frames, %.1f s, %.2f fps measured, %u KB\n", n, span, lastBurstFps, (unsigned)(used / 1024));
+  Serial.printf("[burst] %d frames, %.1f s, %.2f fps measured, %u KB (%.1f s elapsed, %d grab failures)\n", n, span,
+                lastBurstFps, (unsigned)(used / 1024), (millis() - start) / 1000.0f, grabFailures);
   return n;
+}
+
+// How many frames from `first` fit in one chunk (at most CHUNK_FRAMES, at least 1 if it fits at all).
+static int framesThatFit(int first, int n) {
+  size_t need = 4;
+  int count = 0;
+  while (first + count < n && count < CHUNK_FRAMES) {
+    size_t add = 8 + frameRefs[first + count].len;
+    if (need + add > chunkBufSize) break;
+    need += add;
+    count++;
+  }
+  return count;
 }
 
 // Builds one PGB1 chunk: "PGB1" then per frame uint32-LE timestamp, uint32-LE length, JPEG bytes.
@@ -252,9 +302,9 @@ static bool uploadBurst(int n) {
     return false;
   }
   int index = 0;
-  for (int first = 0; first < n; first += CHUNK_FRAMES, index++) {
-    int count = min(CHUNK_FRAMES, n - first);
-    size_t len = buildChunk(first, count);
+  for (int first = 0; first < n; index++) {
+    int count = framesThatFit(first, n);
+    size_t len = count > 0 ? buildChunk(first, count) : 0;
     if (len == 0) {
       Serial.println("[upload] chunk too large for buffer");
       return false;
@@ -266,6 +316,7 @@ static bool uploadBurst(int n) {
       Serial.printf("[upload] chunk %d failed (%d)\n", index, code);
       return false;
     }
+    first += count;
   }
   code = postJson("/api/v1/device/sessions/" + sid + "/finish", "{\"frames\":" + String(n) + "}", &resp);
   Serial.printf("[upload] session %s finished (%d)\n", sid.c_str(), code);
@@ -318,21 +369,33 @@ static void startPreview() {
 void setup() {
   Serial.begin(115200);
   delay(500);
+#if STATUS_LED_PIN >= 0
+  pinMode(STATUS_LED_PIN, OUTPUT);
+#endif
+  for (int i = 0; i < 3; i++) {   // boot check: 3 white flashes
+    light(WHITE);
+    delay(150);
+    light(OFF);
+    delay(150);
+  }
   Serial.printf("\n--- Papa Go camera %s ---\n", FIRMWARE_VERSION);
   pinMode(PIR_PIN, INPUT);
 
   if (!psramFound()) {
     Serial.println("[fatal] PSRAM not found; bursts need PSRAM");
   }
+  Serial.printf("[psram] %u KB total, %u KB free\n", (unsigned)(ESP.getPsramSize() / 1024),
+                (unsigned)(ESP.getFreePsram() / 1024));
+  // camera first: its frame buffers live in PSRAM too
+  cameraOk = initCamera();
   burstBuf = (uint8_t*)ps_malloc(BURST_BUFFER_BYTES);
   frameRefs = (FrameRef*)ps_malloc(sizeof(FrameRef) * BURST_MAX_FRAMES);
-  chunkBufSize = 4 + CHUNK_FRAMES * (8 + 200 * 1024);  // room for 20 frames up to 200 KB each
+  chunkBufSize = CHUNK_BUFFER_BYTES;           // chunks are packed by size (framesThatFit)
   chunkBuf = (uint8_t*)ps_malloc(chunkBufSize);
   if (!burstBuf || !frameRefs || !chunkBuf) {
     Serial.println("[fatal] could not allocate burst buffers in PSRAM");
   }
-
-  initCamera();
+  Serial.printf("[psram] after buffers: %u KB free\n", (unsigned)(ESP.getFreePsram() / 1024));
   connectWifi(WIFI_CONNECT_TIMEOUT_MS);
 #if ENABLE_PREVIEW
   startPreview();
@@ -354,16 +417,40 @@ void loop() {
 
   bool ready = burstBuf && frameRefs && chunkBuf && previewViewers == 0 &&
                (lastUploadDone == 0 || now - lastUploadDone >= COOLDOWN_MS);
-  if (ready && digitalRead(PIR_PIN) == HIGH) {
+  // A trigger counts only if the PIR's latest rise was not just after this board
+  // transmitted (radio interference); it then stays valid while the PIR is HIGH,
+  // so a person still in view when the cooldown ends is recorded.
+  static int lastPir = LOW;
+  static bool validRise = false;
+  int pir = digitalRead(PIR_PIN);
+  if (pir == HIGH && lastPir == LOW) {
+    validRise = now - lastRadioMs >= PIR_IGNORE_AFTER_TX_MS;
+    if (!validRise) {
+      ignoredPir++;
+      Serial.printf("[pir] ignored: %lu ms after a transmission (%lu so far)\n",
+                    (unsigned long)(now - lastRadioMs), (unsigned long)ignoredPir);
+    }
+  }
+  if (pir == LOW) validRise = false;
+  lastPir = pir;
+  if (ready && pir == HIGH && validRise) {
+    validRise = false;                       // the next burst needs a new rise
     uint32_t t = millis();
     while (digitalRead(PIR_PIN) == HIGH && millis() - t < PIR_CONFIRM_MS) delay(10);
     if (millis() - t >= PIR_CONFIRM_MS) {
       Serial.println("[pir] motion confirmed, recording");
+      light(RECORDING);
       int n = captureBurst();
       if (n >= 2) {
+        light(UPLOADING);
         bool ok = uploadBurst(n);
         Serial.println(ok ? "[upload] done" : "[upload] failed; burst discarded");
+        if (ok) {
+          light(DONE);
+          delay(600);
+        }
       }
+      light(OFF);
       lastUploadDone = millis();
       sendHeartbeat();  // report the measured frame rate straight away
       lastHeartbeat = millis();

@@ -37,6 +37,9 @@ LANDMARK_NAMES = (
 LEG_LANDMARKS = tuple(range(23, 33))
 # Nose, shoulders, hips, ankles: all must be inside the image for a whole-body view.
 FRAME_CHECK_LANDMARKS = (0, 11, 12, 23, 24, 27, 28)
+# Front view: the head is not needed (torso scale + feet), and walking towards the camera
+# it leaves the top of the picture first, while the feet are still in view.
+FRONT_FRAME_LANDMARKS = (11, 12, 23, 24, 27, 28)
 
 X, Y, Z, VIS = range(4)
 

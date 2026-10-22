@@ -87,3 +87,75 @@ class ViewerTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DeviceRecordingTests(unittest.TestCase):
+    def setUp(self):
+        self.client = viewer.app.test_client()
+
+    def test_latest_device_burst_is_replayed(self):
+        import struct
+        import cv2
+        import numpy as np
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp) / "abc123_burst"
+            folder.mkdir()
+            jpg = cv2.imencode(".jpg", np.full((240, 320, 3), 8, np.uint8))[1].tobytes()
+            body = b"PGB1" + b"".join(struct.pack("<II", k * 100, len(jpg)) + jpg for k in range(30))
+            chunk = folder / "chunk_00000.pgb"
+            chunk.write_bytes(body)
+            old = viewer.DEVICE_UPLOADS
+            viewer.DEVICE_UPLOADS = Path(tmp)
+            # a burst still being uploaded (just written) is not shown yet
+            self.assertEqual(self.client.get("/api/device/latest").status_code, 404)
+            import os, time
+            past = time.time() - 10
+            os.utime(chunk, (past, past))
+            viewer.DEVICE_UPLOADS = Path(tmp)
+            try:
+                r = self.client.get("/api/device/latest")
+                self.assertEqual(r.status_code, 200, r.get_json())
+                d = r.get_json()
+                self.assertTrue(d["new"])
+                self.assertEqual(d["device"]["frames"], 30)
+                self.assertAlmostEqual(d["device"]["fps"], 10.0, places=1)
+                self.assertEqual(d["result"]["origin"], "device")
+                self.assertTrue(d["video_url"].endswith(".webm"))
+                self.assertEqual(self.client.get(d["video_url"]).status_code, 200)
+                again = self.client.get("/api/device/latest?after=" + d["id"]).get_json()
+                self.assertFalse(again["new"])
+            finally:
+                viewer.DEVICE_UPLOADS = old
+
+    def test_no_device_recording(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            old = viewer.DEVICE_UPLOADS
+            viewer.DEVICE_UPLOADS = Path(tmp) / "missing"
+            try:
+                r = self.client.get("/api/device/latest")
+                self.assertEqual(r.status_code, 404)
+                self.assertEqual(r.get_json()["error"]["code"], "no_device_recording")
+            finally:
+                viewer.DEVICE_UPLOADS = old
+
+
+class WebcamTests(unittest.TestCase):
+    def setUp(self):
+        self.client = viewer.app.test_client()
+
+    def test_browser_frames_are_analysed(self):
+        import struct
+        jpg = cv2.imencode(".jpg", np.full((240, 320, 3), 8, np.uint8))[1].tobytes()
+        body = b"PGB1" + b"".join(struct.pack("<II", 5000 + k * 33, len(jpg)) + jpg for k in range(60))
+        r = self.client.post("/api/webcam", data=body, content_type="application/octet-stream")
+        self.assertEqual(r.status_code, 200, r.get_json())
+        d = r.get_json()
+        self.assertEqual(d["device"]["frames"], 60)
+        self.assertAlmostEqual(d["device"]["fps"], 30.3, delta=0.2)
+        self.assertEqual(d["result"]["origin"], "local_video")
+        self.assertEqual(d["pose"]["frames"][0]["t"], 0.0)          # times start at 0
+
+    def test_bad_body_is_rejected(self):
+        r = self.client.post("/api/webcam", data=b"nope", content_type="application/octet-stream")
+        self.assertEqual(r.status_code, 400)
+        self.assertEqual(r.get_json()["error"]["code"], "bad_frames")

@@ -1,0 +1,158 @@
+{
+ "params": {
+  "max_depth": null,
+  "min_samples_leaf": 3
+ },
+ "threshold": 0.3646049519710919,
+ "cv": {
+  "auc": 0.9425837320574163,
+  "sensitivity": 0.9210526315789473,
+  "specificity": 0.9636363636363636,
+  "balanced_accuracy": 0.9423444976076555,
+  "confusion": {
+   "tp": 35,
+   "fn": 3,
+   "tn": 106,
+   "fp": 4
+  }
+ },
+ "test": {
+  "auc": 0.95,
+  "sensitivity": 0.9,
+  "specificity": 0.9285714285714286,
+  "balanced_accuracy": 0.9142857142857144,
+  "confusion": {
+   "tp": 9,
+   "fn": 1,
+   "tn": 26,
+   "fp": 2
+  }
+ },
+ "test_ci95": {
+  "auc": [
+   0.833,
+   1.0
+  ],
+  "sensitivity": [
+   0.667,
+   1.0
+  ],
+  "specificity": [
+   0.815,
+   1.0
+  ],
+  "balanced_accuracy": [
+   0.786,
+   1.0
+  ]
+ },
+ "age_matched": {
+  "rule": "able-bodied aged >= 50 + all stroke in the test set",
+  "n": 27,
+  "auc": 0.9529411764705882,
+  "sensitivity": 0.9,
+  "specificity": 0.8823529411764706,
+  "balanced_accuracy": 0.8911764705882352,
+  "confusion": {
+   "tp": 9,
+   "fn": 1,
+   "tn": 15,
+   "fp": 2
+  }
+ },
+ "camera_noise_front": {
+  "errors_used": {
+   "cadence": {
+    "n": 70,
+    "mean_abs": 4.0366
+   },
+   "stride_time": {
+    "n": 70,
+    "mean_abs": 0.0375
+   },
+   "step_time": {
+    "n": 70,
+    "mean_abs": 0.0229
+   },
+   "stance_pct_high": {
+    "n": 67,
+    "mean_abs": 6.1676
+   },
+   "stance_pct_low": {
+    "n": 67,
+    "mean_abs": 8.6728
+   },
+   "swing_time_symmetry_ratio": {
+    "n": 30,
+    "mean_abs": 0.1229
+   },
+   "stance_time_symmetry_ratio": {
+    "n": 30,
+    "mean_abs": 0.0874
+   },
+   "stride_time_variability": {
+    "n": 34,
+    "mean_abs": 2.703
+   }
+  },
+  "runs": 200,
+  "auc": 0.931,
+  "sensitivity": 0.89,
+  "specificity": 0.798,
+  "balanced_accuracy": 0.844,
+  "balanced_accuracy_5th_percentile": 0.775
+ },
+ "camera_noise_side": {
+  "errors_used": {
+   "cadence": {
+    "n": 78,
+    "mean_abs": 2.5684
+   },
+   "stride_time": {
+    "n": 78,
+    "mean_abs": 0.0238
+   },
+   "step_time": {
+    "n": 78,
+    "mean_abs": 0.0153
+   },
+   "stance_pct_high": {
+    "n": 71,
+    "mean_abs": 3.4504
+   },
+   "stance_pct_low": {
+    "n": 71,
+    "mean_abs": 4.7424
+   },
+   "swing_time_symmetry_ratio": {
+    "n": 44,
+    "mean_abs": 0.0469
+   },
+   "stance_time_symmetry_ratio": {
+    "n": 44,
+    "mean_abs": 0.0677
+   },
+   "stride_time_variability": {
+    "n": 75,
+    "mean_abs": 3.191
+   }
+  },
+  "runs": 200,
+  "auc": 0.934,
+  "sensitivity": 0.9,
+  "specificity": 0.867,
+  "balanced_accuracy": 0.884,
+  "balanced_accuracy_5th_percentile": 0.843
+ },
+ "permutation_importance": {
+  "cadence": 0.025,
+  "stride_time": 0.024,
+  "step_time": 0.024,
+  "stance_pct_high": 0.01,
+  "stance_pct_low": 0.006,
+  "swing_time_symmetry_ratio": 0.0,
+  "stance_time_symmetry_ratio": 0.0,
+  "stride_time_variability": 0.0
+ },
+ "passes": true
+}

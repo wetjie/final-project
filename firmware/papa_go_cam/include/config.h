@@ -2,7 +2,7 @@
 // the installed camera yet); change them here, not in main.cpp.
 #pragma once
 
-#define FIRMWARE_VERSION      "0.7.1"
+#define FIRMWARE_VERSION      "0.7.2"
 
 // ---- PIR (HC-SR501) ----
 #define PIR_PIN               1        // as in the owner's original wiring
@@ -22,6 +22,15 @@
 #define CHUNK_FRAMES          20       // frames per POST (server allows up to 60)
 #define HTTP_TIMEOUT_MS       15000
 #define HTTP_RETRIES          3        // per request, with 1 s / 2 s / 4 s back-off
+
+// ---- Status light (so you can see when it records) ----
+// ESP32-S3-CAM boards (Freenove pin map) usually have an RGB LED on GPIO 48 and
+// some a plain LED on GPIO 2; neither pin is used by the camera. -1 = not fitted.
+// Colours: red = recording, blue = uploading, green flash = uploaded,
+// 3 white flashes at boot (to check the LED works).
+#define STATUS_RGB_PIN        48
+#define STATUS_LED_PIN        2
+#define STATUS_BRIGHTNESS     40       // 0-255, the RGB LED is very bright
 
 // ---- Status ----
 #define HEARTBEAT_MS          60000    // server marks the device offline after 180 s without contact

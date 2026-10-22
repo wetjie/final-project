@@ -60,6 +60,25 @@ static int lastBurstFrames = 0;
 static float lastBurstFps = 0;
 static bool cameraOk = false;
 
+// ================= Status light =================
+enum Light { OFF, RECORDING, UPLOADING, DONE, WHITE };
+
+static void light(Light l) {
+  uint8_t b = STATUS_BRIGHTNESS;
+#if STATUS_RGB_PIN >= 0
+  switch (l) {
+    case RECORDING: neopixelWrite(STATUS_RGB_PIN, b, 0, 0); break;
+    case UPLOADING: neopixelWrite(STATUS_RGB_PIN, 0, 0, b); break;
+    case DONE:      neopixelWrite(STATUS_RGB_PIN, 0, b, 0); break;
+    case WHITE:     neopixelWrite(STATUS_RGB_PIN, b, b, b); break;
+    default:        neopixelWrite(STATUS_RGB_PIN, 0, 0, 0); break;
+  }
+#endif
+#if STATUS_LED_PIN >= 0
+  digitalWrite(STATUS_LED_PIN, l == OFF ? LOW : HIGH);
+#endif
+}
+
 // ================= Camera =================
 static bool initCamera() {
   camera_config_t config;
@@ -342,6 +361,15 @@ static void startPreview() {
 void setup() {
   Serial.begin(115200);
   delay(500);
+#if STATUS_LED_PIN >= 0
+  pinMode(STATUS_LED_PIN, OUTPUT);
+#endif
+  for (int i = 0; i < 3; i++) {   // boot check: 3 white flashes
+    light(WHITE);
+    delay(150);
+    light(OFF);
+    delay(150);
+  }
   Serial.printf("\n--- Papa Go camera %s ---\n", FIRMWARE_VERSION);
   pinMode(PIR_PIN, INPUT);
 
@@ -386,11 +414,18 @@ void loop() {
     while (digitalRead(PIR_PIN) == HIGH && millis() - t < PIR_CONFIRM_MS) delay(10);
     if (millis() - t >= PIR_CONFIRM_MS) {
       Serial.println("[pir] motion confirmed, recording");
+      light(RECORDING);
       int n = captureBurst();
       if (n >= 2) {
+        light(UPLOADING);
         bool ok = uploadBurst(n);
         Serial.println(ok ? "[upload] done" : "[upload] failed; burst discarded");
+        if (ok) {
+          light(DONE);
+          delay(600);
+        }
       }
+      light(OFF);
       lastUploadDone = millis();
       sendHeartbeat();  // report the measured frame rate straight away
       lastHeartbeat = millis();

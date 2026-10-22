@@ -2,7 +2,7 @@
 // the installed camera yet); change them here, not in main.cpp.
 #pragma once
 
-#define FIRMWARE_VERSION      "0.7.0"
+#define FIRMWARE_VERSION      "0.7.1"
 
 // ---- PIR (HC-SR501) ----
 #define PIR_PIN               1        // as in the owner's original wiring
@@ -12,7 +12,8 @@
 // ---- Burst capture ----
 #define BURST_MAX_MS          10000    // longest burst
 #define BURST_TAIL_MS         1500     // keep recording this long after the PIR goes LOW
-#define BURST_BUFFER_BYTES    (4 * 1024 * 1024)   // PSRAM for one burst (~100-150 VGA frames)
+#define BURST_BUFFER_BYTES    (3 * 1024 * 1024)   // PSRAM for one burst (~100-150 VGA frames)
+#define CHUNK_BUFFER_BYTES    (1024 * 1024)       // one upload chunk; frames are packed to fit
 #define BURST_MAX_FRAMES      600      // index size; the server accepts up to 1800 per session
 #define CAMERA_FRAME_SIZE     FRAMESIZE_VGA       // 640x480, as in the original sketch
 #define CAMERA_JPEG_QUALITY   16       // 0-63, lower = better quality and bigger frames

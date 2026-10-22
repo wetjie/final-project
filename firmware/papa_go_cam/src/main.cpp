@@ -58,6 +58,7 @@ static uint32_t lastUploadDone = 0;
 static uint32_t lastWifiAttempt = 0;
 static int lastBurstFrames = 0;
 static float lastBurstFps = 0;
+static bool cameraOk = false;
 
 // ================= Camera =================
 static bool initCamera() {
@@ -197,9 +198,14 @@ static void sendHeartbeat() {
 
 // ================= Burst capture =================
 static int captureBurst() {
+  if (!cameraOk) {
+    Serial.println("[burst] skipped: camera not initialised (see [camera] at boot)");
+    return 0;
+  }
   capturing = true;
   size_t used = 0;
   int n = 0;
+  int grabFailures = 0;
   uint32_t start = millis();
   uint32_t lastPirHigh = start;
   while (true) {
@@ -207,7 +213,10 @@ static int captureBurst() {
     if (digitalRead(PIR_PIN) == HIGH) lastPirHigh = now;
     if (now - start >= BURST_MAX_MS || now - lastPirHigh >= BURST_TAIL_MS || n >= BURST_MAX_FRAMES) break;
     camera_fb_t* fb = esp_camera_fb_get();
-    if (!fb) continue;
+    if (!fb) {
+      grabFailures++;
+      continue;
+    }
     if (used + fb->len > BURST_BUFFER_BYTES) {  // buffer full: stop, keep what we have
       esp_camera_fb_return(fb);
       Serial.println("[burst] buffer full");
@@ -223,8 +232,22 @@ static int captureBurst() {
   float span = n > 1 ? (frameRefs[n - 1].ts_ms - frameRefs[0].ts_ms) / 1000.0f : 0;
   lastBurstFrames = n;
   lastBurstFps = span > 0 ? (n - 1) / span : 0;
-  Serial.printf("[burst] %d frames, %.1f s, %.2f fps measured, %u KB\n", n, span, lastBurstFps, (unsigned)(used / 1024));
+  Serial.printf("[burst] %d frames, %.1f s, %.2f fps measured, %u KB (%.1f s elapsed, %d grab failures)\n", n, span,
+                lastBurstFps, (unsigned)(used / 1024), (millis() - start) / 1000.0f, grabFailures);
   return n;
+}
+
+// How many frames from `first` fit in one chunk (at most CHUNK_FRAMES, at least 1 if it fits at all).
+static int framesThatFit(int first, int n) {
+  size_t need = 4;
+  int count = 0;
+  while (first + count < n && count < CHUNK_FRAMES) {
+    size_t add = 8 + frameRefs[first + count].len;
+    if (need + add > chunkBufSize) break;
+    need += add;
+    count++;
+  }
+  return count;
 }
 
 // Builds one PGB1 chunk: "PGB1" then per frame uint32-LE timestamp, uint32-LE length, JPEG bytes.
@@ -252,9 +275,9 @@ static bool uploadBurst(int n) {
     return false;
   }
   int index = 0;
-  for (int first = 0; first < n; first += CHUNK_FRAMES, index++) {
-    int count = min(CHUNK_FRAMES, n - first);
-    size_t len = buildChunk(first, count);
+  for (int first = 0; first < n; index++) {
+    int count = framesThatFit(first, n);
+    size_t len = count > 0 ? buildChunk(first, count) : 0;
     if (len == 0) {
       Serial.println("[upload] chunk too large for buffer");
       return false;
@@ -266,6 +289,7 @@ static bool uploadBurst(int n) {
       Serial.printf("[upload] chunk %d failed (%d)\n", index, code);
       return false;
     }
+    first += count;
   }
   code = postJson("/api/v1/device/sessions/" + sid + "/finish", "{\"frames\":" + String(n) + "}", &resp);
   Serial.printf("[upload] session %s finished (%d)\n", sid.c_str(), code);
@@ -324,15 +348,18 @@ void setup() {
   if (!psramFound()) {
     Serial.println("[fatal] PSRAM not found; bursts need PSRAM");
   }
+  Serial.printf("[psram] %u KB total, %u KB free\n", (unsigned)(ESP.getPsramSize() / 1024),
+                (unsigned)(ESP.getFreePsram() / 1024));
+  // camera first: its frame buffers live in PSRAM too
+  cameraOk = initCamera();
   burstBuf = (uint8_t*)ps_malloc(BURST_BUFFER_BYTES);
   frameRefs = (FrameRef*)ps_malloc(sizeof(FrameRef) * BURST_MAX_FRAMES);
-  chunkBufSize = 4 + CHUNK_FRAMES * (8 + 200 * 1024);  // room for 20 frames up to 200 KB each
+  chunkBufSize = CHUNK_BUFFER_BYTES;           // chunks are packed by size (framesThatFit)
   chunkBuf = (uint8_t*)ps_malloc(chunkBufSize);
   if (!burstBuf || !frameRefs || !chunkBuf) {
     Serial.println("[fatal] could not allocate burst buffers in PSRAM");
   }
-
-  initCamera();
+  Serial.printf("[psram] after buffers: %u KB free\n", (unsigned)(ESP.getFreePsram() / 1024));
   connectWifi(WIFI_CONNECT_TIMEOUT_MS);
 #if ENABLE_PREVIEW
   startPreview();

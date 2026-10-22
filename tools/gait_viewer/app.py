@@ -160,11 +160,23 @@ def _burst_frames(folder: Path) -> list[tuple[int, bytes]]:
     return frames
 
 
+SETTLE_S = 5.0   # a burst still being uploaded changes; wait until it has been quiet this long
+
+
 def _latest_burst() -> Path | None:
+    """Newest burst whose upload has finished (no chunk written for SETTLE_S seconds)."""
+    import time
     if not DEVICE_UPLOADS.is_dir():
         return None
-    bursts = [d for d in DEVICE_UPLOADS.glob("*_burst") if d.is_dir() and any(d.glob("*.pgb"))]
-    return max(bursts, key=lambda d: max(c.stat().st_mtime for c in d.glob("*.pgb")), default=None)
+    now = time.time()
+    bursts = []
+    for d in DEVICE_UPLOADS.glob("*_burst"):
+        chunks = list(d.glob("*.pgb")) if d.is_dir() else []
+        if chunks:
+            last = max(c.stat().st_mtime for c in chunks)
+            if now - last >= SETTLE_S:
+                bursts.append((last, d))
+    return max(bursts)[1] if bursts else None
 
 
 @app.get("/api/device/latest")
@@ -176,14 +188,15 @@ def device_latest():
         return _error("no_device_recording",
                       f"No device recording in {DEVICE_UPLOADS}. Start the backend with FRAME_RETENTION_HOURS=24 "
                       "so it keeps the frames, then walk past the camera.", 404)
-    video_id = burst.name.removesuffix("_burst")
+    session_id = burst.name.removesuffix("_burst")
+    frames = _burst_frames(burst)
+    video_id = f"{session_id}_{len(frames)}"           # changes if more chunks arrive
     if request.args.get("after") == video_id:
         return jsonify({"new": False, "id": video_id})
     try:
         subject = _subject(request.args.get("height_cm", ""), request.args.get("camera_vfov_deg", ""))
     except ValueError as exc:
         return _error("invalid_subject", str(exc), 400)
-    frames = _burst_frames(burst)
     if len(frames) < 2:
         return _error("too_few_frames", "The latest recording has fewer than 2 frames.", 422)
     # re-encode for the browser at the mean frame rate (WebM / VP8)

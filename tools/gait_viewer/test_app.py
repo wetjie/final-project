@@ -102,8 +102,15 @@ class DeviceRecordingTests(unittest.TestCase):
             folder.mkdir()
             jpg = cv2.imencode(".jpg", np.full((240, 320, 3), 8, np.uint8))[1].tobytes()
             body = b"PGB1" + b"".join(struct.pack("<II", k * 100, len(jpg)) + jpg for k in range(30))
-            (folder / "chunk_00000.pgb").write_bytes(body)
+            chunk = folder / "chunk_00000.pgb"
+            chunk.write_bytes(body)
             old = viewer.DEVICE_UPLOADS
+            viewer.DEVICE_UPLOADS = Path(tmp)
+            # a burst still being uploaded (just written) is not shown yet
+            self.assertEqual(self.client.get("/api/device/latest").status_code, 404)
+            import os, time
+            past = time.time() - 10
+            os.utime(chunk, (past, past))
             viewer.DEVICE_UPLOADS = Path(tmp)
             try:
                 r = self.client.get("/api/device/latest")
@@ -115,7 +122,7 @@ class DeviceRecordingTests(unittest.TestCase):
                 self.assertEqual(d["result"]["origin"], "device")
                 self.assertTrue(d["video_url"].endswith(".webm"))
                 self.assertEqual(self.client.get(d["video_url"]).status_code, 200)
-                again = self.client.get("/api/device/latest?after=abc123").get_json()
+                again = self.client.get("/api/device/latest?after=" + d["id"]).get_json()
                 self.assertFalse(again["new"])
             finally:
                 viewer.DEVICE_UPLOADS = old

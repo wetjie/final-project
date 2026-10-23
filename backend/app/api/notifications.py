@@ -1,4 +1,4 @@
-"""Notifications for the signed-in family member (created by the alert logic in Milestone 8)."""
+"""Notifications for the signed-in family member (created by the alert rules, Milestone 8)."""
 from __future__ import annotations
 
 from flask import g
@@ -33,3 +33,12 @@ def mark_read(notification_id):
     n.is_read = True
     db.session.commit()
     return ok(n.to_dict())
+
+
+@api_v1.post("/notifications/read-all")
+@require_auth
+def mark_all_read():
+    count = Notification.query.filter_by(family_member_id=g.family_member.id, is_read=False) \
+        .update({"is_read": True})
+    db.session.commit()
+    return ok({"marked_read": count})

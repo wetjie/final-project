@@ -104,9 +104,25 @@ def load_config(instance_path: str | os.PathLike, overrides: dict | None = None)
         "DEVICE_SESSION_TIMEOUT_MIN": _int("DEVICE_SESSION_TIMEOUT_MIN", 10, minimum=1),
         # thread = background worker (uploads return 202); sync = analyse inside the request
         "ANALYSIS_MODE": os.environ.get("ANALYSIS_MODE", "thread").strip().lower(),
+        # Alerts (Milestone 8, docs/m8-protocol.md): design choices, not clinically validated thresholds.
+        "LOCAL_TIMEZONE": os.environ.get("LOCAL_TIMEZONE", "").strip() or "Asia/Kuala_Lumpur",
+        "ALERT_REPEAT_DAYS": _int("ALERT_REPEAT_DAYS", 2, minimum=2),
+        "ALERT_REPEAT_WINDOW_DAYS": _int("ALERT_REPEAT_WINDOW_DAYS", 7, minimum=2),
+        "BASELINE_DAYS": _int("BASELINE_DAYS", 28, minimum=7),
+        "BASELINE_MIN_DAYS": _int("BASELINE_MIN_DAYS", 7, minimum=3),
+        "ALERT_SWEEP_S": _int("ALERT_SWEEP_S", 300, minimum=30),
+        # none = in-app inbox only (no push service is configured yet); log = write pushes to the log (demo)
+        "PUSH_PROVIDER": os.environ.get("PUSH_PROVIDER", "none").strip().lower(),
         "JSON_SORT_KEYS": False,
     }
     config.update(overrides)
     if config["ANALYSIS_MODE"] not in ("thread", "sync"):
         raise ConfigError(f"ANALYSIS_MODE must be 'thread' or 'sync', got {config['ANALYSIS_MODE']!r}")
+    if config["PUSH_PROVIDER"] not in ("none", "log"):
+        raise ConfigError(f"PUSH_PROVIDER must be 'none' or 'log', got {config['PUSH_PROVIDER']!r}")
+    try:
+        from zoneinfo import ZoneInfo
+        ZoneInfo(config["LOCAL_TIMEZONE"])
+    except Exception as exc:
+        raise ConfigError(f"LOCAL_TIMEZONE is not a known time zone: {config['LOCAL_TIMEZONE']!r}") from exc
     return config

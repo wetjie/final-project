@@ -5,11 +5,11 @@
 | 1 | Project structure, dependencies, configuration, README | Done (tests run on Windows) |
 | 2 | Video/frame input, pose estimation, landmark quality checks | Done (merged in PR #1) |
 | 3 | Step detection, cadence and supported gait measurements | In review (no real side-view walk across a fixed camera yet) |
-| 4 | Random Forest training and evaluation on real labelled data | Not started |
+| 4 | Random Forest training and evaluation on real labelled data | Done (v2 deployed; external test 0.86) |
 | 5 | Flask API, authentication, database, persistent records | Done (merged in PR #5) |
 | 6 | Flutter app connected to the backend | Not started |
-| 7 | PIR, ESP32-S3-CAM uploads, device status, mock device | In review (firmware compiled, not yet run on the board) |
-| 8 | Event notifications, deduplication, failure recovery | Not started |
+| 7 | PIR, ESP32-S3-CAM uploads, device status, mock device | Done (ran on the board 22 Oct 2026; about 10–14 fps) |
+| 8 | Event notifications, deduplication, failure recovery | In review (in-app inbox; no push service yet) |
 | 9 | End-to-end tests and fixes | Not started |
 | 10 | Azure deployment configuration and documentation | Not started |
 
@@ -454,3 +454,29 @@ It passes the protocol, so the backend uses it (`random_forest`, `gait_rf_v1`). 
 **Engine**: new `step_time_symmetry_ratio` (schema 6) and sub-frame ankle-distance peaks. GPJATK accuracy is unchanged or slightly better (front test cadence MAE 4.04 → 3.75).
 
 **Tests**: gait engine 121/121, backend 59/59.
+
+## Milestone 8: alerts, personal baseline, notifications (23 Oct 2026)
+
+Rules fixed before implementation in `docs/m8-protocol.md`. They cover FYP objective 3, UC4 and UC6. Every number is a configurable design choice, not a validated threshold.
+
+**Done**
+- **Alert rules** (`backend/app/alerts.py`), run after each analysed walk:
+  - `gait_pattern_flag`: the Random Forest flagged a walk (once per person per local day).
+  - `gait_pattern_flag_repeated`: flags on ≥ 2 days within 7 days (once per window).
+  - `gait_change`: today's pooled cadence is below the person's own baseline by more than 3 SD and by more than the engine's GPJATK error (2.6 steps/min side, 5.5 front). The baseline needs ≥ 7 reliable days in the last 28, kept apart by view and by real vs simulated. Only cadence alerts, because it is the only baseline metric validated against mocap; the others are shown as information.
+  - `device_offline`: once per offline episode. The check waits one offline interval after a server restart, so a restart does not report every camera as offline.
+- **Notifications**: one inbox row per linked family member. `dedup_key` is unique per member, so every check can be repeated safely. `push_status` is separate: `not_configured` (no push service yet), `muted` (the member turned notifications off; the inbox still has it), `sent` or `failed`, with up to 3 retries.
+- **Failure recovery**: an alert error never fails the analysis. A sweep thread (every 5 min) re-checks finished walks from the last 24 h whose alerts never ran, checks devices and retries pushes.
+- **Wording**: no "normal" and no diagnosis. Flag and change messages end with the FAST advice (call 999) and say the system cannot detect those signs. Alerts from simulated data are marked `[Simulated]`.
+- **API**: `GET /elderly/{id}/baseline`, `POST /notifications/read-all`; notifications now carry `details`, `elderly_id`, `push_status`.
+- **Days are local** (`LOCAL_TIMEZONE`, Asia/Kuala_Lumpur), for trends too. Before this, a "day" ran from 08:00 to 08:00 Malaysian time.
+- Migration `c4e1a9d2b7f3` recreates `notifications` (it had never been written to: 0 rows) and adds `monitoring_sessions.alerts_checked_at`. The worker no longer starts when the database schema is behind the code, which had made `flask db upgrade` fail.
+
+**Tests actually run**
+- Backend **79/79** (20 new), gait engine 121/121.
+- Migration tested upgrade → downgrade → upgrade on a copy of the dev database (57 recordings kept); `flask db check` reports no difference from the models. The dev database is upgraded (backup at `backend/instance/papa_go.before-m8.db`, git-ignored).
+- **Dry run on the real dev data** (a copy): 53 ESP32 recordings from one day; 1 passed quality and none was assessed by the model, so **no gait alert fired, and none could have**. The ESP32 camera, offline since 22 Oct 23:15, produced exactly one `device_offline` notification over two checks.
+
+**Not done / not tested**
+- **No push notification has been sent to a phone.** Push needs Firebase and the Flutter app (M6), then Azure (M10).
+- No alert rule has been tested on real older adults or on anyone before a stroke. A slow decline over weeks moves the baseline and may never alert.

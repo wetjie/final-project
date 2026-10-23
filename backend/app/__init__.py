@@ -42,10 +42,14 @@ def create_app(overrides: dict | None = None) -> Flask:
     if app.config["ANALYSIS_MODE"] == "thread" and not app.config["TESTING"]:
         from .analysis import start_worker
         from sqlalchemy import inspect
+        # the worker needs the current schema; during `flask db upgrade` it is not there yet
         with app.app_context():
-            ready = inspect(db.engine).has_table("monitoring_sessions")
+            insp = inspect(db.engine)
+            ready = all(insp.has_table(t.name) and {c.name for c in t.columns} <= {c["name"] for c in insp.get_columns(t.name)}
+                        for t in (models.MonitoringSession.__table__, models.Notification.__table__))
         if ready:
             start_worker(app)
         else:
-            app.logger.warning("Database tables missing: run `flask --app wsgi db upgrade`. Analysis worker not started.")
+            app.logger.warning("Database schema is not up to date: run `flask --app wsgi db upgrade`. "
+                               "Analysis worker not started.")
     return app

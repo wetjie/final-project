@@ -38,7 +38,8 @@ Passwords are stored as scrypt hashes, refresh tokens and device keys as SHA-256
 | GET / DELETE | `/recordings/{id}` | Full result / delete |
 | POST | `/recordings/{id}/retry` | Retry a failed analysis (only while the video is still stored) |
 | GET | `/elderly/{id}/trends?metric=&days=` | Per-walk values and daily pooled values |
-| GET | `/notifications`; POST `/notifications/{id}/read` | Notifications (created from Milestone 8) |
+| GET | `/elderly/{id}/baseline?view=side\|front&simulated=` | Today's pooled values against the person's own baseline (M8; only cadence can alert) |
+| GET | `/notifications`; POST `/notifications/{id}/read`, `/notifications/read-all` | Alert inbox with push status (M8, docs/m8-protocol.md) |
 | POST | `/device/heartbeat`, `/device/sessions`, `/device/sessions/{id}/frames?index=N`, `/device/sessions/{id}/finish` | **Camera only**, with the `X-Device-Key` header (see below) |
 
 ## Recording lifecycle
@@ -94,12 +95,12 @@ The tables follow the ERD (Figure 4.5.1), with these deliberate deviations:
 
 | ERD | Implemented | Reason |
 | --- | --- | --- |
-| Account 1–1 FamilyMember, Setting | `accounts`, `family_members`, `settings` | `alertThreshold` omitted: no validated threshold exists (alerts come in M8) |
+| Account 1–1 FamilyMember, Setting | `accounts`, `family_members`, `settings` | `alertThreshold` omitted: no validated threshold exists; the M8 rules are fixed, documented design choices |
 | FamilyMember ↔ ElderlyUser | `elderly_users` + `family_elderly` link table | as in the ERD (many-to-many) |
 | GaitMonitoring → GaitVideo → GaitAnalysis | `monitoring_sessions` → `gait_videos` → `gait_analyses` + `gait_metrics` | Metrics are rows with a status, because stride length, step width and speed are never measured (one uncalibrated camera) |
 | StrokeRiskAssessment | `assessments` (method, outcome, reasons, disclaimer, optional RF model score) | No risk score or confidence without a validated model |
 | GaitRecord, HistoricalTrend | computed by `/trends` | Avoids storing stale copies |
-| AlertNotification | `notifications` | Logic in M8 |
+| AlertNotification | `notifications` (+ `dedup_key`, `details`, `push_status`) | M8: one row per family member is the in-app inbox; push is a separate channel |
 | — | `devices`, `refresh_tokens` | Camera registration (M7); revocable logins |
 
 ## Example (PowerShell, `curl.exe`)

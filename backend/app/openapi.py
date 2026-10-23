@@ -125,9 +125,14 @@ def spec() -> dict:
             ok_status="202", body={"type": "object", "required": ["frames"],
                                    "properties": {"frames": {"type": "integer", "minimum": 1}}},
             errors=("401", "404", "409", "422"))},
-        "/notifications": {"get": _op("My notifications (created by alert logic, Milestone 8)", params=page,
+        "/elderly/{elderly_id}/baseline": {"get": _op(
+            "Today's pooled values against the person's own baseline (only cadence can alert; docs/m8-protocol.md)",
+            params=[_q("view", {"type": "string", "enum": ["side", "front"], "default": "side"}),
+                    _q("simulated", {"type": "boolean", "default": False})])},
+        "/notifications": {"get": _op("My notifications (alert rules, Milestone 8): inbox + push status", params=page,
                                       errors=("401", "422"))},
         "/notifications/{notification_id}/read": {"post": _op("Mark a notification as read")},
+        "/notifications/read-all": {"post": _op("Mark all my notifications as read", errors=("401",))},
     }
     for path, ops in paths.items():
         names = [p.strip("{}") for p in path.split("/") if p.startswith("{")]

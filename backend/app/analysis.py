@@ -6,6 +6,9 @@
 - ANALYSIS_MODE=sync: processed inside the request (tests, debugging).
 - Failure recovery: at start-up, sessions left "queued" or "processing" (e.g.
   the server stopped mid-analysis) are queued again, up to MAX_ATTEMPTS.
+- Alerts (M8): after a walk is stored, the alert rules run on it (app/alerts.py). A failure
+  there never fails the analysis; a sweep thread re-checks missed walks, device status and
+  failed pushes every ALERT_SWEEP_S seconds.
 - Privacy: the video file is deleted as soon as analysis finishes when
   FRAME_RETENTION_HOURS=0 (default); otherwise it is purged after that many hours.
 """
@@ -133,6 +136,19 @@ def start_worker(app: Flask) -> None:
 
     _worker = threading.Thread(target=run, name="analysis-worker", daemon=True)
     _worker.start()
+    started_at = utcnow()
+
+    def sweep_loop():
+        from .alerts import sweep
+        stop = threading.Event()
+        while not stop.wait(app.config["ALERT_SWEEP_S"]):
+            try:
+                with app.app_context():
+                    sweep(started_at)
+            except Exception:
+                log.exception("Alert sweep failed")
+
+    threading.Thread(target=sweep_loop, name="alert-sweep", daemon=True).start()
 
 
 def process(app: Flask, session_id: str) -> None:
@@ -168,6 +184,17 @@ def process(app: Flask, session_id: str) -> None:
         session.status = "done"
         session.finished_at = utcnow()
         db.session.commit()
+        run_alerts(session)
+
+
+def run_alerts(session: MonitoringSession) -> None:
+    """Alert rules for a finished walk; never fails the analysis (the sweep retries)."""
+    from .alerts import check_session
+    try:
+        check_session(session)
+    except Exception:
+        log.exception("Alert check failed for %s; the sweep will retry", session.id)
+        db.session.rollback()
 
 
 def store_result(session: MonitoringSession, result, info: dict) -> None:
@@ -180,6 +207,7 @@ def store_result(session: MonitoringSession, result, info: dict) -> None:
         quality_issues=[{"code": i.code, "message": i.message} for i in q.issues],
         warnings=list(result.warnings), engine_versions=dict(result.engine_versions),
     )
+    db.session.add(analysis)       # before any lazy load below can autoflush
     for name, m in result.metrics.items():
         iv = getattr(m, "interval", None)
         analysis.metrics.append(GaitMetric(name=name, value=m.value, unit=m.unit, status=m.status.value, note=m.note,
@@ -197,7 +225,6 @@ def store_result(session: MonitoringSession, result, info: dict) -> None:
     if v is not None:
         v.duration_s = info.get("duration_s") or q.duration_s
         v.width, v.height = info.get("width"), info.get("height")
-    db.session.add(analysis)
 
 
 def _fail(session: MonitoringSession, code: str, message: str) -> None:

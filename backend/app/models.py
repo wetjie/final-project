@@ -9,7 +9,8 @@ Deviations from the ERD, and why (see docs/api.md):
   exists. `assessments` holds method / outcome / reasons / disclaimer.
 - GaitRecord and HistoricalTrend are computed from stored metrics by the
   trends endpoint instead of being stored copies.
-- Setting.alertThreshold is omitted: no validated threshold exists (alerts: M8).
+- Setting.alertThreshold is omitted: no validated threshold exists; the M8 alert rules are
+  fixed design choices (docs/m8-protocol.md), not a per-user sensitivity.
 - `devices` is added (not in the ERD) for the ESP32 camera (M7).
 
 IDs are UUID4 strings; times are stored as naive UTC and serialised with "Z".
@@ -154,6 +155,7 @@ class MonitoringSession(db.Model):
     captured_at = db.Column(db.DateTime, nullable=False, default=utcnow)
     created_at = db.Column(db.DateTime, nullable=False, default=utcnow, index=True)
     finished_at = db.Column(db.DateTime)
+    alerts_checked_at = db.Column(db.DateTime)                 # M8: set once the alert rules ran on this walk
     elderly = db.relationship("ElderlyUser", back_populates="sessions")
     video = db.relationship("GaitVideo", back_populates="session", uselist=False, cascade="all, delete-orphan")
     analysis = db.relationship("GaitAnalysis", back_populates="session", uselist=False, cascade="all, delete-orphan")
@@ -292,18 +294,29 @@ class Assessment(db.Model):
 
 
 class Notification(db.Model):
-    """ERD AlertNotification. Created by the alert logic in Milestone 8."""
+    """ERD AlertNotification (Milestone 8, docs/m8-protocol.md). The row itself is the in-app
+    inbox entry; `push_status` is the separate push channel."""
     __tablename__ = "notifications"
     id = db.Column(db.String(36), primary_key=True, default=new_id)
     family_member_id = db.Column(db.String(36), db.ForeignKey("family_members.id", ondelete="CASCADE"),
                                  nullable=False, index=True)
+    elderly_id = db.Column(db.String(36), db.ForeignKey("elderly_users.id", ondelete="CASCADE"), index=True)
     session_id = db.Column(db.String(36), db.ForeignKey("monitoring_sessions.id", ondelete="SET NULL"))
     alert_type = db.Column(db.String(32), nullable=False)
-    message = db.Column(db.String(500), nullable=False)
-    status = db.Column(db.String(16), nullable=False, default="pending")   # pending | sent | failed
+    message = db.Column(db.String(1000), nullable=False)
+    details = db.Column(db.JSON, nullable=False, default=dict)
+    dedup_key = db.Column(db.String(160), nullable=False)
+    is_simulated = db.Column(db.Boolean, nullable=False, default=False)
+    # not_configured | muted | pending | sent | failed
+    push_status = db.Column(db.String(16), nullable=False, default="not_configured")
+    push_attempts = db.Column(db.Integer, nullable=False, default=0)
+    sent_at = db.Column(db.DateTime)
     is_read = db.Column(db.Boolean, nullable=False, default=False)
     created_at = db.Column(db.DateTime, nullable=False, default=utcnow, index=True)
+    __table_args__ = (db.UniqueConstraint("family_member_id", "dedup_key"),)
 
     def to_dict(self):
-        return {"id": self.id, "session_id": self.session_id, "alert_type": self.alert_type, "message": self.message,
-                "status": self.status, "is_read": self.is_read, "created_at": iso(self.created_at)}
+        return {"id": self.id, "elderly_id": self.elderly_id, "session_id": self.session_id,
+                "alert_type": self.alert_type, "message": self.message, "details": self.details,
+                "is_simulated": self.is_simulated, "push_status": self.push_status, "sent_at": iso(self.sent_at),
+                "is_read": self.is_read, "created_at": iso(self.created_at)}

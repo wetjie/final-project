@@ -129,6 +129,10 @@ def spec() -> dict:
             "Today's pooled values against the person's own baseline (only cadence can alert; docs/m8-protocol.md)",
             params=[_q("view", {"type": "string", "enum": ["side", "front"], "default": "side"}),
                     _q("simulated", {"type": "boolean", "default": False})])},
+        "/elderly/{elderly_id}/day-assessments": {"get": _op(
+            "Daily pooled gait assessment: today so far (provisional, never alerts) and final past days "
+            "(docs/m4-daily-protocol.md)",
+            params=[_q("days", {"type": "integer", "minimum": 1, "maximum": 90, "default": 14})])},
         "/notifications": {"get": _op("My notifications (alert rules, Milestone 8): inbox + push status", params=page,
                                       errors=("401", "422"))},
         "/notifications/{notification_id}/read": {"post": _op("Mark a notification as read")},

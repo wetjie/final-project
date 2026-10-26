@@ -87,11 +87,9 @@ def explain(values: dict, card: dict, age: float | None) -> list[str]:
     return out[:3]
 
 
-def assess(result, model_paths, age: float | None = None):
-    """AssessmentResult for one analysed walk. `model_paths`: one path or a list, tried in order."""
-    from gait_engine.schemas import AssessmentMethod, AssessmentOutcome, AssessmentResult
+def _pick_model(values: dict, model_paths):
+    """The first installed model whose features are all present, else the first installed one, else None."""
     paths = [model_paths] if isinstance(model_paths, str) else list(model_paths or [])
-    values = feature_values(result.metrics, age)
     loaded = None
     for p in paths:
         m = load_model(p) if p else None
@@ -100,31 +98,50 @@ def assess(result, model_paths, age: float | None = None):
         if loaded is None:
             loaded = m                                   # first installed model (for messages)
         if all(values.get(f) is not None for f in m[0]["features"]):
-            loaded = m
-            break
+            return m
+    return loaded
+
+
+def assess(result, model_paths, age: float | None = None):
+    """AssessmentResult for one analysed walk. `model_paths`: one path or a list, tried in order."""
+    values = feature_values(result.metrics, age)
+    if not result.quality.passed:
+        from gait_engine.schemas import AssessmentMethod, AssessmentOutcome, AssessmentResult
+        loaded = _pick_model(values, model_paths)
+        return AssessmentResult(AssessmentMethod.RANDOM_FOREST if loaded else AssessmentMethod.EXPERIMENTAL_RULES,
+                                AssessmentOutcome.NOT_ASSESSED,
+                                ("recording failed quality checks: " + ", ".join(i.code for i in result.quality.issues),),
+                                model_version=loaded[1]["version"] if loaded else None)
+    return assess_values(values, result.cycles_detected, model_paths, age, unit="walk")
+
+
+def assess_values(values: dict, cycles: int, model_paths, age: float | None = None, unit: str = "walk"):
+    """AssessmentResult from model features. `unit` is "walk" (one analysed walk) or "day" (the strides of
+    one day's walks pooled, docs/m4-daily-protocol.md); it only changes the wording."""
+    from gait_engine.schemas import AssessmentMethod, AssessmentOutcome, AssessmentResult
+    loaded = _pick_model(values, model_paths)
     method = AssessmentMethod.RANDOM_FOREST if loaded else AssessmentMethod.EXPERIMENTAL_RULES
     version = loaded[1]["version"] if loaded else None
 
     def not_assessed(reason):
         return AssessmentResult(method, AssessmentOutcome.NOT_ASSESSED, (reason,), model_version=version)
 
-    if not result.quality.passed:
-        return not_assessed("recording failed quality checks: "
-                            + ", ".join(i.code for i in result.quality.issues))
     if loaded is None:
         return not_assessed(NO_MODEL_REASON)
     bundle, card = loaded
     need = int(card.get("min_cycles", 10))
-    if result.cycles_detected < need:
-        return not_assessed(f"{result.cycles_detected} gait cycles; the model needs at least {need}")
+    if cycles < need:
+        what = "pooled gait cycles today" if unit == "day" else "gait cycles"
+        return not_assessed(f"{cycles} {what}; the model needs at least {need}")
     missing = [f for f in bundle["features"] if values.get(f) is None]
     if missing:
         return not_assessed("not assessed: missing " + ", ".join(missing))
     x = [float(values[f]) for f in bundle["features"]]
     score = float(bundle["model"].predict_proba([x])[0][1])
     why = explain(values, card, age)
+    subject = "the day's walking-timing pattern" if unit == "day" else "the walking-timing pattern"
     if score >= bundle["threshold"]:
-        reasons = (f"the walking-timing pattern{' for this age' if 'age' in bundle['features'] else ''} looks more "
+        reasons = (f"{subject}{' for this age' if 'age' in bundle['features'] else ''} looks more "
                    f"like people after a stroke than like healthy adults (model score {score:.2f}, threshold "
                    f"{bundle['threshold']:.2f}). This is not a diagnosis and not stroke-specific: other conditions "
                    "(e.g. joint pain) give similar patterns. If it persists over several days, check in with the "

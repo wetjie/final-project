@@ -17,8 +17,11 @@ This repository is published as open access. Only components whose licences allo
 | [c3d](https://github.com/EmbodiedCognition/py-c3d) | MIT | Reading motion-capture files (evaluation only, `training/evaluation`) | accuracy check |
 | [scikit-learn](https://github.com/scikit-learn/scikit-learn) | BSD-3-Clause | Random Forest | 4 |
 | [espressif/esp32-camera](https://github.com/espressif/esp32-camera), arduino-esp32 core | Apache-2.0 / LGPL-2.1 | Camera driver, board core | 7 |
-| [fl_chart](https://github.com/imaNNeo/fl_chart) | MIT | App charts | 6 |
-| [flutter_local_notifications](https://github.com/MaikuB/flutter_local_notifications) | BSD-3-Clause | App notifications | 6/8 |
+| [fl_chart](https://github.com/imaNNeo/fl_chart) 1.2.0 | MIT | App trend chart | 6 |
+| [http](https://pub.dev/packages/http) 1.6.0, [intl](https://pub.dev/packages/intl) 0.20.3 | BSD-3-Clause (Dart project authors) | App REST client, dates | 6 |
+| [flutter_secure_storage](https://github.com/juliansteenbakker/flutter_secure_storage) 11.2.0 | BSD-3-Clause | App refresh-token storage | 6 |
+| [file_picker](https://github.com/miguelpruivo/flutter_file_picker) 13.1.0 | MIT | App walk-video upload | 6 |
+| [flutter_local_notifications](https://github.com/MaikuB/flutter_local_notifications) | BSD-3-Clause | Planned for push (not used yet) | 8+ |
 
 ## Patterns adapted (rewritten, with attribution)
 
@@ -26,7 +29,7 @@ This repository is published as open access. Only components whose licences allo
 | --- | --- | --- |
 | [miguelgrinberg/microblog-api](https://github.com/miguelgrinberg/microblog-api) | MIT, © Miguel Grinberg | Revocable access/refresh token design, test layout (Milestone 5) |
 | [Azure-Samples/msdocs-flask-postgresql-sample-app](https://github.com/Azure-Samples/msdocs-flask-postgresql-sample-app) | MIT, © Microsoft | Bicep/azd layout, env-based config (Milestone 10) |
-| [flutter/samples `compass_app`](https://github.com/flutter/samples) | BSD-3-Clause, © The Flutter Authors | Repository/view-model layering (Milestone 6) |
+| [flutter/samples `compass_app`](https://github.com/flutter/samples) | BSD-3-Clause, © The Flutter Authors | Planned for Milestone 6 but not used: the app has its own small API client / session layering |
 
 ## Datasets (not redistributed)
 

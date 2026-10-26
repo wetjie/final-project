@@ -113,6 +113,9 @@ def load_config(instance_path: str | os.PathLike, overrides: dict | None = None)
         "ALERT_SWEEP_S": _int("ALERT_SWEEP_S", 300, minimum=30),
         # none = in-app inbox only (no push service is configured yet); log = write pushes to the log (demo)
         "PUSH_PROVIDER": os.environ.get("PUSH_PROVIDER", "none").strip().lower(),
+        # Browser origins allowed to call the API (the Flutter web build during development, M6).
+        # Empty = no CORS headers at all. The Android app is not a browser and does not need this.
+        "CORS_ORIGINS": [o.strip().rstrip("/") for o in os.environ.get("CORS_ORIGINS", "").split(",") if o.strip()],
         "JSON_SORT_KEYS": False,
     }
     config.update(overrides)
@@ -120,6 +123,8 @@ def load_config(instance_path: str | os.PathLike, overrides: dict | None = None)
         raise ConfigError(f"ANALYSIS_MODE must be 'thread' or 'sync', got {config['ANALYSIS_MODE']!r}")
     if config["PUSH_PROVIDER"] not in ("none", "log"):
         raise ConfigError(f"PUSH_PROVIDER must be 'none' or 'log', got {config['PUSH_PROVIDER']!r}")
+    if "*" in config["CORS_ORIGINS"]:
+        raise ConfigError("CORS_ORIGINS must list exact origins, not '*'.")
     try:
         from zoneinfo import ZoneInfo
         ZoneInfo(config["LOCAL_TIMEZONE"])

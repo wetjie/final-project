@@ -7,7 +7,7 @@
 | 3 | Step detection, cadence and supported gait measurements | In review (no real side-view walk across a fixed camera yet) |
 | 4 | Random Forest training and evaluation on real labelled data | Done (v2 deployed; external test 0.86) |
 | 5 | Flask API, authentication, database, persistent records | Done (merged in PR #5) |
-| 6 | Flutter app connected to the backend | Not started |
+| 6 | Flutter app connected to the backend | In review (web and Android emulator run against the live backend; no push) |
 | 7 | PIR, ESP32-S3-CAM uploads, device status, mock device | Done (ran on the board 22 Oct 2026; about 10–14 fps) |
 | 8 | Event notifications, deduplication, failure recovery | In review (in-app inbox; no push service yet) |
 | 9 | End-to-end tests and fixes | Not started |
@@ -480,3 +480,154 @@ Rules fixed before implementation in `docs/m8-protocol.md`. They cover FYP objec
 **Not done / not tested**
 - **No push notification has been sent to a phone.** Push needs Firebase and the Flutter app (M6), then Azure (M10).
 - No alert rule has been tested on real older adults or on anyone before a stroke. A slow decline over weeks moves the baseline and may never alert.
+
+## Milestone 6: Flutter app connected to the backend (23 Oct 2026)
+
+The prototype's 13 screens with built-in sample values were replaced by an app that only shows what `/api/v1` returns. Design decisions, and which recommendations of the two design skills (ui-ux-pro-max, frontend-design) were kept or rejected, are in `mobile/DESIGN.md`.
+
+**Done**
+- **API layer** (`mobile/lib/src/api/`):
+  - Reads the `{data, error, meta}` envelope; errors arrive as `ApiException` with the server's code and field details.
+  - The access token is kept in memory only. The refresh token is in secure storage (Keystore / Keychain / WebCrypto).
+  - Parallel calls share one refresh, because each refresh token works once.
+  - The server address comes from `--dart-define=API_BASE_URL`, never from the code.
+- **Screens**:
+  - Sign in, register, first person.
+  - Today: a 24-hour walk strip, cadence against the baseline, camera status.
+  - Walks: paginated list; walk detail with outcome, reasons, server disclaimer, and every metric with Measured / Estimated / Not available and the engine's note; retry, delete, video upload.
+  - Trends: chart plus table, reliable days filled; the personal baseline, side or front, real or simulated.
+  - Alerts: inbox, unread badge, mark read or read all, push status.
+  - Settings: profile, phone notifications switch, the person's height, cameras (the key is shown once), sharing, add a person, sign out.
+- **Rules kept on screen**:
+  - "No flag raised", never "normal". No model score, no percentage.
+  - The not-a-diagnosis line and the FAST advice wherever an outcome or alert appears.
+  - The front-view note on every front walk.
+  - A "Simulated" tag (dashed outline and the word) wherever simulated data appears.
+- **FYP1 prototype screens replaced**:
+  - Video playback → walk measurements, because videos are deleted after analysis.
+  - "Alert sensitivity" → nothing, because the rules are fixed design choices.
+  - "Forgot password" → nothing, because the backend has no reset flow.
+- **Backend**: optional CORS for exact origins in `CORS_ORIGINS`, needed by the web build only. It is off by default, and `*` is refused.
+- Atkinson Hyperlegible font bundled (OFL). New dependencies recorded in `THIRD_PARTY_NOTICES.md`.
+
+**Tests actually run**
+- `flutter analyze`: no issues.
+- `flutter test`: **19/19**:
+  - API client 8;
+  - wording and medical-safety rules, plus model parsing, 6;
+  - WCAG contrast of every text colour in light and dark 2;
+  - walk-detail widget 3.
+- Backend **83/83** (4 new CORS tests).
+- **Live check, Flutter web in a browser (375×812) against the local backend** (thread mode, demo mode), driven through the app's accessibility tree:
+  - Registered a test family account and added a person (78, male, 165 cm). The height range check worked. Reloading the page restored the session from the stored refresh token.
+  - Mock camera (simulated) uploads:
+    - 3 clips from `gait_engine/tests/clips` failed quality, correctly: body out of frame, treadmill, the orbiting mannequin.
+    - 3 GPJATK sequences (p10s1, cameras 1–3) passed: 2 side, 1 front.
+    - All 6 were `not_assessed` by the model, with fewer than 10 cycles each.
+  - The app showed all of this as the server returned it:
+    - The front walk had its cadence withheld (the two front methods disagreed), with the note.
+    - Trends pooled the 2 side walks into one reliable day: 10 cycles, 111 steps/min.
+    - The baseline read "building, 0 of 7 days".
+  - After the mock camera stopped, the server's sweep raised a real `device_offline` alert (`[Simulated]`, `push_status = not_configured`). The app showed the badge, the alert and its detail, and opening it marked it read on the server.
+  - Registering a simulated camera from Settings returned its key once.
+  - Dark mode was checked on Today.
+- Problems found in that run and fixed:
+  - Truncated title, helper and error text.
+  - Dropdown text in the wrong size.
+  - Overlapping strip marks.
+  - "Simulated" written twice.
+  - Chart axis labels overlapping.
+  - A trailing comma in rows.
+
+**Not done / not tested**
+- **Android emulator (24 Oct 2026)**:
+  - Debug APK built (`flutter build apk --debug`, first Gradle build about 16 min) and installed on the Android Studio emulator `Medium_Phone` (Android 17, API 37.1), using `API_BASE_URL=http://10.0.2.2:5000/api/v1`.
+  - Signing in with the test account worked: the refresh token was stored in the Android Keystore.
+  - Today, Walks and a walk's detail showed the same server data as on the web, with the font, the Simulated tags and the measurement labels.
+  - Cleartext http is allowed in **debug builds only** (`android/app/src/debug/AndroidManifest.xml`); the release manifest now has the Internet permission and keeps cleartext blocked.
+  - The emulator runs on UTC, so the walks of 23 Oct 15:59 Malaysian time showed as "Yesterday, 07:59". The app uses the phone's time zone and the server's daily values use `LOCAL_TIMEZONE`; on a phone set to Malaysian time they agree.
+- **Not run on a real phone, and the upload file picker was not tried on Android.** A phone on Wi-Fi needs the backend bound to the LAN address (`--host 0.0.0.0`) and the Windows firewall opened by the owner. The Android `applicationId` is still `com.example.flutter_application_1`; set the real one before registering with Firebase.
+- **No push notifications**: Firebase is not set up, so alerts are in-app only.
+- No real flagged walk or `gait_change` alert has been shown in the app, because none occurred. The widget tests cover the flagged layout with test fixtures.
+- Screen readers (TalkBack) not tried. Only the accessibility tree was read in the browser.
+- The Flutter SDK path contains a space, which breaks `flutter test` / `flutter build`. Call it by its 8.3 short path (`mobile/README.md`).
+
+### M6 redesign in the FYP1 prototype's style (24 Oct 2026)
+
+The owner judged the first M6 design cluttered and without character, and asked for the look of their FYP1 prototype, named GaitSafe AI with its logo. The UI layer was rebuilt; the API client, session, wording rules and tests were kept. Decisions are in `mobile/DESIGN.md`.
+
+- Four tabs as in the prototype: Home, Analysis, Notifications, Profile. The prototype's blue, waves, cards, stat tiles, status banner, ring, trend card and pill navigation bar are back.
+- Prototype content that the rules forbid was replaced with real data:
+  - risk score / "LOW RISK" → outcome badge plus a ring of today's gait cycles out of 10;
+  - "High Stroke Risk" → amber "Walk flagged";
+  - video → measurements;
+  - speed / stride length tiles → measured timing values;
+  - baseline line → the person's real baseline.
+- Less clutter:
+  - The not-a-diagnosis text is one line that opens the full text; the 999 box appears only on flagged walks and gait alerts.
+  - Simulated data is marked once per screen plus on each detail.
+  - Engine notes are folded.
+- The prototype's banner green failed 4.5:1 (4.0:1) and was darkened. A fixed-ratio grid that cut off tiles at larger text was replaced. Both were found by the tests.
+- **Tests**: `flutter analyze` no issues; `flutter test` 19/19.
+- **Checked on the Android emulator** (Medium_Phone, time zone set to Asia/Kuala_Lumpur) against the local backend, with 3 new GPJATK walks sent through the mock camera:
+  - Home: no alert today, 3 walks, 16 of 10 cycles, cadence 108 and stride time 1.12 (reliable day), "learning the usual, 1 of 7 days".
+  - Analysis: 2 daily points, average 110, 2 reliable days, baseline still being learned.
+  - Notifications: the offline alert from 23 Oct.
+  - Profile.
+  - A walk's detail.
+- Not checked after the redesign: login and register screens on Android (the session was restored), the upload screen, and the web build in a browser (positional input in the canvas was unreliable).
+
+### M6 third design pass (24 Oct 2026)
+
+The owner still found the screens cluttered and plain, and asked for the design of well-known phone apps. The GaitSafe AI brand stays. The structure now follows Apple Health / iOS / Oura patterns (details in `mobile/DESIGN.md`):
+- a flat grey page and borderless white cards;
+- one card anatomy throughout, and one hero card on Home;
+- grouped lists for Profile, alerts and measurements;
+- a plain tab bar, a rounded segmented control, and four text sizes.
+
+Profile and Settings were merged into one grouped screen.
+
+- **Tests**: `flutter analyze` no issues; `flutter test` 19/19 (the contrast test now checks every category colour and the tinted notes).
+- **Checked on the Android emulator** against the local backend:
+  - login;
+  - Home: 3 walks, "1 alert to read" (a real `device_offline` alert raised today by the server), 16 of 10 cycles, cadence 108 with a sparkline, stride 1.12, learning the usual 1 of 7;
+  - Analysis: average 110, 2 reliable days, usual still being learned, compared-with-usual list;
+  - Notifications with 2 offline alerts;
+  - Profile;
+  - a walk's detail.
+- On one reinstall the app came up logged out and needed the password again. On the next reinstall the session was restored. The cause was not found; it may be the refresh-token rotation when the app is stopped mid-refresh.
+
+## Daily pooled gait assessment (25 Oct 2026)
+
+**Problem**: the model needs ≥ 10 strides per walk, while corridor walks have about 2–6. So in practice every walk was `not_assessed` and no flag alert could ever fire.
+
+**Evidence first**: `training/m4/experiment_walk_length.py` scored the frozen v2 model on Voisard walks cut to 5 strides. Voisard is reused here, so this is a sensitivity analysis.
+- Scoring each short walk on its own: balanced accuracy 0.83, but **34 % of healthy people would be flagged on a day of ~7 walks**.
+- Pooling the day once: about 12 %.
+
+**Rules fixed first**: `docs/m4-daily-protocol.md`.
+
+**Done**
+- `gait_engine/pooled.py`: the training features rebuilt from stored strides, with no step across a dropped stride.
+- Backend:
+  - `day_assessments` table, migration `de8f3bf84af5`;
+  - `app/day_assessment.py`: "today so far" (never stored, never alerts) and a final check per day, view and real/simulated, once, ≥ 30 min after local midnight, after that day's walks are analysed;
+  - `gait_pattern_flag` and `_repeated` now come only from final days; flagged walks no longer alert;
+  - new endpoint `GET /elderly/{id}/day-assessments`.
+- Privacy fix found on the way: deleting a person left their notifications behind (SQLite does not enforce the cascade). They are now deleted, with a test.
+- App: a "Gait check, whole day" card on Home and a "Daily gait checks" list in Analysis.
+
+**Tests actually run**: gait engine **128/128**; backend **93/93**; app analyze clean and 19/19. Real-data equivalence: 116 of 122 Voisard people identical, the rest within 0.8 % for the expected reason.
+
+**Live** (dev DB, real model, simulated walks):
+- 23 Oct: 10 strides, no flag.
+- 24 Oct: 16 strides, flagged (score 0.203 vs 0.185), one alert.
+- Today so far: flagged, and no alert sent, as designed.
+- These flags are false: young GPJATK walkers against a 78-year-old test profile.
+- Front walks whose timing the engine withheld add no strides, so the corridor's front view depends on the engine publishing front timing (problem 1).
+
+**Not done / limits**
+- No real older adult or ESP32 day has been assessed.
+- A flag reaches the family the morning after.
+- Walks uploaded after their day was finalized are not added to it.
+- Found while testing, not fixed: if the server is unreachable when the app starts, the app shows the login screen even though the saved token is still valid. This is the likely cause of the earlier unexplained logouts.

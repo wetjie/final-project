@@ -43,4 +43,4 @@ Every number below is a **design choice**, set by configuration, not a clinicall
 
 ## Changes to this protocol
 
-(none yet)
+- 25 Oct 2026: `gait_pattern_flag` and `gait_pattern_flag_repeated` now come from the **final daily pooled assessment** (one per person, view and day), not from single walks. Single corridor walks are too short for the model, and scoring every walk would flag about a third of healthy people on a given day. Rules and evidence: `docs/m4-daily-protocol.md`.

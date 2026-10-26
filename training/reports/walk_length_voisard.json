@@ -1,0 +1,267 @@
+{
+ "note": "Sensitivity analysis on Voisard (external test data, used before): NOT a new independent test.",
+ "people": {
+  "stroke": 49,
+  "healthy": 73
+ },
+ "strides_per_pass": {
+  "median": 12.0,
+  "p10": 9.0,
+  "p90": 20.0
+ },
+ "results": [
+  {
+   "mode": "all",
+   "min_strides": 0,
+   "auc": 0.912,
+   "sensitivity": 0.796,
+   "specificity": 0.918,
+   "balanced_accuracy": 0.857,
+   "person_sensitivity": 0.796,
+   "person_specificity": 0.918,
+   "healthy_any_flag": 0.082,
+   "stroke_any_flag": 0.796,
+   "units_per_person": 1.0,
+   "units": 122,
+   "people_covered": 122,
+   "coverage_of_passes": null,
+   "front_camera_errors": {
+    "sensitivity": 0.793,
+    "specificity": 0.876,
+    "balanced_accuracy": 0.834,
+    "healthy_any_flag": 0.124,
+    "stroke_any_flag": 0.793
+   }
+  },
+  {
+   "mode": "pass",
+   "min_strides": 0,
+   "auc": 0.921,
+   "sensitivity": 0.75,
+   "specificity": 0.94,
+   "balanced_accuracy": 0.845,
+   "person_sensitivity": 0.745,
+   "person_specificity": 0.916,
+   "healthy_any_flag": 0.123,
+   "stroke_any_flag": 0.796,
+   "units_per_person": 7.197,
+   "units": 878,
+   "people_covered": 122,
+   "coverage_of_passes": 1.0,
+   "front_camera_errors": {
+    "sensitivity": 0.775,
+    "specificity": 0.901,
+    "balanced_accuracy": 0.838,
+    "healthy_any_flag": 0.306,
+    "stroke_any_flag": 0.847
+   }
+  },
+  {
+   "mode": "short",
+   "min_strides": 3,
+   "auc": 0.9,
+   "sensitivity": 0.76,
+   "specificity": 0.914,
+   "balanced_accuracy": 0.837,
+   "person_sensitivity": 0.766,
+   "person_specificity": 0.885,
+   "healthy_any_flag": 0.205,
+   "stroke_any_flag": 0.898,
+   "units_per_person": 7.082,
+   "units": 864,
+   "people_covered": 122,
+   "coverage_of_passes": 0.984,
+   "front_camera_errors": {
+    "sensitivity": 0.793,
+    "specificity": 0.869,
+    "balanced_accuracy": 0.831,
+    "healthy_any_flag": 0.407,
+    "stroke_any_flag": 0.935
+   }
+  },
+  {
+   "mode": "short",
+   "min_strides": 4,
+   "auc": 0.908,
+   "sensitivity": 0.745,
+   "specificity": 0.927,
+   "balanced_accuracy": 0.836,
+   "person_sensitivity": 0.745,
+   "person_specificity": 0.903,
+   "healthy_any_flag": 0.151,
+   "stroke_any_flag": 0.857,
+   "units_per_person": 7.148,
+   "units": 872,
+   "people_covered": 122,
+   "coverage_of_passes": 0.993,
+   "front_camera_errors": {
+    "sensitivity": 0.773,
+    "specificity": 0.884,
+    "balanced_accuracy": 0.828,
+    "healthy_any_flag": 0.367,
+    "stroke_any_flag": 0.907
+   }
+  },
+  {
+   "mode": "short",
+   "min_strides": 5,
+   "auc": 0.91,
+   "sensitivity": 0.753,
+   "specificity": 0.932,
+   "balanced_accuracy": 0.843,
+   "person_sensitivity": 0.747,
+   "person_specificity": 0.908,
+   "healthy_any_flag": 0.137,
+   "stroke_any_flag": 0.857,
+   "units_per_person": 7.172,
+   "units": 875,
+   "people_covered": 122,
+   "coverage_of_passes": 0.997,
+   "front_camera_errors": {
+    "sensitivity": 0.771,
+    "specificity": 0.893,
+    "balanced_accuracy": 0.832,
+    "healthy_any_flag": 0.337,
+    "stroke_any_flag": 0.898
+   }
+  },
+  {
+   "mode": "short",
+   "min_strides": 6,
+   "auc": 0.917,
+   "sensitivity": 0.736,
+   "specificity": 0.939,
+   "balanced_accuracy": 0.837,
+   "person_sensitivity": 0.738,
+   "person_specificity": 0.914,
+   "healthy_any_flag": 0.125,
+   "stroke_any_flag": 0.837,
+   "units_per_person": 7.19,
+   "units": 870,
+   "people_covered": 121,
+   "coverage_of_passes": 0.991,
+   "front_camera_errors": {
+    "sensitivity": 0.76,
+    "specificity": 0.904,
+    "balanced_accuracy": 0.832,
+    "healthy_any_flag": 0.314,
+    "stroke_any_flag": 0.881
+   }
+  },
+  {
+   "mode": "short",
+   "min_strides": 8,
+   "auc": 0.916,
+   "sensitivity": 0.722,
+   "specificity": 0.941,
+   "balanced_accuracy": 0.832,
+   "person_sensitivity": 0.73,
+   "person_specificity": 0.914,
+   "healthy_any_flag": 0.141,
+   "stroke_any_flag": 0.796,
+   "units_per_person": 7.175,
+   "units": 861,
+   "people_covered": 120,
+   "coverage_of_passes": 0.981,
+   "front_camera_errors": {
+    "sensitivity": 0.75,
+    "specificity": 0.912,
+    "balanced_accuracy": 0.831,
+    "healthy_any_flag": 0.287,
+    "stroke_any_flag": 0.868
+   }
+  },
+  {
+   "mode": "short",
+   "min_strides": 10,
+   "auc": 0.913,
+   "sensitivity": 0.727,
+   "specificity": 0.94,
+   "balanced_accuracy": 0.834,
+   "person_sensitivity": 0.731,
+   "person_specificity": 0.925,
+   "healthy_any_flag": 0.114,
+   "stroke_any_flag": 0.796,
+   "units_per_person": 6.185,
+   "units": 736,
+   "people_covered": 119,
+   "coverage_of_passes": 0.838,
+   "front_camera_errors": {
+    "sensitivity": 0.746,
+    "specificity": 0.91,
+    "balanced_accuracy": 0.828,
+    "healthy_any_flag": 0.259,
+    "stroke_any_flag": 0.847
+   }
+  },
+  {
+   "mode": "short_pooled",
+   "min_strides": 10,
+   "auc": 0.918,
+   "sensitivity": 0.806,
+   "specificity": 0.933,
+   "balanced_accuracy": 0.869,
+   "person_sensitivity": 0.799,
+   "person_specificity": 0.905,
+   "healthy_any_flag": 0.123,
+   "stroke_any_flag": 0.816,
+   "units_per_person": 3.59,
+   "units": 438,
+   "people_covered": 122,
+   "coverage_of_passes": null,
+   "front_camera_errors": {
+    "sensitivity": 0.81,
+    "specificity": 0.896,
+    "balanced_accuracy": 0.853,
+    "healthy_any_flag": 0.224,
+    "stroke_any_flag": 0.847
+   }
+  },
+  {
+   "mode": "short_pooled",
+   "min_strides": 15,
+   "auc": 0.928,
+   "sensitivity": 0.825,
+   "specificity": 0.933,
+   "balanced_accuracy": 0.879,
+   "person_sensitivity": 0.816,
+   "person_specificity": 0.911,
+   "healthy_any_flag": 0.113,
+   "stroke_any_flag": 0.816,
+   "units_per_person": 2.083,
+   "units": 250,
+   "people_covered": 120,
+   "coverage_of_passes": null,
+   "front_camera_errors": {
+    "sensitivity": 0.827,
+    "specificity": 0.896,
+    "balanced_accuracy": 0.862,
+    "healthy_any_flag": 0.181,
+    "stroke_any_flag": 0.833
+   }
+  },
+  {
+   "mode": "short_pooled",
+   "min_strides": 20,
+   "auc": 0.922,
+   "sensitivity": 0.808,
+   "specificity": 0.926,
+   "balanced_accuracy": 0.867,
+   "person_sensitivity": 0.796,
+   "person_specificity": 0.901,
+   "healthy_any_flag": 0.113,
+   "stroke_any_flag": 0.796,
+   "units_per_person": 1.567,
+   "units": 188,
+   "people_covered": 120,
+   "coverage_of_passes": null,
+   "front_camera_errors": {
+    "sensitivity": 0.825,
+    "specificity": 0.903,
+    "balanced_accuracy": 0.864,
+    "healthy_any_flag": 0.155,
+    "stroke_any_flag": 0.817
+   }
+  }
+ ]
+}

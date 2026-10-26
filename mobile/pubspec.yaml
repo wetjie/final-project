@@ -1,25 +1,28 @@
-name: gaitsafe_ai
-description: "AIoT-Based Vision Gait Analysis System for Stroke Risk Awareness"
+name: papa_go
+description: "GaitSafe AI family app: abnormal-gait awareness for an older relative living alone (not a diagnosis)."
 publish_to: 'none'
-version: 1.0.0+1
+version: 0.6.0+1
 
 environment:
-  sdk: '>=3.0.0 <4.0.0'
+  sdk: '>=3.8.0 <4.0.0'
 
 dependencies:
   flutter:
     sdk: flutter
-  cupertino_icons: ^1.0.8
-  fl_chart: ^0.68.0        # 用于绘制步态趋势折线图
-  intl: ^0.19.0            # 时间与日期处理
+  fl_chart: ^1.2.0                 # trend chart
+  intl: ^0.20.3                    # local dates and times
+  http: ^1.6.0                     # REST client for /api/v1
+  flutter_secure_storage: ^11.2.0  # refresh token (Keystore / Keychain / WebCrypto)
+  file_picker: ^13.1.0             # pick a walk video to upload
 
 dev_dependencies:
   flutter_test:
     sdk: flutter
-  flutter_lints: ^3.0.0
+  flutter_lints: ^6.0.0
 
 flutter:
   uses-material-design: true
 
+  # GaitSafe AI logo, from the owner's FYP1 prototype.
   assets:
-    - lib/assets/
+    - assets/images/logo.png

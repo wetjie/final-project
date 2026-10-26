@@ -39,6 +39,7 @@ Passwords are stored as scrypt hashes, refresh tokens and device keys as SHA-256
 | POST | `/recordings/{id}/retry` | Retry a failed analysis (only while the video is still stored) |
 | GET | `/elderly/{id}/trends?metric=&days=` | Per-walk values and daily pooled values |
 | GET | `/elderly/{id}/baseline?view=side\|front&simulated=` | Today's pooled values against the person's own baseline (M8; only cadence can alert) |
+| GET | `/elderly/{id}/day-assessments?days=` | The gait model on each day's walks pooled: `today` (provisional, never alerts) and final past `days` (docs/m4-daily-protocol.md) |
 | GET | `/notifications`; POST `/notifications/{id}/read`, `/notifications/read-all` | Alert inbox with push status (M8, docs/m8-protocol.md) |
 | POST | `/device/heartbeat`, `/device/sessions`, `/device/sessions/{id}/frames?index=N`, `/device/sessions/{id}/finish` | **Camera only**, with the `X-Device-Key` header (see below) |
 

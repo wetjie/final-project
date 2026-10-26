@@ -1,14 +1,16 @@
 """Milestone 8: alert rules, personal baseline, deduplication, push status and recovery (docs/m8-protocol.md).
+Flag alerts come from FINAL day assessments (docs/m4-daily-protocol.md).
 
-All walks here are test fixtures built with the real contract (not measurements)."""
+All walks and day assessments here are test fixtures built with the real contract (not measurements)."""
 from datetime import timedelta
 
 import pytest
 
-from app.alerts import check_devices, check_session, retry_pushes, sweep
+from app.alerts import check_day, check_devices, check_session, retry_pushes, sweep
 from app.analysis import store_result
 from app.extensions import db
-from app.models import Device, MonitoringSession, Notification, utcnow
+from app.daily import local_date
+from app.models import DayAssessment, Device, MonitoringSession, Notification, utcnow
 from conftest import auth, fake_result, register, video_upload
 
 BASE = [100, 101, 99, 100, 102, 98, 100]        # 7 days: mean 100, SD 1.29 -> limit 100 - max(3.87, 2.6)
@@ -30,6 +32,19 @@ def walk(elderly_id, days_ago=0, cadence=100.0, cycles=12, view="side", flagged=
     return s
 
 
+def final_day(elderly_id, days_ago=1, flagged=True, view="side", simulated=False):
+    """A FINAL day assessment (what the sweep stores after the day), then its alert check."""
+    row = DayAssessment(elderly_id=elderly_id, day=local_date(utcnow()) - timedelta(days=days_ago), view=view,
+                        simulated=simulated, walks=4, strides=14, method="random_forest",
+                        outcome="flagged" if flagged else "no_flag_raised",
+                        reasons=["model reason", "cadence 80 is lower than 95 % of healthy people"],
+                        model_version="gait_rf_test", model_score=0.6 if flagged else 0.1, disclaimer="test")
+    db.session.add(row)
+    db.session.commit()
+    check_day(row)
+    return row
+
+
 def notes(alert_type=None):
     q = Notification.query
     if alert_type:
@@ -40,37 +55,51 @@ def notes(alert_type=None):
 def test_flag_notifies_every_linked_member_once_per_day(client, user, elderly):
     other = register(client, email="b@example.com", name="Bob")
     client.post(f"/api/v1/elderly/{elderly['id']}/members", json={"email": "b@example.com"}, headers=user["h"])
-    walk(elderly["id"], flagged=True)
-    walk(elderly["id"], flagged=True, minutes_ago=1)                 # same day: deduplicated
+    row = final_day(elderly["id"])
+    check_day(row)                                                   # repeated check: deduplicated
     flags = notes("gait_pattern_flag")
     assert len(flags) == 2 and len({n.family_member_id for n in flags}) == 2
     n = flags[0]
-    assert n.push_status == "not_configured" and n.is_simulated is False
+    assert n.push_status == "not_configured" and n.is_simulated is False and n.session_id is None
     assert "not a diagnosis" in n.message and "999" in n.message and "normal" not in n.message.lower()
+    assert "the day's walking-timing pattern" in n.message
     assert n.details["reasons"] == ["cadence 80 is lower than 95 % of healthy people"]
+    assert n.details["view"] == "side" and n.details["strides"] == 14
     body = client.get("/api/v1/notifications", headers=auth(other)).get_json()
     assert body["meta"]["unread"] == 1 and body["data"][0]["alert_type"] == "gait_pattern_flag"
 
 
+def test_a_flagged_walk_no_longer_alerts(client, user, elderly):
+    walk(elderly["id"], flagged=True)                                # docs/m4-daily-protocol.md rule 8
+    assert notes("gait_pattern_flag") == []
+
+
 def test_no_flag_no_notification(client, user, elderly):
     walk(elderly["id"])
+    final_day(elderly["id"], flagged=False)
     assert notes() == []
 
 
 def test_repeated_flags_on_two_days_alert_once_per_window(client, user, elderly):
-    walk(elderly["id"], days_ago=3, flagged=True)
+    final_day(elderly["id"], days_ago=3)
     assert notes("gait_pattern_flag_repeated") == []
-    walk(elderly["id"], days_ago=1, flagged=True)
+    final_day(elderly["id"], days_ago=1)
     rep = notes("gait_pattern_flag_repeated")
     assert len(rep) == 1 and len(rep[0].details["flag_days"]) == 2
-    walk(elderly["id"], flagged=True)                                # third day, same window: no second alert
+    final_day(elderly["id"], days_ago=0)                             # third day, same window: no second alert
     assert len(notes("gait_pattern_flag_repeated")) == 1
     assert len(notes("gait_pattern_flag")) == 3
 
 
 def test_flags_older_than_the_window_do_not_count(client, user, elderly):
-    walk(elderly["id"], days_ago=9, flagged=True)
-    walk(elderly["id"], flagged=True)
+    final_day(elderly["id"], days_ago=9)
+    final_day(elderly["id"], days_ago=1)
+    assert notes("gait_pattern_flag_repeated") == []
+
+
+def test_real_and_simulated_flag_days_do_not_add_up(client, user, elderly):
+    final_day(elderly["id"], days_ago=2)
+    final_day(elderly["id"], days_ago=1, simulated=True)
     assert notes("gait_pattern_flag_repeated") == []
 
 
@@ -126,7 +155,7 @@ def test_views_and_simulated_data_are_kept_apart(client, user, elderly):
 
 
 def test_simulated_alerts_are_marked(client, user, elderly):
-    walk(elderly["id"], flagged=True, origin="simulated")
+    final_day(elderly["id"], simulated=True)
     n = notes("gait_pattern_flag")[0]
     assert n.is_simulated is True and n.message.startswith("[Simulated] ")
 
@@ -170,20 +199,21 @@ def test_device_offline_once_per_episode(client, user, elderly):
 
 
 def test_sweep_recovers_unchecked_walks_and_waits_after_restart(client, user, elderly):
-    s = walk(elderly["id"], flagged=True, check=False)
+    baseline_days(elderly["id"])
+    s = walk(elderly["id"], cadence=90.0, check=False)
     s.finished_at = utcnow() - timedelta(minutes=5)
     db.session.commit()
     make_device(elderly["id"], 3600)
     r = sweep(started_at=utcnow())                                   # just restarted: devices not judged yet
     assert r["sessions_checked"] == 1 and r["device_alerts"] == 0
-    assert len(notes("gait_pattern_flag")) == 1 and s.alerts_checked_at is not None
+    assert len(notes("gait_change")) == 1 and s.alerts_checked_at is not None
     assert sweep(started_at=utcnow() - timedelta(hours=1))["device_alerts"] == 1
     assert sweep()["sessions_checked"] == 0
 
 
 def test_muted_member_still_gets_the_inbox_entry(client, user, elderly):
     client.put("/api/v1/me/settings", json={"notification_enabled": False}, headers=user["h"])
-    walk(elderly["id"], flagged=True)
+    final_day(elderly["id"])
     assert notes("gait_pattern_flag")[0].push_status == "muted"
 
 
@@ -196,7 +226,7 @@ def test_push_failure_is_retried(app, client, user, elderly):
         if len(calls) == 1:
             raise OSError("push service down")
     app.extensions["push_sender"] = sender
-    walk(elderly["id"], flagged=True)
+    final_day(elderly["id"])
     n = notes("gait_pattern_flag")[0]
     assert n.push_status == "failed" and n.push_attempts == 1
     retry_pushes()
@@ -222,8 +252,8 @@ def test_upload_runs_the_alert_rules(client, user, elderly, analyzer):
 
 
 def test_read_all(client, user, elderly):
-    walk(elderly["id"], days_ago=1, flagged=True)
-    walk(elderly["id"], flagged=True)
+    final_day(elderly["id"], days_ago=2)
+    final_day(elderly["id"], days_ago=1)
     r = client.post("/api/v1/notifications/read-all", headers=user["h"]).get_json()["data"]
     assert r["marked_read"] == 3                                     # 2 flags + 1 repeated
     assert client.get("/api/v1/notifications", headers=user["h"]).get_json()["meta"]["unread"] == 0

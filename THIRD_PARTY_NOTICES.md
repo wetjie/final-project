@@ -17,8 +17,11 @@ This repository is published as open access. Only components whose licences allo
 | [c3d](https://github.com/EmbodiedCognition/py-c3d) | MIT | Reading motion-capture files (evaluation only, `training/evaluation`) | accuracy check |
 | [scikit-learn](https://github.com/scikit-learn/scikit-learn) | BSD-3-Clause | Random Forest | 4 |
 | [espressif/esp32-camera](https://github.com/espressif/esp32-camera), arduino-esp32 core | Apache-2.0 / LGPL-2.1 | Camera driver, board core | 7 |
-| [fl_chart](https://github.com/imaNNeo/fl_chart) | MIT | App charts | 6 |
-| [flutter_local_notifications](https://github.com/MaikuB/flutter_local_notifications) | BSD-3-Clause | App notifications | 6/8 |
+| [fl_chart](https://github.com/imaNNeo/fl_chart) 1.2.0 | MIT | App trend chart | 6 |
+| [http](https://pub.dev/packages/http) 1.6.0, [intl](https://pub.dev/packages/intl) 0.20.3 | BSD-3-Clause (Dart project authors) | App REST client, dates | 6 |
+| [flutter_secure_storage](https://github.com/juliansteenbakker/flutter_secure_storage) 11.2.0 | BSD-3-Clause | App refresh-token storage | 6 |
+| [file_picker](https://github.com/miguelpruivo/flutter_file_picker) 13.1.0 | MIT | App walk-video upload | 6 |
+| [flutter_local_notifications](https://github.com/MaikuB/flutter_local_notifications) | BSD-3-Clause | Planned for push (not used yet) | 8+ |
 
 ## Patterns adapted (rewritten, with attribution)
 
@@ -26,7 +29,7 @@ This repository is published as open access. Only components whose licences allo
 | --- | --- | --- |
 | [miguelgrinberg/microblog-api](https://github.com/miguelgrinberg/microblog-api) | MIT, © Miguel Grinberg | Revocable access/refresh token design, test layout (Milestone 5) |
 | [Azure-Samples/msdocs-flask-postgresql-sample-app](https://github.com/Azure-Samples/msdocs-flask-postgresql-sample-app) | MIT, © Microsoft | Bicep/azd layout, env-based config (Milestone 10) |
-| [flutter/samples `compass_app`](https://github.com/flutter/samples) | BSD-3-Clause, © The Flutter Authors | Repository/view-model layering (Milestone 6) |
+| [flutter/samples `compass_app`](https://github.com/flutter/samples) | BSD-3-Clause, © The Flutter Authors | Planned for Milestone 6 but not used: the app has its own small API client / session layering |
 
 ## Datasets (not redistributed)
 
@@ -44,6 +47,8 @@ Other clips used in testing are downloaded into the git-ignored `gait_engine/tes
 
 | Dataset | Licence | Used for |
 | --- | --- | --- |
+| Mehdizadeh S., Nabavi H., Sabo A., Arora T., Iaboni A., Taati B., "The Toronto older adults gait archive: video and 3D inertial motion capture data of older adults' walking", *Scientific Data* 9:398, 2022, doi:10.1038/s41597-022-01495-z (data doi:10.6084/m9.figshare.c.5515953) | data CC0 (figshare), article CC BY 4.0 | Front-view cadence check on older adults and the sideways-sway check against balance scores (`docs/stability-protocol.md`). Data stays local. |
+| Eraso Guerrero J. C., Muñoz España E., Muñoz Añasco M., Pinto Lopera J. E., "Dataset for human fall recognition in an uncontrolled environment", *Data in Brief* 45:108610, 2022, doi:10.1016/j.dib.2022.108610 (data: Mendeley Data doi:10.17632/7w7fccy7ky.4) | CC BY 4.0 | Development and test of the experimental fall detector (`docs/stability-protocol.md`). Data stays local. |
 | Schreiber C., Moissenet F., "A multimodal dataset of human gait at different walking speeds established on injury-free adult participants", *Scientific Data* 6:111, 2019, doi:10.1038/s41597-019-0124-4 | CC BY 4.0 | Training the M4 v2 model (healthy slow walkers). Data stays local. |
 | Voisard C. et al., "A Dataset of Clinical Gait Signals with Wearable Sensors from Healthy, Neurological, and Orthopedic Cohorts", *Scientific Data* 2025, doi:10.1038/s41597-025-05959-w (data doi:10.6084/m9.figshare.28806086) | data CC BY (figshare); article CC BY-NC-ND 4.0 (cited only) | External test of the M4 models. Data stays local. |
 | Van Criekinge T. et al., "A full-body motion capture gait dataset of 138 able-bodied adults across the life span and 50 stroke survivors", *Scientific Data* 10:852, 2023, doi:10.1038/s41597-023-02767-y | data CC0 (figshare), article CC BY 4.0 | Training and testing the Milestone 4 Random Forest (`docs/m4-protocol.md`). The data stays local; the trained model is not committed. |

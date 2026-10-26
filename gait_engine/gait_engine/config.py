@@ -40,6 +40,13 @@ class PoseSettings:
     person_max_width_to_height: float = 1.0   # upright: body box no wider than tall
     person_min_height_ratio: float = 0.5      # a second person must be >= half the main person's height
     person_duplicate_iou: float = 0.5         # boxes overlapping more than this are the same person
+    # Frames where the video-mode landmarker finds nobody are tried once more on a square crop
+    # around the person of the last few frames ([owner's videos, 25 Oct 2026]: on a shiny floor
+    # MediaPipe lost a clearly visible walker for 3-4 frames at a time; the crop found them all).
+    # Frames that already have a pose are never changed.
+    retry_missed_with_crop: bool = True
+    retry_crop_expand: float = 0.5            # crop side = larger body-box side x (1 + this)
+    retry_max_gap_s: float = 0.35             # only while the person was seen this recently
 
 
 @dataclass(frozen=True)
@@ -67,6 +74,11 @@ class QualityThresholds:
     front_min_segment_s: float = 1.0            # [engineering] shortest straight stretch that counts (~2 steps)
     front_min_size_change_per_s: float = 0.08   # [engineering] body size must change >= 8 %/s
     front_size_filter_hz: float = 1.0           # [engineering] smoothing of the body-size signal
+    # [owner's videos, 25 Oct 2026] 1-4 frame pose drop-outs cut one walk into stretches shorter than
+    # 1 s. For the VIEW DECISION only, shorter drop-outs are bridged (size interpolated); measurements
+    # still use only frames that have a pose. (A median filter on the size was tried as well; it cut
+    # GPJATK dev walks that were exactly 1 s long and was not needed, so it is not used.)
+    front_bridge_gap_s: float = 0.3             # [engineering] shorter than one step (~0.5 s)
     # Turns: the body is side-on, so shoulder width / torso length drops (owner's corridor
     # videos: ~0.63 walking straight, 0.03-0.27 in turns). [engineering]
     front_turn_ratio_fraction: float = 0.6      # below 60 % of the median ratio = turning

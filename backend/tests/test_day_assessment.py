@@ -1,0 +1,153 @@
+"""Daily pooled gait assessment (docs/m4-daily-protocol.md, check 2).
+
+Walks here are test fixtures built with the real contract and realistic stride timing
+(SIMULATED test data, not measurements)."""
+from datetime import timedelta
+from pathlib import Path
+
+import pytest
+
+import app.assessment as assessment
+from app.analysis import store_result
+from app.day_assessment import _utc_range, finalize, today_so_far
+from app.daily import local_date
+from app.extensions import db
+from app.models import DayAssessment, ElderlyUser, GaitStride, MonitoringSession, Notification, utcnow
+from conftest import auth, fake_result, register
+
+MODELS = Path(__file__).resolve().parents[2] / "training" / "models"
+
+
+def short_walk(eid, day, n_strides=4, view="side", origin="local_video", step=0.55, minute=0, status="done"):
+    """One short walk on a local day: alternating heel strikes, stride 2 x step, stance 60 %."""
+    start, _ = _utc_range(day)
+    t = start + timedelta(hours=10, minutes=minute)
+    s = MonitoringSession(elderly_id=eid, origin=origin, status=status, captured_at=t, finished_at=t)
+    db.session.add(s)
+    db.session.flush()
+    if status != "done":
+        db.session.commit()
+        return s
+    store_result(s, fake_result(cycles=n_strides, origin=origin, view=view), {})
+    s.analysis.strides.clear()
+    for i in range(n_strides):
+        side = "left" if i % 2 == 0 else "right"
+        s.analysis.strides.append(GaitStride(side=side, start_s=1.0 + i * step, duration_s=2 * step, stance_pct=60.0))
+    db.session.commit()
+    return s
+
+
+@pytest.fixture()
+def fake_model(monkeypatch):
+    """Stand-in for the installed model: records what it was given; flags when the cadence is below 100."""
+    seen = []
+    real = assessment.assess_values
+
+    def fake(values, cycles, model_paths, age=None, unit="walk"):
+        from gait_engine.schemas import AssessmentMethod, AssessmentOutcome, AssessmentResult
+        seen.append((values, cycles, unit))
+        if cycles < 10:
+            return AssessmentResult(AssessmentMethod.RANDOM_FOREST, AssessmentOutcome.NOT_ASSESSED,
+                                    (f"{cycles} pooled gait cycles today; the model needs at least 10",),
+                                    model_version="gait_rf_test")
+        flagged = values["cadence"] < 100
+        return AssessmentResult(AssessmentMethod.RANDOM_FOREST,
+                                AssessmentOutcome.FLAGGED if flagged else AssessmentOutcome.NO_FLAG_RAISED,
+                                ("the day's walking-timing pattern looks more like people after a stroke",)
+                                if flagged else ("no flag raised; this does not mean gait is normal",),
+                                model_version="gait_rf_test", model_score=0.6 if flagged else 0.1)
+    monkeypatch.setattr(assessment, "assess_values", fake)
+    yield seen
+    monkeypatch.setattr(assessment, "assess_values", real)
+
+
+def elderly_row(e):
+    return db.session.get(ElderlyUser, e["id"])
+
+
+def test_short_walks_are_pooled_into_one_day(client, user, elderly, fake_model):
+    today = local_date(utcnow())
+    for m in range(3):
+        short_walk(elderly["id"], today, n_strides=4, minute=m)
+    (r,) = today_so_far(elderly_row(elderly))
+    assert r["final"] is False and r["walks"] == 3 and r["strides"] == 12 and r["view"] == "side"
+    values, cycles, unit = fake_model[-1]
+    assert unit == "day" and cycles == 12 and abs(values["cadence"] - 60 / 0.55) < 1e-6
+    assert DayAssessment.query.count() == 0 and Notification.query.count() == 0      # provisional: not stored
+
+
+def test_fewer_than_ten_pooled_strides_is_not_assessed(client, user, elderly, fake_model):
+    today = local_date(utcnow())
+    short_walk(elderly["id"], today, n_strides=4)
+    short_walk(elderly["id"], today, n_strides=4, minute=1)
+    (r,) = today_so_far(elderly_row(elderly))
+    assert r["outcome"] == "not_assessed" and "8 pooled gait cycles" in r["reasons"][0]
+
+
+def test_views_and_simulated_are_kept_apart(client, user, elderly, fake_model):
+    today = local_date(utcnow())
+    short_walk(elderly["id"], today, n_strides=6)
+    short_walk(elderly["id"], today, n_strides=6, view="front", minute=1)
+    short_walk(elderly["id"], today, n_strides=6, origin="simulated", minute=2)
+    got = {(r["view"], r["simulated"]): r["strides"] for r in today_so_far(elderly_row(elderly))}
+    assert got == {("side", False): 6, ("front", False): 6, ("side", True): 6}
+
+
+def test_final_day_is_stored_once_and_alerts_once(client, user, elderly, fake_model):
+    yesterday = local_date(utcnow()) - timedelta(days=1)
+    for m in range(3):
+        short_walk(elderly["id"], yesterday, n_strides=4, step=0.65, minute=m)     # cadence 92: flagged by the fake
+    end = _utc_range(yesterday)[1]
+    assert finalize(now=end + timedelta(minutes=10)) == []                         # too soon after midnight
+    rows = finalize(now=end + timedelta(minutes=40))
+    assert len(rows) == 1 and rows[0].outcome == "flagged" and rows[0].strides == 12 and rows[0].walks == 3
+    assert finalize(now=end + timedelta(hours=2)) == []                            # once
+    flags = Notification.query.filter_by(alert_type="gait_pattern_flag").all()
+    assert len(flags) == 1 and flags[0].details["date"] == yesterday.isoformat()
+
+
+def test_final_waits_while_a_walk_of_that_day_is_still_analysed(client, user, elderly, fake_model):
+    yesterday = local_date(utcnow()) - timedelta(days=1)
+    short_walk(elderly["id"], yesterday, n_strides=12)
+    busy = short_walk(elderly["id"], yesterday, minute=5, status="processing")
+    end = _utc_range(yesterday)[1] + timedelta(hours=1)
+    assert finalize(now=end) == []
+    busy.status = "failed"
+    db.session.commit()
+    assert len(finalize(now=end)) == 1
+
+
+def test_endpoint_shows_today_and_final_days(client, user, elderly, fake_model):
+    today = local_date(utcnow())
+    short_walk(elderly["id"], today - timedelta(days=1), n_strides=12)
+    finalize(now=_utc_range(today - timedelta(days=1))[1] + timedelta(hours=1))
+    short_walk(elderly["id"], today, n_strides=12)
+    url = f"/api/v1/elderly/{elderly['id']}/day-assessments"
+    body = client.get(url, headers=user["h"]).get_json()["data"]
+    assert [r["final"] for r in body["today"]] == [False] and body["today"][0]["strides"] == 12
+    assert len(body["days"]) == 1 and body["days"][0]["final"] is True
+    assert body["days"][0]["outcome"] == "no_flag_raised" and "normal" in body["days"][0]["reasons"][0]
+    stranger = register(client, email="c@example.com", name="Carol")
+    assert client.get(url, headers=auth(stranger)).status_code == 404
+    assert client.get(url + "?days=0", headers=user["h"]).status_code == 422
+
+
+def test_deleting_a_person_removes_their_days_and_notifications(client, user, elderly, fake_model):
+    yesterday = local_date(utcnow()) - timedelta(days=1)
+    short_walk(elderly["id"], yesterday, n_strides=12, step=0.65)
+    finalize(now=_utc_range(yesterday)[1] + timedelta(hours=1))
+    assert DayAssessment.query.count() == 1 and Notification.query.count() == 1
+    assert client.delete(f"/api/v1/elderly/{elderly['id']}", headers=user["h"]).status_code == 200
+    assert DayAssessment.query.count() == 0 and Notification.query.count() == 0
+
+
+@pytest.mark.skipif(not (MODELS / "gait_rf_v2.joblib").is_file(), reason="trained model not installed locally")
+def test_real_model_on_a_pooled_day(app, client, user, elderly):
+    app.config["GAIT_MODEL_PATHS"] = [str(MODELS / "gait_rf_v2.joblib"), str(MODELS / "gait_rf_v2_noage.joblib")]
+    assessment.load_model.cache_clear()
+    today = local_date(utcnow())
+    for m in range(3):
+        short_walk(elderly["id"], today, n_strides=4, minute=m)
+    (r,) = today_so_far(elderly_row(elderly))
+    assert r["method"] == "random_forest" and r["outcome"] in ("flagged", "no_flag_raised")
+    assert r["model_version"].startswith("gait_rf_v2") and 0 <= r["model_score"] <= 1

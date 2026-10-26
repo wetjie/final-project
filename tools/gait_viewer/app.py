@@ -14,6 +14,11 @@ button or when the server stops.
 the skeleton and results. The backend deletes bursts after analysis unless it
 runs with FRAME_RETENTION_HOURS > 0 (development only).
 
+Computer-camera recordings can also be SENT TO THE BACKEND as camera sessions (the same protocol
+as the ESP32, docs/api.md), so they are stored and analysed there like any device walk. Set
+PAPA_GO_DEVICE_KEY (the key of a camera registered on the backend) and optionally PAPA_GO_SERVER
+(default http://127.0.0.1:5000). Without a key nothing is sent.
+
     cd papa_go_v2
     python tools/gait_viewer/app.py          # then open http://127.0.0.1:5050
 """
@@ -41,6 +46,8 @@ from gait_engine.schemas import DataOrigin, SubjectInfo  # noqa: E402
 from gait_engine.video_input import open_frame_burst, open_video  # noqa: E402
 
 ALLOWED = {".mp4", ".mov", ".avi", ".webm", ".ogv", ".mkv"}
+DEVICE_KEY = os.environ.get("PAPA_GO_DEVICE_KEY", "").strip()
+SERVER = os.environ.get("PAPA_GO_SERVER", "http://127.0.0.1:5000").rstrip("/")
 MAX_UPLOAD_MB = 200
 
 UPLOADS = Path(tempfile.mkdtemp(prefix="papa_go_viewer_"))
@@ -252,7 +259,38 @@ def webcam():
         return _error("invalid_subject", str(exc), 400)
     t0 = frames[0][0] if frames else 0
     frames = [(ts - t0, jpg) for ts, jpg in frames]
-    return _analyse_frames(frames, "webcam_" + uuid.uuid4().hex[:12], "电脑摄像头", DataOrigin.LOCAL_VIDEO, subject)
+    backend = _send_to_backend(frames, fmt) if DEVICE_KEY else None
+    resp = _analyse_frames(frames, "webcam_" + uuid.uuid4().hex[:12], "电脑摄像头", DataOrigin.LOCAL_VIDEO, subject)
+    if backend is None:
+        return resp
+    body, status = (resp if isinstance(resp, tuple) else (resp, resp.status_code))
+    data = body.get_json()
+    data["backend"] = backend
+    return jsonify(data), status
+
+
+def _send_to_backend(frames, fmt) -> dict:
+    """Upload one webcam recording as a camera session: open, chunks of <= 60 frames, finish.
+    Returns {"recording_id"} or {"error"}; the local analysis is shown either way."""
+    import requests
+    h = {"X-Device-Key": DEVICE_KEY}
+    try:
+        r = requests.post(f"{SERVER}/api/v1/device/sessions", json={"motion_detected": True}, headers=h, timeout=15)
+        r.raise_for_status()
+        sess = r.json()["data"]
+        size = int(sess.get("chunk_max_frames", 60))
+        for i in range(0, len(frames), size):
+            body = fmt.MAGIC + b"".join(fmt._HEADER.pack(int(ts), len(jpg)) + jpg for ts, jpg in frames[i:i + size])
+            rr = requests.post(f"{SERVER}/api/v1/device/sessions/{sess['session_id']}/frames", params={"index": i // size},
+                               data=body, headers={**h, "Content-Type": "application/octet-stream"}, timeout=60)
+            rr.raise_for_status()
+        rr = requests.post(f"{SERVER}/api/v1/device/sessions/{sess['session_id']}/finish", json={"frames": len(frames)},
+                           headers=h, timeout=30)
+        rr.raise_for_status()
+        return {"recording_id": sess["session_id"], "frames": len(frames), "server": SERVER}
+    except Exception as exc:                       # network, key or validation error: say so on the page
+        detail = getattr(getattr(exc, "response", None), "text", "") or str(exc)
+        return {"error": detail[:300]}
 
 
 @app.get("/video/<name>")
@@ -310,4 +348,5 @@ def _error(code, message, status):
 if __name__ == "__main__":
     port = int(os.environ.get("GAIT_VIEWER_PORT", "5050"))
     print(f"Gait viewer: http://127.0.0.1:{port}  (uploads in {UPLOADS}, deleted on exit)")
+    print(f"Webcam recordings sent to the backend: {SERVER if DEVICE_KEY else 'no (PAPA_GO_DEVICE_KEY not set)'}")
     app.run(host="127.0.0.1", port=port, debug=False, threaded=True)

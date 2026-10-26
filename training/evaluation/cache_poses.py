@@ -8,6 +8,7 @@ Output: training/data/gpjatk/pose_cache/<seq>_<cam>.npz (git-ignored).
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from pathlib import Path
@@ -20,7 +21,7 @@ sys.path.insert(0, str(HERE.parents[1] / "gait_engine"))
 
 from gpjatk import ROOT, sequences  # noqa: E402
 
-CACHE = ROOT / "pose_cache"
+CACHE = ROOT / os.environ.get("GPJATK_POSE_CACHE", "pose_cache")   # another folder to compare pose settings
 CAMS = ("c1", "c2", "c3", "c4")
 
 

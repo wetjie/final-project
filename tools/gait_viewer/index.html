@@ -483,8 +483,10 @@ $("camRecord").addEventListener("click", async () => {
                                                     headers: { "Content-Type": "application/octet-stream" } });
     const json = await res.json();
     if (!res.ok) throw new Error(json.error ? `${json.error.message}（${json.error.code}）` : res.statusText);
-    setStatus(json.result.quality.passed ? `分析完成（${seconds.toFixed(1)} 秒，${fps.toFixed(1)} fps）。`
-      : "未通过质量检查（原因见下方），骨架仍会显示。", !json.result.quality.passed);
+    const saved = json.backend ? (json.backend.recording_id ? `<br>已保存到后端（录像 ${json.backend.recording_id.slice(0, 8)}…，${json.backend.frames} 帧）。`
+      : `<br>没能保存到后端：${json.backend.error}`) : "";
+    setStatus((json.result.quality.passed ? `分析完成（${seconds.toFixed(1)} 秒，${fps.toFixed(1)} fps）。`
+      : "未通过质量检查（原因见下方），骨架仍会显示。") + saved, !json.result.quality.passed || !!(json.backend && json.backend.error));
     show(json);
   } catch (err) {
     setStatus(`分析失败：${err.message}`, true);

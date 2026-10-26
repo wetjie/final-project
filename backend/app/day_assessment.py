@@ -1,0 +1,133 @@
+"""Daily pooled gait assessment (docs/m4-daily-protocol.md).
+
+The model needs >= 10 strides, and one corridor walk has about 2-6. It was trained and tested on
+features pooled over a person's short walks, so the strides of one LOCAL day, one view and real or
+simulated are pooled (gait_engine.pooled, the training definitions) and assessed:
+- "today so far": computed on request, never stored, never alerts;
+- final: once, after the day has ended and its walks are all analysed; only this alerts.
+"""
+from __future__ import annotations
+
+import logging
+from datetime import date, datetime, time, timedelta, timezone
+from zoneinfo import ZoneInfo
+
+from flask import current_app
+from sqlalchemy.exc import IntegrityError
+
+from .daily import SIMULATED, local_date
+from .extensions import db
+from .models import DayAssessment, ElderlyUser, GaitAnalysis, GaitStride, MonitoringSession, utcnow
+
+log = logging.getLogger(__name__)
+
+VIEWS = ("side", "front")
+FINALIZE_AFTER = timedelta(minutes=30)     # after local midnight, so late walks of the day are analysed first
+FINALIZE_LOOKBACK_DAYS = 3                 # days the sweep looks back for days not yet finalized
+BUSY = ("receiving", "queued", "processing")
+
+
+def _utc_range(day: date) -> tuple[datetime, datetime]:
+    """Naive-UTC [start, end) of a local day."""
+    tz = ZoneInfo(current_app.config["LOCAL_TIMEZONE"])
+    start = datetime.combine(day, time.min, tzinfo=tz).astimezone(timezone.utc).replace(tzinfo=None)
+    end = datetime.combine(day + timedelta(days=1), time.min, tzinfo=tz).astimezone(timezone.utc).replace(tzinfo=None)
+    return start, end
+
+
+def _sessions(elderly_id: str, day: date, view: str | None = None, simulated: bool | None = None, *, passed=True):
+    start, end = _utc_range(day)
+    q = MonitoringSession.query.filter(MonitoringSession.elderly_id == elderly_id,
+                                       MonitoringSession.captured_at >= start, MonitoringSession.captured_at < end)
+    if passed:
+        q = (q.join(GaitAnalysis, GaitAnalysis.session_id == MonitoringSession.id)
+             .filter(MonitoringSession.status == "done", GaitAnalysis.quality_passed.is_(True)))
+        if view is not None:
+            q = q.filter(GaitAnalysis.view == view)
+    if simulated is True:
+        q = q.filter(MonitoringSession.origin == SIMULATED)
+    elif simulated is False:
+        q = q.filter(MonitoringSession.origin != SIMULATED)
+    return q
+
+
+def groups(elderly_id: str, day: date) -> list[tuple[str, bool]]:
+    """(view, simulated) pairs that have at least one usable walk on that day."""
+    out = set()
+    for s in _sessions(elderly_id, day).all():
+        if s.analysis.view in VIEWS:
+            out.add((s.analysis.view, s.origin == SIMULATED))
+    return sorted(out)
+
+
+def assess_day(elderly: ElderlyUser, day: date, view: str, simulated: bool) -> dict:
+    """The pooled assessment of one day, view and real/simulated (not stored)."""
+    from .analysis import load_engine
+    from .assessment import assess_values
+    load_engine()
+    from gait_engine.pooled import pooled_features
+    from gait_engine.schemas import StrideRecord
+
+    sessions = _sessions(elderly.id, day, view, simulated).order_by(MonitoringSession.captured_at).all()
+    walks = []
+    for s in sessions:
+        rows = GaitStride.query.filter_by(analysis_id=s.analysis.id).all()
+        walks.append([StrideRecord(r.side, r.start_s, r.duration_s, r.stance_pct) for r in rows])
+    feats = pooled_features(walks) or {}
+    strides = int(feats.get("n_strides", sum(len(w) for w in walks)))
+    values = {**feats, "age": None if elderly.age is None else float(elderly.age)}
+    a = assess_values(values, strides, current_app.config.get("GAIT_MODEL_PATHS"), elderly.age, unit="day")
+    return {"date": day.isoformat(), "view": view, "simulated": simulated, "walks": len(sessions),
+            "strides": strides, "method": a.method.value, "outcome": a.outcome.value, "reasons": list(a.reasons),
+            "model_version": a.model_version, "model_score": a.model_score, "disclaimer": a.disclaimer}
+
+
+def today_so_far(elderly: ElderlyUser) -> list[dict]:
+    """Provisional assessments of the current local day: shown, never stored, never alerting."""
+    day = local_date(utcnow())
+    return [{**assess_day(elderly, day, v, sim), "final": False} for v, sim in groups(elderly.id, day)]
+
+
+def finalize(now: datetime | None = None) -> list[DayAssessment]:
+    """Store the final assessment of every ended day (within the lookback) that has usable walks and
+    none yet; then run the day alerts. Idempotent. Commits."""
+    from .alerts import check_day
+    now = now or utcnow()
+    today = local_date(now)
+    created = []
+    for back in range(1, FINALIZE_LOOKBACK_DAYS + 1):
+        day = today - timedelta(days=back)
+        if now < _utc_range(day)[1] + FINALIZE_AFTER:
+            continue
+        start, end = _utc_range(day)
+        ids = {sid for (sid,) in db.session.query(MonitoringSession.elderly_id)
+               .filter(MonitoringSession.captured_at >= start, MonitoringSession.captured_at < end).distinct()}
+        for eid in ids:
+            if _sessions(eid, day, passed=False).filter(MonitoringSession.status.in_(BUSY)).count():
+                continue                                    # wait until that day's walks are analysed
+            elderly = db.session.get(ElderlyUser, eid)
+            for view, sim in groups(eid, day):
+                if DayAssessment.query.filter_by(elderly_id=eid, day=day, view=view, simulated=sim).first():
+                    continue
+                r = assess_day(elderly, day, view, sim)
+                row = DayAssessment(elderly_id=eid, day=day, view=view, simulated=sim, walks=r["walks"],
+                                    strides=r["strides"], method=r["method"], outcome=r["outcome"],
+                                    reasons=r["reasons"], model_version=r["model_version"],
+                                    model_score=r["model_score"], disclaimer=r["disclaimer"])
+                try:
+                    db.session.add(row)
+                    db.session.commit()
+                except IntegrityError:                      # finalized concurrently by another sweep
+                    db.session.rollback()
+                    continue
+                created.append(row)
+    # alerts for every final day in the window (dedup keys make this safe to repeat, so a failed
+    # alert is retried by the next sweep)
+    first = today - timedelta(days=FINALIZE_LOOKBACK_DAYS)
+    for row in DayAssessment.query.filter(DayAssessment.day >= first, DayAssessment.outcome == "flagged").all():
+        try:
+            check_day(row)
+        except Exception:
+            log.exception("day alert failed for %s %s %s", row.elderly_id, row.day, row.view)
+            db.session.rollback()
+    return created

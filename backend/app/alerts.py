@@ -3,9 +3,11 @@
 Awareness only: an alert never diagnoses, predicts or rules out a stroke, and no alert
 never means "normal". Every rule is a configurable design choice, not a validated threshold.
 
-- `check_session`: runs after a walk is analysed (gait_pattern_flag, _repeated, gait_change).
+- `check_session`: runs after a walk is analysed (gait_change).
+- `check_day`: runs on a FINAL day assessment (gait_pattern_flag, _repeated; docs/m4-daily-protocol.md).
 - `check_devices`: a camera that had been in contact stops (device_offline).
-- `sweep`: failure recovery: walks whose alerts were never checked, device status, push retries.
+- `sweep`: failure recovery: walks whose alerts were never checked, days to finalize, device status,
+  push retries.
 Each alert becomes one notification per linked family member; `dedup_key` (unique per member)
 makes every check safe to repeat.
 """
@@ -21,7 +23,7 @@ from sqlalchemy.exc import IntegrityError
 
 from .daily import SIMULATED, daily_values, local_date
 from .extensions import db
-from .models import Assessment, Device, GaitAnalysis, MonitoringSession, Notification, utcnow
+from .models import Device, MonitoringSession, Notification, utcnow
 
 log = logging.getLogger(__name__)
 
@@ -96,16 +98,7 @@ def check_session(session: MonitoringSession) -> list[Notification]:
         simulated = session.origin == SIMULATED
         day = local_date(session.captured_at)
         name = session.elderly.full_name
-        if a.assessment is not None and a.assessment.outcome == "flagged":
-            created += _notify(session.elderly, "gait_pattern_flag", (
-                f"{name}'s walk at {_local_time(session.captured_at)} was flagged by the gait model: the walking-timing "
-                "pattern looks more like people after a stroke than like healthy adults of this age. "
-                f"{NOT_DIAGNOSIS} Other conditions, such as joint pain, give similar patterns. Watch whether it "
-                f"happens again on other days. {FAST_ADVICE}"),
-                {"model_version": a.assessment.model_version, "model_score": a.assessment.model_score,
-                 "reasons": a.assessment.reasons[1:], "date": day.isoformat()},
-                f"gait_pattern_flag:{session.elderly_id}:{day.isoformat()}", session, simulated)
-            created += _repeated_flags(session, day, simulated)
+        # walk-level flags no longer alert: gait_pattern_flag comes from the final day (check_day)
         if a.view in CADENCE_ERROR:
             b = baseline(session.elderly_id, ALERT_METRIC, a.view, simulated, day)
             if b["status"] == "changed":
@@ -121,31 +114,41 @@ def check_session(session: MonitoringSession) -> list[Notification]:
     return created
 
 
-def _repeated_flags(session, day, simulated):
+def check_day(row) -> list[Notification]:
+    """Alerts from a FINAL day assessment (docs/m4-daily-protocol.md): gait_pattern_flag once per person,
+    view and day, and the repeated-flag rule over final days. Idempotent (dedup keys). Commits."""
+    from .models import DayAssessment, ElderlyUser
+    created = []
+    if row.outcome != "flagged":
+        return created
+    elderly = db.session.get(ElderlyUser, row.elderly_id)
+    name, day = elderly.full_name, row.day
+    created += _notify(elderly, "gait_pattern_flag", (
+        f"{name}'s walks on {day.strftime('%d %b')} ({row.walks} walks, {row.strides} strides, {row.view} view) were "
+        "flagged by the gait model: the day's walking-timing pattern looks more like people after a stroke than "
+        f"like healthy adults of this age. {NOT_DIAGNOSIS} Other conditions, such as joint pain, give similar "
+        f"patterns. Watch whether it happens again on other days. {FAST_ADVICE}"),
+        {"model_version": row.model_version, "model_score": row.model_score, "reasons": row.reasons[1:],
+         "date": day.isoformat(), "view": row.view, "walks": row.walks, "strides": row.strides},
+        f"gait_pattern_flag:{row.elderly_id}:{row.view}:{day.isoformat()}", None, row.simulated)
     window = _cfg("ALERT_REPEAT_WINDOW_DAYS")
-    since = utcnow() - timedelta(days=(utcnow().date() - day).days + window + 1)
-    q = (db.session.query(MonitoringSession.captured_at)
-         .join(GaitAnalysis, GaitAnalysis.session_id == MonitoringSession.id)
-         .join(Assessment, Assessment.analysis_id == GaitAnalysis.id)
-         .filter(MonitoringSession.elderly_id == session.elderly_id, MonitoringSession.status == "done",
-                 MonitoringSession.captured_at >= since, Assessment.outcome == "flagged"))
-    q = q.filter(MonitoringSession.origin == SIMULATED) if simulated else q.filter(MonitoringSession.origin != SIMULATED)
     first = day - timedelta(days=window - 1)
-    flag_days = sorted({d for (t,) in q.all() if first <= (d := local_date(t)) <= day})
-    if len(flag_days) < _cfg("ALERT_REPEAT_DAYS"):
-        return []
-    recent = Notification.query.filter(
-        Notification.elderly_id == session.elderly_id, Notification.alert_type == "gait_pattern_flag_repeated",
-        Notification.is_simulated.is_(simulated),
-        Notification.created_at >= utcnow() - timedelta(days=window)).first()
-    if recent is not None:                                 # once per window
-        return []
-    name = session.elderly.full_name
-    return _notify(session.elderly, "gait_pattern_flag_repeated", (
-        f"{name}'s walks were flagged by the gait model on {len(flag_days)} different days in the last {window} days. "
-        f"Consider checking in with {name} and, if it continues, with a health professional. {NOT_DIAGNOSIS} "
-        f"{FAST_ADVICE}"), {"flag_days": [d.isoformat() for d in flag_days], "window_days": window},
-        f"gait_pattern_flag_repeated:{session.elderly_id}:{day.isoformat()}", session, simulated)
+    flag_days = sorted({d for (d,) in db.session.query(DayAssessment.day).filter(
+        DayAssessment.elderly_id == row.elderly_id, DayAssessment.simulated.is_(row.simulated),
+        DayAssessment.outcome == "flagged", DayAssessment.day >= first, DayAssessment.day <= day).all()})
+    if len(flag_days) >= _cfg("ALERT_REPEAT_DAYS"):
+        recent = Notification.query.filter(
+            Notification.elderly_id == row.elderly_id, Notification.alert_type == "gait_pattern_flag_repeated",
+            Notification.is_simulated.is_(row.simulated),
+            Notification.created_at >= utcnow() - timedelta(days=window)).first()
+        if recent is None:                                 # once per window
+            created += _notify(elderly, "gait_pattern_flag_repeated", (
+                f"{name}'s walks were flagged by the gait model on {len(flag_days)} different days in the last "
+                f"{window} days. Consider checking in with {name} and, if it continues, with a health professional. "
+                f"{NOT_DIAGNOSIS} {FAST_ADVICE}"), {"flag_days": [d.isoformat() for d in flag_days], "window_days": window},
+                f"gait_pattern_flag_repeated:{row.elderly_id}:{day.isoformat()}", None, row.simulated)
+    db.session.commit()
+    return created
 
 
 def check_devices() -> list[Notification]:
@@ -228,7 +231,10 @@ def sweep(started_at=None) -> dict:
         MonitoringSession.finished_at <= now - timedelta(seconds=SWEEP_MIN_AGE_S)).all()
     for s in unchecked:
         check_session(s)
+    from .day_assessment import finalize
+    days = finalize(now)
     devices = []
     if started_at is None or (now - started_at).total_seconds() >= _cfg("DEVICE_OFFLINE_AFTER_S"):
         devices = check_devices()
-    return {"sessions_checked": len(unchecked), "device_alerts": len(devices), "pushes_retried": retry_pushes()}
+    return {"sessions_checked": len(unchecked), "days_finalized": len(days), "device_alerts": len(devices),
+            "pushes_retried": retry_pushes()}

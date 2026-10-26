@@ -105,6 +105,10 @@ class ElderlyUser(db.Model):
     family_members = db.relationship("FamilyMember", secondary=family_elderly, back_populates="elderly")
     sessions = db.relationship("MonitoringSession", back_populates="elderly", cascade="all, delete-orphan")
     devices = db.relationship("Device", back_populates="elderly", cascade="all, delete-orphan")
+    # SQLite does not enforce ON DELETE CASCADE here (no PRAGMA foreign_keys), so deleting a profile
+    # removes these through the ORM (privacy: nothing of the person is left behind)
+    day_assessments = db.relationship("DayAssessment", cascade="all, delete-orphan", passive_deletes=False)
+    notifications = db.relationship("Notification", cascade="all, delete-orphan", passive_deletes=False)
 
     def to_dict(self):
         return {"id": self.id, "full_name": self.full_name, "age": self.age, "gender": self.gender,
@@ -290,6 +294,35 @@ class Assessment(db.Model):
     def to_dict(self):
         return {"method": self.method, "outcome": self.outcome, "reasons": self.reasons,
                 "model_version": self.model_version, "model_score": self.model_score,
+                "disclaimer": self.disclaimer, "assessed_at": iso(self.assessed_at)}
+
+
+class DayAssessment(db.Model):
+    """FINAL assessment of one person's day, one view, real or simulated (docs/m4-daily-protocol.md):
+    the strides of that day's walks pooled and assessed once, after the local day has ended.
+    Only these raise gait_pattern_flag alerts. The provisional "today so far" is never stored."""
+    __tablename__ = "day_assessments"
+    __table_args__ = (db.UniqueConstraint("elderly_id", "day", "view", "simulated", name="uq_day_assessment"),)
+    id = db.Column(db.String(36), primary_key=True, default=new_id)
+    elderly_id = db.Column(db.String(36), db.ForeignKey("elderly_users.id", ondelete="CASCADE"), nullable=False,
+                           index=True)
+    day = db.Column(db.Date, nullable=False)                 # local day (LOCAL_TIMEZONE)
+    view = db.Column(db.String(8), nullable=False)           # side | front
+    simulated = db.Column(db.Boolean, nullable=False)
+    walks = db.Column(db.Integer, nullable=False)
+    strides = db.Column(db.Integer, nullable=False)
+    method = db.Column(db.String(24), nullable=False)
+    outcome = db.Column(db.String(24), nullable=False)       # flagged | no_flag_raised | not_assessed
+    reasons = db.Column(db.JSON, nullable=False, default=list)
+    model_version = db.Column(db.String(64))
+    model_score = db.Column(db.Float)                        # RF only; a model score, not a probability
+    disclaimer = db.Column(db.String(300), nullable=False)
+    assessed_at = db.Column(db.DateTime, nullable=False, default=utcnow)
+
+    def to_dict(self):
+        return {"date": self.day.isoformat(), "view": self.view, "simulated": self.simulated, "final": True,
+                "walks": self.walks, "strides": self.strides, "method": self.method, "outcome": self.outcome,
+                "reasons": self.reasons, "model_version": self.model_version, "model_score": self.model_score,
                 "disclaimer": self.disclaimer, "assessed_at": iso(self.assessed_at)}
 
 

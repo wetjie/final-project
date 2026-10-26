@@ -1,6 +1,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- The app talks to the Papa Go server (/api/v1). -->
+    <uses-permission android:name="android.permission.INTERNET"/>
     <application
-        android:label="flutter_application_1"
+        android:label="GaitSafe AI"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
         <activity

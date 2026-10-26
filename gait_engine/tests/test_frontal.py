@@ -55,7 +55,34 @@ class ViewDetectionTests(unittest.TestCase):
         self.assertTrue(front_segments(slow, QualityThresholds(front_min_size_change_per_s=0.005)))
 
 
+    def test_short_pose_dropouts_do_not_split_a_walk(self):
+        # 6-frame (0.2 s) drop-outs every 0.9 s: no stretch reaches 1 s without bridging
+        seq = front_walk_sequence(duration_s=5.0)
+        for start in range(20, len(seq.frames) - 6, 27):
+            for i in range(start, start + 6):
+                seq.frames[i] = replace(seq.frames[i], landmarks=None)
+        self.assertEqual(front_segments(seq, replace(CFG.quality, front_bridge_gap_s=0.0)), [])
+        segs = front_segments(seq, CFG.quality)
+        self.assertGreaterEqual(sum(g.end - g.start for g in segs) / 30.0, CFG.quality.min_front_walk_s)
+        self.assertEqual(assess(seq, CFG.quality).view, FRONT)
+
+    def test_long_dropouts_are_not_bridged(self):
+        seq = front_walk_sequence(duration_s=5.0)
+        for start in range(20, len(seq.frames) - 12, 27):     # 0.4 s gaps: longer than front_bridge_gap_s
+            for i in range(start, start + 12):
+                seq.frames[i] = replace(seq.frames[i], landmarks=None)
+        self.assertEqual(front_segments(seq, CFG.quality), [])
+
+
 class SimulatedTimingTests(unittest.TestCase):
+    def test_strides_carry_the_whole_stance(self):
+        # simulated truth: stance 60 % of every stride; strides are pooled per day by the backend
+        q, m = run()
+        pcts = [s.stance_pct for s in m.strides if s.stance_pct is not None]
+        self.assertGreaterEqual(len(pcts), len(m.strides) // 2)
+        for p in pcts:
+            self.assertAlmostEqual(p, 60.0, delta=6.0)
+
     def test_symmetric_walk(self):
         q, m = run()          # truth: stride 1.10 s, cadence 109.1, step 0.55 s, stance 60 %, asymmetry 0
         self.assertAlmostEqual(value(m, "stride_time"), 1.10, delta=0.03)

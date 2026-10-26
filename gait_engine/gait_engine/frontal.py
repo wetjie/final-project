@@ -35,7 +35,7 @@ stride length, the camera's field of view) is known.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
 from scipy.signal import butter, filtfilt, find_peaks
@@ -108,8 +108,8 @@ def detect_stances(seq: PoseSequence, segments: list[WalkSegment], s: GaitSettin
         # make far and near steps look different
         scale = np.exp(filtfilt(b_size, a_size, np.log(torso[seg.start:seg.end])))
         t = times[seg.start:seg.end]
-        for side, idx in FOOT.items():
-            foot = lm[:, list(idx)][:, :, [X, Y]].mean(axis=1) * [w, h]
+        feet = {side: lm[:, list(idx)][:, :, [X, Y]].mean(axis=1) * [w, h] for side, idx in FOOT.items()}
+        for side, foot in feet.items():
             foot = np.stack([filtfilt(b, a, foot[:, c]) for c in range(2)], axis=1)
             speed = np.linalg.norm(np.gradient(foot, t, axis=0), axis=1) / scale
             threshold = s.front_stance_speed_fraction * np.percentile(speed, 90)
@@ -278,7 +278,23 @@ def measure_front(seq: PoseSequence, segments: list[WalkSegment], s: GaitSetting
     metrics.update(_stance_from_durations(stances, stride, s, f"{note}; {FRONT_UNVALIDATED}"))
     metrics["step_time_symmetry_ratio"] = _step_ratio_from_onsets(stances, s, f"{note}; {FRONT_UNVALIDATED}")
     metrics.update(front_distances(seq, used, stances, metrics["stride_time"].value, note, subject))
-    return GaitMeasurement(metrics, len(c.strides), warnings, events, stride_records(c, s))
+    return GaitMeasurement(metrics, len(c.strides), warnings, events, stride_records(_with_stance(c, stances, s), s))
+
+
+def _with_stance(c, stances: list[Stance], s: GaitSettings):
+    """Each stride gets the stance % of the whole still-foot stance of the same foot that starts
+    within `front_event_snap_s` of it (ankle-distance strikes come up to ~0.2 s after the heel
+    strike walking towards the camera), so front-view strides can be pooled per day like side-view
+    ones. Strides without such a stance keep None."""
+    whole = [st for st in stances if not st.cut_start and not st.cut_end]
+    strides = []
+    for side, duration, pct, t0 in c.strides:
+        near = [st for st in whole if st.side == side and abs(st.start_s - t0) <= s.front_event_snap_s]
+        if near and duration > 0:
+            st = min(near, key=lambda x: abs(x.start_s - t0))
+            pct = (st.end_s - st.start_s) / duration * 100
+        strides.append((side, duration, pct, t0))
+    return replace(c, strides=strides)
 
 
 def _snapped_events(c, onsets, s: GaitSettings) -> dict:

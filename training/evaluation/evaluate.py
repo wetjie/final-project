@@ -10,6 +10,7 @@ Needs the pose cache from cache_poses.py. Writes results/<split>[_20fps].json
 from __future__ import annotations
 
 import argparse
+import os
 import json
 import sys
 from pathlib import Path
@@ -24,7 +25,7 @@ from gpjatk import MOCAP_HZ, ROOT, heights, load_camera, load_markers, sequences
 from reference import reference_events, reference_metrics  # noqa: E402
 from scoring import DISTANCES, TEMPORAL, events_summary, summarise  # noqa: E402
 
-CACHE = ROOT / "pose_cache"
+CACHE = ROOT / os.environ.get("GPJATK_POSE_CACHE", "pose_cache")   # another folder to compare pose settings
 RESULTS = HERE / "results"
 MARKERS = ["LHEE", "RHEE", "LTOE", "RTOE", "LPSI", "RPSI"]
 
@@ -166,7 +167,7 @@ def main():
                 rows.append(r)
     rep = report(rows)
     RESULTS.mkdir(exist_ok=True)
-    name = f"{args.split}{'_%dfps' % args.fps if args.fps else ''}.json"
+    name = f"{args.split}{'_%dfps' % args.fps if args.fps else ''}{os.environ.get('GPJATK_RESULTS_SUFFIX', '')}.json"
     (RESULTS / name).write_text(json.dumps({"report": rep, "rows": rows}, indent=1), encoding="utf-8")
     print_report(rep)
 

@@ -1,0 +1,96 @@
+"""Sway and fall detectors (docs/stability-protocol.md) on SIMULATED pose sequences with known truth.
+These check the arithmetic, not accuracy on real people (that is the protocol's job)."""
+import math
+import unittest
+from dataclasses import replace
+
+import numpy as np
+
+from gait_engine.config import EngineConfig
+from gait_engine.frontal import front_stretches
+from gait_engine.pipeline import measure_for_view
+from gait_engine.pose import PoseFrame, PoseSequence
+from gait_engine.stability import detect_fall, trunk_sway
+from gait_engine.video_input import SourceInfo
+from helpers import front_walk_sequence, landmarks
+
+CFG = EngineConfig()
+
+
+def with_sway(seq, amp_torso, stride_s=1.1):
+    """Add a sideways hip-and-body oscillation of +-amp torso lengths at the stride rate."""
+    out = []
+    w = seq.source.width
+    for f in seq.frames:
+        if f.landmarks is None:
+            out.append(f); continue
+        lm = f.landmarks.copy()
+        torso_px = np.linalg.norm((lm[[11, 12], :2].mean(0) - lm[[23, 24], :2].mean(0)) * [w, seq.source.height])
+        shift = amp_torso * torso_px / w * math.sin(2 * math.pi * f.timestamp_ms / 1000 / stride_s)
+        lm[:, 0] += shift
+        out.append(replace(f, landmarks=lm))
+    return PoseSequence(seq.source, out, seq.model)
+
+
+def sway_of(seq):
+    m = measure_for_view(seq, "front", CFG)
+    return trunk_sway(seq, front_stretches(seq, CFG.quality, CFG.gait), m.strides)
+
+
+class SwayTests(unittest.TestCase):
+    def test_injected_sway_is_recovered(self):
+        base, _ = sway_of(front_walk_sequence(duration_s=5.0))
+        big, n = sway_of(with_sway(front_walk_sequence(duration_s=5.0), 0.2))
+        self.assertGreaterEqual(n, 2)
+        self.assertLess(base, 0.05)                          # the simulated walker does not sway
+        self.assertAlmostEqual(big, 0.4, delta=0.08)         # peak-to-peak of +-0.2 torso lengths
+
+    def test_too_few_strides_gives_no_value(self):
+        v, n = trunk_sway(front_walk_sequence(), [], [])
+        self.assertIsNone(v)
+        self.assertEqual(n, 0)
+
+
+def standing_then(fall: str | None, fps=30.0, seconds=4.0, at=2.0):
+    """A person standing still; fall="across" lies down across the picture at `at`,
+    fall="towards" lies towards the camera (head nearer, so lower in the image than the hips)."""
+    info = SourceInfo("video", "sim", fps, int(seconds * fps), 1280, 720)
+    frames = []
+    for i in range(int(seconds * fps)):
+        t = i / fps
+        lm = landmarks()                                    # standing: nose 0.15, hips 0.55, ankles 0.85
+        if fall and t >= at:
+            if fall == "across":                            # body horizontal: wide, short
+                ys = lm[:, 1].copy()
+                lm[:, 0] = 0.3 + (0.85 - ys) * 0.7 * 720 / 1280
+                lm[:, 1] = 0.8 + (ys - 0.5) * 0.05
+            else:                                           # towards the camera: head below the hips
+                lm[:, 1] = 0.98 - (lm[:, 1] - 0.15)            # head 0.98, hips 0.58, feet 0.26
+        frames.append(PoseFrame(i, int(t * 1000), True, 120.0, 1, lm))
+    return PoseSequence(info, frames)
+
+
+class FallTests(unittest.TestCase):
+    def test_lying_across_is_a_fall(self):
+        ev = detect_fall(standing_then("across"))
+        self.assertIsNotNone(ev)
+        self.assertGreaterEqual(ev.aspect, 1.3)
+        self.assertAlmostEqual(ev.time_s, 2.0, delta=0.2)
+
+    def test_lying_towards_the_camera_is_a_fall(self):
+        ev = detect_fall(standing_then("towards"))
+        self.assertIsNotNone(ev)
+        self.assertLessEqual(ev.head_hip, -0.52)
+
+    def test_standing_is_not_a_fall(self):
+        self.assertIsNone(detect_fall(standing_then(None)))
+
+    def test_a_short_posture_is_not_a_fall(self):
+        # fallen posture for 0.5 s only, then standing again
+        seq = standing_then("across", seconds=4.0)
+        frames = [f if not (2.5 <= f.timestamp_ms / 1000) else replace(f, landmarks=landmarks()) for f in seq.frames]
+        self.assertIsNone(detect_fall(PoseSequence(seq.source, frames)))
+
+
+if __name__ == "__main__":
+    unittest.main()

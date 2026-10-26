@@ -11,7 +11,9 @@ changes steadily (approaching = growing, receding = shrinking). Standing still
 is left out, and so are turns: while turning the body is side-on, so its
 shoulder width shrinks relative to its torso length (`turning_mask`). Frames where part of the body is outside the
 picture are left out too, because a person walking up to the camera always
-ends up too close to it.
+ends up too close to it. For this decision only, drop-outs shorter than
+`front_bridge_gap_s` are bridged, so a few lost pose frames do not cut one walk
+into pieces.
 """
 from __future__ import annotations
 
@@ -123,13 +125,21 @@ def front_segments(seq: PoseSequence, t: QualityThresholds) -> list[WalkSegment]
         return []
     usable = in_frame_mask(seq) & ~turning_mask(seq, t)        # view decision: whole body; measurement relaxes this
     torso = torso_lengths(seq)
-    usable &= torso > 0
+    usable &= np.nan_to_num(torso) > 0
+    log_torso = np.log(np.where(usable, torso, 1.0))
+    seen = usable.copy()
+    gap = int(round(t.front_bridge_gap_s * fps))
+    for s, e in runs(~usable):
+        if s > 0 and e < len(usable) and e - s <= gap:
+            usable[s:e] = True                     # short drop-out inside a walk: size interpolated below
     b, a = butter(2, min(t.front_size_filter_hz / (fps / 2), 0.99))
     segments = []
     for s, e in runs(usable):
         if (e - s) / fps < t.front_min_segment_s or e - s <= 3 * max(len(a), len(b)):
             continue
-        log_size = filtfilt(b, a, np.log(torso[s:e]))
+        idx = np.arange(s, e)
+        x = np.interp(idx, idx[seen[s:e]], log_torso[s:e][seen[s:e]])
+        log_size = filtfilt(b, a, x)
         rate = np.gradient(log_size) * fps          # relative size change per second
         for s2, e2 in runs(np.abs(rate) > t.front_min_size_change_per_s):
             if (e2 - s2) / fps >= t.front_min_segment_s:

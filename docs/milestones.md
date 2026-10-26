@@ -631,3 +631,46 @@ Profile and Settings were merged into one grouped screen.
 - A flag reaches the family the morning after.
 - Walks uploaded after their day was finalized are not added to it.
 - Found while testing, not fixed: if the server is unreachable when the app starts, the app shows the login screen even though the saved token is still valid. This is the likely cause of the earlier unexplained logouts.
+
+## Owner's webcam walks: all 10 analysed (25 Oct 2026)
+
+The owner recorded 10 walks in the living room (laptop webcam, 1280×720, only **15 fps** in the evening light, shiny floor with reflections): 4 side views, 6 front views. With the engine as it was, **8 of 10** gave results; 2 front-view walks failed (`body_not_in_frame`, `unsupported_view`).
+
+**Why they failed**
+- MediaPipe lost the clearly visible walker for 3–4 frames at a time (probably the reflection under the feet), so the walk was cut into pieces shorter than the 1 s a stretch needs.
+- Single wrong pose frames (torso 164 → 52 → 147 px) also split one walk into two.
+
+**Changes** (details and GPJATK re-check in `docs/accuracy-protocol.md`, "Changes")
+- Pose: a frame where nobody is found, shortly after the person was seen, is retried on a crop around them. Frames with a pose are never changed.
+- View decision: pose drop-outs up to 0.3 s are bridged. Measurements still use only real pose frames.
+- Tried and dropped: a median filter on the body size (it cut short GPJATK walks); interpolating landmarks across gaps for the measurements (made one of the owner's walks worse and did not fix the other).
+
+**Result**: all 10 walks give results through the real engine (`analyse()` from the video file). GPJATK: no walk got worse in dev or test, and front-away coverage rose slightly in both.
+
+**Limits, stated honestly**
+- The first front walk (01:22:59) has only **2 cycles** of usable walking (the person is lost far away and walks out of the picture near the camera). Its cadence (99) and stride time (1.42 s, about 85 steps/min) disagree, so treat it as a rough value. Most walks have fewer than 10 cycles and carry the "low reliability" warning; the daily pooled assessment exists for that reason.
+- 15 fps is half the 30 fps of the validation studies; the result carries a warning.
+- There is no reference (mocap or manual count) for the owner's walks, so their accuracy is unknown.
+
+## Front view, unsteady walking and falls (26 Oct 2026)
+
+Owner's request: improve the front-view algorithm, add alerts for clearly unsteady walking and falls, and find older-adult video data. Details and every number: `docs/accuracy-protocol.md` ("Changes", 26 Oct) and `docs/stability-protocol.md` (fixed before the new data was opened).
+
+**Front view (GPJATK dev set)**
+- Kept: each front-view stride now carries the stance % of its whole still-foot stance (207 of 253 dev strides; accuracy 0.888), so front walks count in the daily pooled symmetry. Published metrics unchanged.
+- Rejected on evidence: left/right from image position (MediaPipe's own labels are already right in 97–100 % of frames; stance accuracy fell) and a separate stance threshold for walking away (coverage fell from 0.98 to 0.34–0.85).
+- Finding: the reference has 5.8 whole stances per walk; about 3 are cut by the start or end of the usable stretch. Only longer recordings (the 45 s firmware plan) can recover them.
+
+**Data, approved by the owner**: Toronto Older Adults Gait Archive (14 people aged 75–99, CC0) and CAUCAFall (10 adults, simulated falls and daily activities, CC BY 4.0). Both stay local.
+
+**Results (run once each)**
+
+| Check | Result | Decision |
+| --- | --- | --- |
+| Front cadence on older adults (Toronto, vs Xsens, 11 people) | 0.835 by the pre-set rule (passes); 0.913 after removing turns from the reference (decided after the result). 4 of 11 still 12–20 % too high | Passes, with an open problem: over-counting for some slow walkers |
+| Sideways sway vs balance (Toronto, 14 people) | ρ with Berg = −0.11 (needed ≤ −0.5); 1 person flagged | **Fails**: shown as information only, **no alert** |
+| Fall detector (CAUCAFall test subjects) | sensitivity 0.72, specificity 0.88 (needed ≥ 0.90 each; dev was 0.84 / 1.00) | **Fails**: **not shipped** |
+
+Neither the sway measure nor the fall detector (`gait_engine/stability.py`) is wired into the analysis or the alerts.
+
+**Tests**: gait engine 141/141 (incl. new `test_stability.py`, `test_pose_retry.py`), backend 93/93 (the per-chunk presence check and its 2 tests were removed: the agreed firmware plan stops recording on camera motion instead).

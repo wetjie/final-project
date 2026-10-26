@@ -10,6 +10,10 @@ pose only counts as a person when it is plausible (see `select_people`), and
 the person followed is the one continuing from the previous frame, not simply
 the largest pose.
 
+When the landmarker finds nobody in a frame although the person was seen a
+moment ago, that frame is tried once more on a crop around them
+(`PoseSettings.retry_missed_with_crop`); frames that have a pose are never changed.
+
 `PoseSequence.to_myogait_pivot()` converts the result into myogait's pivot
 format, which the gait measurements in Milestone 3 consume.
 """
@@ -142,6 +146,16 @@ class PoseEstimator:
             min_tracking_confidence=settings.min_tracking_confidence,
             output_segmentation_masks=False,
         ))
+        self._retry = None
+        if settings.retry_missed_with_crop:
+            self._retry = PoseLandmarker.create_from_options(PoseLandmarkerOptions(
+                base_options=BaseOptions(model_asset_buffer=model_path.read_bytes()),
+                running_mode=RunningMode.IMAGE,
+                num_poses=1,
+                min_pose_detection_confidence=settings.min_pose_detection_confidence,
+                min_pose_presence_confidence=settings.min_pose_presence_confidence,
+                output_segmentation_masks=False,
+            ))
 
     def __enter__(self):
         return self
@@ -153,10 +167,14 @@ class PoseEstimator:
         if self._landmarker is not None:
             self._landmarker.close()
             self._landmarker = None
+        if self._retry is not None:
+            self._retry.close()
+            self._retry = None
 
     def run(self, source: FrameSource) -> PoseSequence:
         seq = PoseSequence(source.info, model=self.model_name)
         prev = None                      # person followed in the previous frame
+        prev_ms = None                   # when that person was last seen
         for frame in source.frames():
             if frame.rgb is None:
                 seq.frames.append(PoseFrame(frame.index, frame.timestamp_ms, False, None, 0))
@@ -165,16 +183,36 @@ class PoseEstimator:
             luma = float(cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY).mean())
             image = self._mp.Image(image_format=self._mp.ImageFormat.SRGB, data=np.ascontiguousarray(rgb))
             result = self._landmarker.detect_for_video(image, frame.timestamp_ms)
-            poses = [
-                np.array([[lm.x, lm.y, lm.z, lm.visibility] for lm in pose], dtype=np.float32)
-                for pose in result.pose_landmarks
-            ]
+            poses = [_array(pose) for pose in result.pose_landmarks]
             h, w = rgb.shape[:2]
+            recent = prev is not None and frame.timestamp_ms - prev_ms <= self.settings.retry_max_gap_s * 1000
+            if not poses and recent and self._retry is not None:
+                poses = self._retry_on_crop(rgb, prev)
             main, people = select_people(poses, prev, w / h, self.settings)
             if main is not None:
-                prev = main
+                prev, prev_ms = main, frame.timestamp_ms
             seq.frames.append(PoseFrame(frame.index, frame.timestamp_ms, True, luma, people, main))
         return seq
+
+    def _retry_on_crop(self, rgb: np.ndarray, prev: np.ndarray) -> list[np.ndarray]:
+        """One more try on a square crop around the person last seen; landmarks back in full-image coords."""
+        h, w = rgb.shape[:2]
+        x0, x1 = float(prev[:, X].min()) * w, float(prev[:, X].max()) * w
+        y0, y1 = float(prev[:, Y].min()) * h, float(prev[:, Y].max()) * h
+        side = max(x1 - x0, y1 - y0) * (1 + self.settings.retry_crop_expand)
+        cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+        a0, b0 = int(max(0, cx - side / 2)), int(max(0, cy - side / 2))
+        a1, b1 = int(min(w, cx + side / 2)), int(min(h, cy + side / 2))
+        if a1 - a0 < 16 or b1 - b0 < 16:
+            return []
+        crop = self._mp.Image(image_format=self._mp.ImageFormat.SRGB, data=np.ascontiguousarray(rgb[b0:b1, a0:a1]))
+        out = []
+        for pose in self._retry.detect(crop).pose_landmarks:
+            p = _array(pose)
+            p[:, X] = (p[:, X] * (a1 - a0) + a0) / w
+            p[:, Y] = (p[:, Y] * (b1 - b0) + b0) / h
+            out.append(p)
+        return out
 
     def _fit(self, rgb: np.ndarray) -> np.ndarray:
         h, w = rgb.shape[:2]
@@ -182,6 +220,10 @@ class PoseEstimator:
             return rgb
         scale = self.settings.max_dimension / max(h, w)
         return cv2.resize(rgb, (int(w * scale), int(h * scale)), interpolation=cv2.INTER_AREA)
+
+
+def _array(pose) -> np.ndarray:
+    return np.array([[lm.x, lm.y, lm.z, lm.visibility] for lm in pose], dtype=np.float32)
 
 
 def _box(lm: np.ndarray, aspect: float) -> tuple[float, float, float, float]:

@@ -267,3 +267,39 @@ class StrideRecordTests(unittest.TestCase):
         self.assertEqual(len(m.strides), m.cycles_detected)
         self.assertAlmostEqual(sum(s.duration_s for s in m.strides) / len(m.strides), value(m, "stride_time"), places=2)
         self.assertEqual([s.start_s for s in m.strides], sorted(s.start_s for s in m.strides))
+
+
+class StrikeCleaningTests(unittest.TestCase):
+    """Ankle-distance extrema: the vertical ankle distance changes sign at every step."""
+
+    def test_alternation_drops_jitter_extrema(self):
+        import numpy as np
+        from gait_engine.frontal import _alternating
+        d = np.zeros(100)
+        found = [(10, 1), (14, -1), (16, 1), (30, -1), (50, 1), (52, 1), (70, -1)]
+        for i, sg in found:
+            d[i] = sg * (1.0 if i in (16, 30, 50, 70) else 0.2)    # the big ones are the real steps
+        kept = _alternating(found, d, min_gap=9)
+        self.assertEqual(kept, [(16, 1), (30, -1), (50, 1), (70, -1)])
+
+    def test_turn_near_the_camera_is_left_out_when_enabled(self):
+        # walk towards the camera, turn, walk away: the turn (size peak) is cut when the margin is on
+        towards = front_walk_sequence(duration_s=4.0)
+        away = front_walk_sequence(duration_s=4.0, towards=False, start_m=towards_end_m())
+        seq = concat(towards, away)
+        on = replace(CFG.gait, front_reversal_margin_s=1.0)
+        from gait_engine.frontal import front_stretches
+        frames_on = sum(g.end - g.start for g in front_stretches(seq, CFG.quality, on))
+        frames_off = sum(g.end - g.start for g in front_stretches(seq, CFG.quality, CFG.gait))
+        self.assertLess(frames_on, frames_off)
+
+
+def towards_end_m():
+    return 6.5 - 1.0 * 4.0          # front_walk_sequence defaults: start 6.5 m, 1 m/s
+
+
+def concat(a, b):
+    from gait_engine.pose import PoseSequence
+    off = a.frames[-1].timestamp_ms + round(1000 / a.source.fps)
+    frames = list(a.frames) + [replace(f, index=f.index + len(a.frames), timestamp_ms=f.timestamp_ms + off) for f in b.frames]
+    return PoseSequence(replace(a.source, frame_count=len(frames)), frames, a.model)

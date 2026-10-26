@@ -81,6 +81,8 @@ def front_stretches(seq: PoseSequence, t: QualityThresholds, s: GaitSettings) ->
     torso = torso_lengths(seq)
     h = seq.source.height or 1
     usable = in_frame_mask(seq, FRONT_FRAME_LANDMARKS) & ~turning_mask(seq, t) & (np.nan_to_num(torso) >= s.front_min_torso_fraction * h)
+    if s.front_reversal_margin_s > 0:
+        usable &= ~_near_reversals(seq, torso, s.front_reversal_margin_s)
     out = []
     for a, b in runs(usable):
         if (b - a) / fps < t.front_min_segment_s:
@@ -88,6 +90,25 @@ def front_stretches(seq: PoseSequence, t: QualityThresholds, s: GaitSettings) ->
         tt = np.array([seq.frames[i].timestamp_ms / 1000 for i in range(a, b)])
         slope = float(np.polyfit(tt, np.log(torso[a:b]), 1)[0])       # relative size change per second
         out.append(WalkSegment(a, b, "towards" if slope > 0 else "away"))
+    return out
+
+
+def _near_reversals(seq: PoseSequence, torso: np.ndarray, margin_s: float) -> np.ndarray:
+    """Frames within `margin_s` of a reversal between walking towards and away from the camera
+    (a clear peak or dip of the slowly varying body size): the person is turning there, with short
+    pivoting steps that are not walking steps. The shoulder-width turn test misses turns made close
+    to the camera, where the shoulders are cut off or foreshortened (Toronto older adults)."""
+    t = np.array([f.timestamp_ms / 1000 for f in seq.frames])
+    ok = ~np.isnan(torso) & (np.nan_to_num(torso) > 0)
+    out = np.zeros(len(t), bool)
+    fps = seq.source.fps
+    if ok.sum() < 3 * fps:
+        return out
+    x = np.interp(t, t[ok], np.log(torso[ok]))
+    b, a = butter(2, min(0.3 / (fps / 2), 0.99))
+    xs = filtfilt(b, a, x)
+    for k in np.concatenate([find_peaks(xs, prominence=0.3)[0], find_peaks(-xs, prominence=0.3)[0]]):
+        out |= np.abs(t - t[k]) <= margin_s
     return out
 
 
@@ -155,7 +176,7 @@ def _crossing(t, speed, threshold, i) -> float:
 def _ankle_difference(seq: PoseSequence, seg: WalkSegment, s: GaitSettings) -> np.ndarray | None:
     """Vertical left-minus-right ankle distance, scaled by torso length and low-passed."""
     fps = seq.source.fps
-    b, a = butter(2, min(s.front_foot_filter_hz / (fps / 2), 0.99))
+    b, a = butter(2, min(s.front_ankle_filter_hz / (fps / 2), 0.99))
     bs, as_ = butter(2, min(1.0 / (fps / 2), 0.99))
     if seg.end - seg.start <= 3 * max(len(a), len(b), len(as_), len(bs)):
         return None
@@ -176,18 +197,35 @@ def ankle_distance_strikes(seq: PoseSequence, seg: WalkSegment, s: GaitSettings)
     dist = max(1, int(round(s.front_min_step_s * fps)))
     times = np.array([seq.frames[i].timestamp_ms / 1000 for i in range(seg.start, seg.end)])
     out = []
-    for sign in (1, -1):
-        for i in find_peaks(sign * d, prominence=prom, distance=dist)[0]:
-            # sub-frame peak position (parabola through 3 samples): without it, steps of
-            # e.g. 16.5 frames alternate 16 / 17 frames and fake a 6 % step asymmetry
-            shift = 0.0
-            if 0 < i < len(d) - 1:
-                y0, y1, y2 = sign * d[i - 1], sign * d[i], sign * d[i + 1]
-                den = y0 - 2 * y1 + y2
-                shift = max(-0.5, min(0.5, 0.5 * (y0 - y2) / den)) if den != 0 else 0.0
-            j = int(i + np.sign(shift)) if shift else int(i)
-            out.append(float(times[i] + abs(shift) * (times[j] - times[i])))
+    found = sorted((int(i), sign) for sign in (1, -1) for i in find_peaks(sign * d, prominence=prom, distance=dist)[0])
+    if s.front_strike_alternation:
+        found = _alternating(found, d, dist)
+    for i, sign in found:
+        # sub-frame peak position (parabola through 3 samples): without it, steps of
+        # e.g. 16.5 frames alternate 16 / 17 frames and fake a 6 % step asymmetry
+        shift = 0.0
+        if 0 < i < len(d) - 1:
+            y0, y1, y2 = sign * d[i - 1], sign * d[i], sign * d[i + 1]
+            den = y0 - 2 * y1 + y2
+            shift = max(-0.5, min(0.5, 0.5 * (y0 - y2) / den)) if den != 0 else 0.0
+        j = int(i + np.sign(shift)) if shift else int(i)
+        out.append(float(times[i] + abs(shift) * (times[j] - times[i])))
     return sorted(out)
+
+
+def _alternating(found: list[tuple[int, int]], d: np.ndarray, min_gap: int) -> list[tuple[int, int]]:
+    """Keep a strictly alternating max / min sequence: the vertical ankle distance changes sign at
+    every step. Two extrema of the same sign in a row, or of opposite sign closer than `min_gap`
+    frames, are one step plus noise: the more extreme one is kept."""
+    out: list[tuple[int, int]] = []
+    for i, sign in found:
+        if out and (out[-1][1] == sign or i - out[-1][0] < min_gap):
+            j, sj = out[-1]
+            if abs(d[i]) > abs(d[j]):
+                out[-1] = (i, sign)
+            continue
+        out.append((i, sign))
+    return out
 
 
 def independent_cadences(seq: PoseSequence, segs: list[WalkSegment], s: GaitSettings,

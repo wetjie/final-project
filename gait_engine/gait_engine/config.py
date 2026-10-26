@@ -120,6 +120,14 @@ class GaitSettings:
                                          #   within 10 % on cadence, and stride time ~= 2 x step time
     front_peak_prominence: float = 0.25  # [engineering] ankle-distance peaks: >= 25 % of its 95th percentile
     front_min_step_s: float = 0.3        # [engineering] closest two heel strikes can be
+    # 26 Oct 2026, tried for the older-adult cadence over-count (docs/accuracy-protocol.md "Changes"),
+    # all OFF by default: on Toronto older adults they helped (0.913 -> 0.931, 0.941 with turns cut),
+    # but very short walks lost cycles: one GPJATK test item fell below 80 % coverage and 2 of the
+    # owner's 10 short walks lost their result. Re-test them on longer corridor recordings.
+    front_ankle_filter_hz: float = 6.0       # low-pass of the ankle-distance signal (tried 4 and 3 Hz)
+    front_strike_alternation: bool = False   # True: extrema must alternate max/min, >= front_min_step_s apart
+    front_reversal_margin_s: float = 0.0     # > 0: frames this close to a towards/away reversal (a turn) are
+                                             #   left out of the front-view stretches
     # Cycles from events, both views (events.cycles_from_events). Chosen on the GPJATK
     # development set only (docs/accuracy-protocol.md); the test set was not used.
     min_step_s: float = 0.3              # [engineering] closer strikes are one contact (cadence <= 200)

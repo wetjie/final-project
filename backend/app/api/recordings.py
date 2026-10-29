@@ -9,6 +9,7 @@ from flask import current_app, g, request
 from werkzeug.exceptions import Conflict
 
 from ..analysis import ALLOWED_VIDEO_SUFFIXES, delete_video_file, submit
+from ..day_assessment import FINALIZE_LOOKBACK_DAYS
 from ..extensions import db
 from ..models import GaitVideo, MonitoringSession, utcnow
 from ..responses import ok
@@ -19,7 +20,9 @@ from .elderly import VFOV_DEG
 
 UPLOAD_ORIGINS = ("local_video", "simulated")   # "device" uploads come from the camera (Milestone 7)
 STATUSES = ("receiving", "queued", "processing", "done", "failed")
-MAX_BACKDATE = timedelta(days=30)               # an uploaded older video keeps the day it was filmed
+# an uploaded older video keeps the day it was filmed; no further back than the days the sweep still
+# (re)assesses, so the walk always reaches its day's assessment
+MAX_BACKDATE = timedelta(days=FINALIZE_LOOKBACK_DAYS)
 CLOCK_SKEW = timedelta(minutes=5)
 
 
@@ -61,7 +64,7 @@ def upload_recording(elderly_id):
         try:
             captured = _captured_at(captured)
         except ValueError:
-            errors["captured_at"] = "Must be a UTC time like 2026-10-25T01:22:30Z, not in the future, at most 30 days ago."
+            errors["captured_at"] = f"Must be a UTC time like 2026-10-25T01:22:30Z, not in the future, at most {MAX_BACKDATE.days} days ago."
     if errors:
         raise ValidationError(errors)
 

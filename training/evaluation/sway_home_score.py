@@ -81,8 +81,8 @@ def score(log: dict, rows: list[dict]) -> dict:
             r.update(role="not yet analysed")
         elif r["session"] in sway:
             r.update(role="sway", kind=sway[r["session"]])
-            if counted < SWAY_BASELINE_WALKS[0]:
-                r.update(outcome="too early (before 20 normal walks), not scored")
+            if len(earlier) < SWAY_BASELINE_WALKS[0]:
+                r.update(outcome="too early (baseline has fewer than 20 walks with a value), not scored")
             else:
                 b = sway_limit(r["peak_sway"], earlier[::-1])
                 r.update(rule=b, outcome="detected" if b["changed"] else
@@ -92,7 +92,7 @@ def score(log: dict, rows: list[dict]) -> dict:
         else:
             per_day[r["day"]] += 1
             counted += 1
-            if counted <= SWAY_BASELINE_WALKS[0]:
+            if len(earlier) < SWAY_BASELINE_WALKS[0]:     # the baseline: until 20 walks WITH a value
                 r.update(role="normal, baseline")
             else:
                 b = sway_limit(r["peak_sway"], earlier[::-1])
@@ -118,7 +118,8 @@ def score(log: dict, rows: list[dict]) -> dict:
         "protocol": "docs/sway-alert-protocol.md", "profile": log["profile"],
         "complete": complete,
         "normal": {"counted": counted, "needed": NORMAL_WALKS, "days": days, "needed_days": DAYS,
-                   "baseline": min(counted, SWAY_BASELINE_WALKS[0]), "scored": len(scored),
+                   "baseline": sum(r["role"] == "normal, baseline" for r in out),
+                   "baseline_with_value": min(len(earlier), SWAY_BASELINE_WALKS[0]), "scored": len(scored),
                    "scored_measured": len(measured), "unmeasured": len(scored) - len(measured),
                    "false_alarms": false_alarms, "allowed": MAX_FALSE_ALARMS},
         "sway": {"scored": len(sway_scored), "detected": detected, "needed": MIN_DETECTED, "by_kind": by_kind,

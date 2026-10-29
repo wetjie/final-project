@@ -41,3 +41,11 @@ def test_demo_mode_off_by_default_in_production(tmp_path, monkeypatch):
     monkeypatch.setenv("DATABASE_URL", "mysql+pymysql://u:p@h/db")
     cfg = load_config(tmp_path, {"APP_ENV": "production"})
     assert cfg["DEMO_MODE"] is False
+
+
+def test_model_flag_alerts_ignores_case(tmp_path, monkeypatch):
+    monkeypatch.setenv("MODEL_FLAG_ALERTS", "Off")
+    assert load_config(tmp_path, {"APP_ENV": "test"})["MODEL_FLAG_ALERTS"] == "off"
+    monkeypatch.setenv("MODEL_FLAG_ALERTS", "sometimes")
+    with pytest.raises(ConfigError):
+        load_config(tmp_path, {"APP_ENV": "test"})

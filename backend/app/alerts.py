@@ -45,6 +45,7 @@ ASYMMETRY_METRIC = "step_time_symmetry_ratio"
 SWAY_FLOOR = 0.2177
 SWAY_BASELINE_WALKS = (20, 60)      # at least, at most
 MAX_PUSH_ATTEMPTS = 3
+LATE_UPLOAD = timedelta(hours=1)    # filmed this long before the upload: no per-walk alert
 SWEEP_LOOKBACK_H = 24
 SWEEP_MIN_AGE_S = 120          # leave walks the worker has just finished to the worker
 
@@ -147,10 +148,13 @@ def sway_limit(value: float | None, earlier: list[float]) -> dict:
 # ---------------------------------------------------------------- alert rules
 
 def check_session(session: MonitoringSession) -> list[Notification]:
-    """Alert rules for one analysed walk. Idempotent (dedup keys). Commits."""
+    """Alert rules for one analysed walk. Idempotent (dedup keys). Commits. A walk uploaded later than
+    LATE_UPLOAD after it was filmed (an older video with captured_at) still counts in every baseline and in its
+    day's assessment, but sends no per-walk alert: those tell the family to check in now."""
     created = []
     a = session.analysis
-    if session.status == "done" and a is not None and a.quality_passed:
+    late = session.created_at is not None and session.created_at - session.captured_at > LATE_UPLOAD
+    if session.status == "done" and a is not None and a.quality_passed and not late:
         simulated = session.origin == SIMULATED
         day = local_date(session.captured_at)
         name = session.elderly.full_name
@@ -181,12 +185,14 @@ def check_session(session: MonitoringSession) -> list[Notification]:
 
 def check_day(row) -> list[Notification]:
     """Alerts from a FINAL day assessment (docs/m4-daily-protocol.md): gait_pattern_flag once per person,
-    view and day, and the repeated-flag rule over final days. Idempotent (dedup keys). Commits."""
+    view and day, and the repeated-flag rule over final days; the asymmetry alert on any final day.
+    Idempotent (dedup keys). Commits."""
     from .models import DayAssessment, ElderlyUser
     created = []
     elderly = db.session.get(ElderlyUser, row.elderly_id)
     name, day = elderly.full_name, row.day
-    change_key = f"gait_change:{row.elderly_id}:{row.view}:{day.isoformat()}"
+    change_key = f"gait_change:{row.elderly_id}:{row.view}:{day.isoformat()}"          # the cadence alert's key
+    asym_key = f"gait_change_asymmetry:{row.elderly_id}:{row.view}:{day.isoformat()}"
     mode = _cfg("MODEL_FLAG_ALERTS")
     asym = None
     if row.view in CADENCE_ERROR and (_cfg("BASELINE_ASYMMETRY_ALERT") or mode == "with_baseline_change"):
@@ -198,7 +204,7 @@ def check_day(row) -> list[Notification]:
             f"({row.view} view, experimental): step-time asymmetry {t['value']:.2f} against their usual "
             f"{asym['mean']:.2f} ± {asym['sd']:.2f} over {asym['baseline_days']} days. A change can have many causes, "
             f"such as pain, a minor injury or tiredness. Consider checking in with {name}. {NOT_DIAGNOSIS} {FAST_ADVICE}"),
-            {"baseline": asym}, change_key, None, row.simulated)
+            {"baseline": asym}, asym_key, None, row.simulated)
     if row.outcome != "flagged" or mode == "off":
         db.session.commit()
         return created

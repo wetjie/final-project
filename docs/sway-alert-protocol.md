@@ -84,9 +84,10 @@ If both pass, `SWAY_ALERT` is switched on as experimental. Otherwise it stays of
 - 29 Oct 2026, before any sway walk: **scoring written and fixed**, `training/evaluation/sway_home_score.py` (tests: `backend/tests/test_sway_home_score.py`).
   - It uses the backend's own rule, `app.alerts.sway_limit`, shared with the live alert.
   - Inputs are the dev database plus a hand-kept log, `backend/instance/sway_home_log.json` (git-ignored). The log names the excluded walks with reasons and the sway walks with their kind.
-  - Normal walks are counted up to 10 a day in time order; the first 20 counted walks are the baseline.
+  - Normal walks are counted up to 10 a day in time order. The baseline is built until it holds **20 walks with a value**; unmeasured walks do not count towards the 20, as the rule above says.
   - Every later walk is scored against the counted normal walks before it, never against sway walks.
-  - A sway walk recorded before 20 normal walks is reported, not scored.
+  - A sway walk recorded before the baseline holds 20 values is reported, not scored.
+  - Corrected 29 Oct 2026 after code review, before any walk was scored. The first version ended the baseline after 20 counted walks, unmeasured ones included, so the first scored walks could not alert.
   - The pass rule is applied only when the test is complete: ≥ 40 normal walks, ≥ 5 days, 5 weaving and 5 lurch walks, all analysed.
   - Output: `training/evaluation/results/sway_home_test.json`.
 

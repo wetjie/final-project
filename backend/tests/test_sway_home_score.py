@@ -31,6 +31,16 @@ def test_first_twenty_are_baseline_then_scored(app):
     assert rep["normal"]["false_alarms"] == 0 and rep["complete"] is False      # no sway walks yet
 
 
+def test_unmeasured_walks_do_not_fill_the_baseline(app):
+    rows = normal(9) + [row(9, None)] + normal(11, start=10)        # 21 counted walks, 20 with a value
+    rep = shs.score({"profile": "p"}, rows)
+    assert rep["normal"]["baseline"] == 21 and rep["normal"]["baseline_with_value"] == 20
+    assert rep["normal"]["scored"] == 0
+    rep = shs.score({"profile": "p"}, rows + [row(21, 0.50)])
+    s = by_role(rep, "normal, scored")[0]
+    assert s["rule"]["walks"] == 20 and s["outcome"] == "false alarm"
+
+
 def test_daily_limit(app):
     rows = [row(i, 0.13, day="2026-11-01") for i in range(12)]
     rep = shs.score({"profile": "p"}, rows)

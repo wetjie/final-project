@@ -75,35 +75,50 @@ def analyse_detailed(open_source, origin: DataOrigin, config: EngineConfig | Non
         metrics = {name: Measurement.unavailable(unit, reason) for name, unit in METRIC_UNITS.items()}
         return AnalysisDetail(GaitResult(origin, check.quality, metrics, 0, versions), check, None)
 
-    m = measure_for_view(check.pose, check.quality.view, config, subject)
+    view = check.quality.view
+    segments = _front_segments(check.pose, view, config)          # computed once, for timing and sway
+    m = measure_for_view(check.pose, view, config, subject, segments)
     from .uncertainty import add_intervals
     m.metrics = add_intervals(m.metrics, m.strides)
     result = GaitResult(origin, check.quality, m.metrics, m.cycles_detected, versions, tuple(m.warnings),
-                        strides=tuple(m.strides), sway=front_sway(check.pose, check.quality.view, config, m.strides))
+                        strides=tuple(m.strides), sway=front_sway(check.pose, view, config, m.strides, segments))
     return AnalysisDetail(result, check, m)
 
 
-def front_sway(seq: PoseSequence, view: str | None, config: EngineConfig, strides):
-    """Sideways sway of a front-view walk (experimental, docs/sway-alert-protocol.md); None for other views."""
+def _front_segments(seq: PoseSequence, view: str | None, config: EngineConfig):
+    """The straight front-view walking stretches (frontal.front_stretches); None for other views."""
     from .frontal import front_stretches
+    from .views import FRONT
+
+    return front_stretches(seq, config.quality, config.gait) if view == FRONT else None
+
+
+def front_sway(seq: PoseSequence, view: str | None, config: EngineConfig, strides, segments=None):
+    """Sideways sway of a front-view walk (experimental, docs/sway-alert-protocol.md); None for other views.
+    `segments`: the walk's front stretches if already computed."""
     from .schemas import Sway
     from .stability import peak_sway, sway_ranges
     from .views import FRONT
 
     if view != FRONT:
         return None
-    ranges = sway_ranges(seq, front_stretches(seq, config.quality, config.gait), strides)
+    if segments is None:
+        segments = _front_segments(seq, view, config)
+    ranges = sway_ranges(seq, segments, strides)
     return Sway(peak_sway(ranges), float(np.median(ranges)) if len(ranges) >= 2 else None, len(ranges))
 
 
-def measure_for_view(seq: PoseSequence, view: str | None, config: EngineConfig, subject=None):
-    """Side view (or unknown): myogait's Zeni pipeline. Front view: the experimental detector."""
+def measure_for_view(seq: PoseSequence, view: str | None, config: EngineConfig, subject=None, segments=None):
+    """Side view (or unknown): myogait's Zeni pipeline. Front view: the experimental detector
+    (`segments`: its front stretches if already computed)."""
     from .gait import measure
     from .views import FRONT
 
     if view == FRONT:
-        from .frontal import front_stretches, measure_front
-        m = measure_front(seq, front_stretches(seq, config.quality, config.gait), config.gait, subject)
+        from .frontal import measure_front
+        if segments is None:
+            segments = _front_segments(seq, view, config)
+        m = measure_front(seq, segments, config.gait, subject)
     else:
         m = measure(seq, config.gait, subject)
     fps = seq.source.fps

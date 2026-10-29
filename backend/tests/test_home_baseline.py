@@ -68,6 +68,19 @@ def test_daily_step_time_symmetry_comes_from_the_steps(app, elderly):
     assert len(d) == 1 and abs(d[0]["value"] - 1.25) < 1e-3 and d[0]["reliable"] and d[0]["pooled_from"] == "strides"
 
 
+def test_daily_step_symmetry_reliability_counts_only_the_strides_used(app, elderly):
+    t = utcnow()
+    s = MonitoringSession(elderly_id=elderly["id"], origin="local_video", status="done", captured_at=t, finished_at=t)
+    db.session.add(s)
+    db.session.flush()
+    long_ones = tuple(dataclasses.replace(x, duration_s=9.0) for x in strides_for(1.25, n_per_side=4))
+    store_result(s, dataclasses.replace(fake_result(origin="local_video", view="front"),
+                                        strides=strides_for(1.25, n_per_side=3) + long_ones), {})
+    db.session.commit()
+    (d,) = daily_values(elderly["id"], "step_time_symmetry_ratio", utcnow() - timedelta(days=1), view="front")
+    assert d["cycles"] == 14 and d["value"] is not None and d["reliable"] is False      # 6 strides used, 8 too long
+
+
 def test_off_by_default(app, user, elderly):
     with_baseline(elderly["id"], today=1.30)
     final_day(elderly["id"])
@@ -81,9 +94,25 @@ def test_clear_rise_alerts_once_with_safe_wording(app, user, elderly):
     check_day(row)                                                   # repeated check: deduplicated
     n = notes("gait_change")
     assert len(n) == 1 and n[0].details["baseline"]["rule"] == "3sd"
+    assert n[0].dedup_key.startswith("gait_change_asymmetry:")          # never suppressed by a cadence alert
     m = n[0].message
     assert "uneven between the left and right foot" in m and "not a diagnosis" in m and "999" in m
     assert "normal" not in m.lower() and "experimental" in m
+
+
+def test_the_sweep_checks_days_the_model_did_not_flag(app, user, elderly):
+    from app.day_assessment import finalize
+    app.config["BASELINE_ASYMMETRY_ALERT"] = True
+    for i, r in enumerate(BASE):
+        day_walk(elderly["id"], 10 - i, r)
+    day_walk(elderly["id"], 1, 1.30)
+    db.session.add(DayAssessment(elderly_id=elderly["id"], day=local_date(utcnow()) - timedelta(days=1), view="front",
+                                 simulated=False, walks=1, strides=12, method="random_forest",
+                                 outcome="no_flag_raised", reasons=[], model_version="gait_rf_test", model_score=0.1,
+                                 disclaimer="test"))
+    db.session.commit()
+    finalize(utcnow())
+    assert [x.details["baseline"]["rule"] for x in notes("gait_change")] == ["3sd"]
 
 
 def test_usual_day_does_not_alert(app, user, elderly):

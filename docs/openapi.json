@@ -1302,7 +1302,7 @@
                   "captured_at": {
                     "type": "string",
                     "format": "date-time",
-                    "description": "optional: when the video was filmed (UTC, ending in Z; not in the future, at most 30 days ago); default: upload time"
+                    "description": "optional: when the video was filmed (UTC, ending in Z; not in the future, at most 3 days ago, the days the sweep still assesses); default: upload time"
                   }
                 }
               }

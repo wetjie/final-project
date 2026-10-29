@@ -39,6 +39,7 @@ def test_sway_is_stored_and_returned(client, user, elderly):
     s = front_walk(elderly["id"], 0.12, 1)
     d = client.get(f"/api/v1/recordings/{s.id}", headers=user["h"]).get_json()["data"]["analysis"]
     assert d["sway"]["peak"] == 0.12 and d["sway"]["strides"] == 8 and "experimental" in d["sway"]["note"]
+    assert d["sway"]["note"].startswith("front view: experimental event detector")             # FRONT_NOTE kept
 
 
 def test_off_by_default(app, user, elderly):
@@ -87,3 +88,10 @@ def test_simulated_walks_are_kept_apart(app, user, elderly):
         front_walk(elderly["id"], 0.10, 200 - i, origin="simulated", check=False)
     front_walk(elderly["id"], 0.50, 1)                                # real walk: no real baseline yet
     assert sway_notes() == []
+
+
+def test_an_older_video_uploaded_later_does_not_alert(app, user, elderly):
+    app.config["SWAY_ALERT"] = True
+    baseline_walks(elderly["id"], start=3000)
+    s = front_walk(elderly["id"], 0.40, 120)                          # filmed 2 h before it was uploaded
+    assert sway_notes() == [] and s.alerts_checked_at is not None

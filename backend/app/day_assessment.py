@@ -90,7 +90,7 @@ def today_so_far(elderly: ElderlyUser) -> list[dict]:
 
 def finalize(now: datetime | None = None) -> list[DayAssessment]:
     """Store the final assessment of every ended day (within the lookback) that has usable walks and
-    none yet; then run the day alerts. Idempotent. Commits."""
+    none yet, or assess it again when walks were added since; then run the day alerts. Idempotent. Commits."""
     from .alerts import check_day
     now = now or utcnow()
     today = local_date(now)
@@ -107,7 +107,16 @@ def finalize(now: datetime | None = None) -> list[DayAssessment]:
                 continue                                    # wait until that day's walks are analysed
             elderly = db.session.get(ElderlyUser, eid)
             for view, sim in groups(eid, day):
-                if DayAssessment.query.filter_by(elderly_id=eid, day=day, view=view, simulated=sim).first():
+                done = DayAssessment.query.filter_by(elderly_id=eid, day=day, view=view, simulated=sim).first()
+                if done is not None:
+                    # an older video uploaded later (captured_at) added a walk: assess the day again
+                    if _sessions(eid, day, view, sim).count() != done.walks:
+                        r = assess_day(elderly, day, view, sim)
+                        for k in ("walks", "strides", "method", "outcome", "reasons", "model_version",
+                                  "model_score", "disclaimer"):
+                            setattr(done, k, r[k])
+                        db.session.commit()
+                        created.append(done)
                     continue
                 r = assess_day(elderly, day, view, sim)
                 row = DayAssessment(elderly_id=eid, day=day, view=view, simulated=sim, walks=r["walks"],
@@ -121,10 +130,10 @@ def finalize(now: datetime | None = None) -> list[DayAssessment]:
                     db.session.rollback()
                     continue
                 created.append(row)
-    # alerts for every final day in the window (dedup keys make this safe to repeat, so a failed
-    # alert is retried by the next sweep)
+    # alerts for every final day in the window, flagged or not (the asymmetry rule does not need a flag;
+    # dedup keys make this safe to repeat, so a failed alert is retried by the next sweep)
     first = today - timedelta(days=FINALIZE_LOOKBACK_DAYS)
-    for row in DayAssessment.query.filter(DayAssessment.day >= first, DayAssessment.outcome == "flagged").all():
+    for row in DayAssessment.query.filter(DayAssessment.day >= first).all():
         try:
             check_day(row)
         except Exception:

@@ -106,6 +106,17 @@ def test_final_day_is_stored_once_and_alerts_once(client, user, elderly, fake_mo
     assert len(flags) == 1 and flags[0].details["date"] == yesterday.isoformat()
 
 
+def test_a_walk_added_to_a_final_day_reassesses_it(client, user, elderly, fake_model):
+    yesterday = local_date(utcnow()) - timedelta(days=1)
+    short_walk(elderly["id"], yesterday, n_strides=12)
+    end = _utc_range(yesterday)[1] + timedelta(hours=1)
+    (row,) = finalize(now=end)
+    short_walk(elderly["id"], yesterday, n_strides=4, minute=5)                     # an older video uploaded later
+    (again,) = finalize(now=end + timedelta(hours=1))
+    assert again.id == row.id and again.walks == 2 and again.strides == 16
+    assert DayAssessment.query.count() == 1 and finalize(now=end + timedelta(hours=2)) == []
+
+
 def test_final_waits_while_a_walk_of_that_day_is_still_analysed(client, user, elderly, fake_model):
     yesterday = local_date(utcnow()) - timedelta(days=1)
     short_walk(elderly["id"], yesterday, n_strides=12)

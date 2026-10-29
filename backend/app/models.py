@@ -37,6 +37,14 @@ def iso(dt: datetime | None) -> str | None:
     return dt.replace(tzinfo=timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
 
+def _front_note() -> str:
+    """gait_engine.frontal.FRONT_NOTE (the engine is imported lazily, as in app.analysis)."""
+    from .analysis import load_engine
+    load_engine()
+    from gait_engine.frontal import FRONT_NOTE
+    return FRONT_NOTE
+
+
 family_elderly = db.Table(
     "family_elderly",
     db.Column("family_member_id", db.String(36), db.ForeignKey("family_members.id", ondelete="CASCADE"), primary_key=True),
@@ -240,7 +248,8 @@ class GaitAnalysis(db.Model):
             "sway": None if self.sway_strides is None else {
                 "peak": self.sway_peak, "median": self.sway_median, "strides": self.sway_strides,
                 "unit": "torso lengths",
-                "note": "experimental: sideways hip sway seen from the front, not yet validated"},
+                # the project rules: front-view values carry FRONT_NOTE (sway uses that detector's strides)
+                "note": f"{_front_note()}; experimental sideways hip sway measure, not yet validated"},
             "warnings": self.warnings,
             "engine_versions": self.engine_versions,
             "analysed_at": iso(self.analysed_at),

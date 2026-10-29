@@ -110,15 +110,17 @@ def _pooled_from_strides(elderly_id, metric, since, until, view, simulated) -> l
             per_walk = defaultdict(list)
             for sid, st in by_day[day]:
                 per_walk[sid].append(st)
-            steps = {"left": [], "right": []}
+            steps, used = {"left": [], "right": []}, 0
             for walk in per_walk.values():
-                durations, sides = walk_steps(steady_strides(walk))
+                kept = steady_strides(walk)
+                used += len(kept)
+                durations, sides = walk_steps(kept)
                 for d, side in zip(durations, sides):
                     steps[side].append(d)
             if min(len(steps["left"]), len(steps["right"])) >= MIN_SYMMETRY_PER_SIDE:
                 lo, hi = sorted((sum(steps["left"]) / len(steps["left"]), sum(steps["right"]) / len(steps["right"])))
                 value = round(hi / lo, 3)
-                reliable = len(strides) >= MIN_RELIABLE_CYCLES
+                reliable = used >= MIN_RELIABLE_CYCLES          # the strides the steps came from, not all stored
         else:
             phase = "stance" if metric.startswith("stance") else "swing"
             times = {"left": [], "right": []}

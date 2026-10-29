@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from flask import current_app, g, request
@@ -9,7 +10,7 @@ from werkzeug.exceptions import Conflict
 
 from ..analysis import ALLOWED_VIDEO_SUFFIXES, delete_video_file, submit
 from ..extensions import db
-from ..models import GaitVideo, MonitoringSession
+from ..models import GaitVideo, MonitoringSession, utcnow
 from ..responses import ok
 from ..security import elderly_for_current_user, require_auth, session_for_current_user
 from ..validation import ValidationError, int_arg
@@ -18,6 +19,19 @@ from .elderly import VFOV_DEG
 
 UPLOAD_ORIGINS = ("local_video", "simulated")   # "device" uploads come from the camera (Milestone 7)
 STATUSES = ("receiving", "queued", "processing", "done", "failed")
+MAX_BACKDATE = timedelta(days=30)               # an uploaded older video keeps the day it was filmed
+CLOCK_SKEW = timedelta(minutes=5)
+
+
+def _captured_at(text: str) -> datetime:
+    """UTC ISO 8601 with Z -> naive UTC (as stored); not in the future, at most MAX_BACKDATE old."""
+    if not text.endswith("Z"):
+        raise ValueError
+    t = datetime.fromisoformat(text[:-1] + "+00:00").astimezone(timezone.utc).replace(tzinfo=None)
+    now = utcnow()
+    if t > now + CLOCK_SKEW or t < now - MAX_BACKDATE:
+        raise ValueError
+    return t
 
 
 @api_v1.post("/elderly/<elderly_id>/recordings")
@@ -42,11 +56,17 @@ def upload_recording(elderly_id):
                 raise ValueError
         except ValueError:
             errors["camera_vfov_deg"] = f"Must be a number between {VFOV_DEG[0]} and {VFOV_DEG[1]}."
+    captured = request.form.get("captured_at", "").strip()
+    if captured:
+        try:
+            captured = _captured_at(captured)
+        except ValueError:
+            errors["captured_at"] = "Must be a UTC time like 2026-10-25T01:22:30Z, not in the future, at most 30 days ago."
     if errors:
         raise ValidationError(errors)
 
     session = MonitoringSession(elderly=elderly, origin=origin, uploaded_by_id=g.family_member.id,
-                                camera_vfov_deg=fov or None)
+                                camera_vfov_deg=fov or None, **({"captured_at": captured} if captured else {}))
     db.session.add(session)
     db.session.flush()
     path = os.path.join(current_app.config["UPLOAD_DIR"], f"{session.id}{suffix}")

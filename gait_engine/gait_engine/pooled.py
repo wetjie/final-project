@@ -41,14 +41,34 @@ def walk_steps(strides: Sequence[StrideRecord]) -> tuple[list[float], list[str]]
     return steps, sides
 
 
-def pooled_features(walks: Iterable[Sequence[StrideRecord]]) -> dict[str, float] | None:
+def steady_strides(walk: Sequence[StrideRecord], trim_ends: bool = False,
+                   band: float | None = None) -> list[StrideRecord]:
+    """The walk's strides within the training limits, optionally only the steady ones
+    (docs/m4-daily-protocol.md "Steady strides at home"; experimental, off by default):
+    trim_ends drops each foot's first and last stride (a foot with < 3 strides keeps none);
+    band drops strides more than `band` (a fraction) from the walk's median stride duration."""
+    good = [s for s in walk if MIN_STRIDE_S <= s.duration_s <= MAX_STRIDE_S]
+    median = float(np.median([s.duration_s for s in good])) if good else None
+    if trim_ends:
+        keep = []
+        for side in ("left", "right"):
+            mine = sorted((s for s in good if s.side == side), key=lambda s: s.start_s)
+            keep += mine[1:-1] if len(mine) >= 3 else []
+        good = sorted(keep, key=lambda s: s.start_s)
+    if band is not None and median:
+        good = [s for s in good if abs(s.duration_s / median - 1) <= band]
+    return good
+
+
+def pooled_features(walks: Iterable[Sequence[StrideRecord]], trim_ends: bool = False,
+                    band: float | None = None) -> dict[str, float] | None:
     """Model features (without age) from the strides of several walks; None when they cannot be computed.
-    Also returns `n_strides`, the number of pooled strides."""
+    Also returns `n_strides`, the number of pooled strides. trim_ends / band: see `steady_strides`."""
     strides: list[tuple[str, float, float | None]] = []
     steps: list[float] = []
     step_sides: list[str] = []
     for walk in walks:
-        good = [s for s in walk if MIN_STRIDE_S <= s.duration_s <= MAX_STRIDE_S]
+        good = steady_strides(walk, trim_ends, band)
         for s in good:
             pct = s.stance_pct if s.stance_pct is not None and MIN_STANCE <= s.stance_pct <= MAX_STANCE else None
             strides.append((s.side, s.duration_s, pct))

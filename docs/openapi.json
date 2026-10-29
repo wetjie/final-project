@@ -1298,6 +1298,11 @@
                     "minimum": 10,
                     "maximum": 170,
                     "description": "optional: vertical field of view of the video, for front-view speed / stride length estimates"
+                  },
+                  "captured_at": {
+                    "type": "string",
+                    "format": "date-time",
+                    "description": "optional: when the video was filmed (UTC, ending in Z; not in the future, at most 30 days ago); default: upload time"
                   }
                 }
               }

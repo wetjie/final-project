@@ -10,7 +10,7 @@ from gait_engine.config import EngineConfig
 from gait_engine.frontal import front_stretches
 from gait_engine.pipeline import measure_for_view
 from gait_engine.pose import PoseFrame, PoseSequence
-from gait_engine.stability import detect_fall, trunk_sway
+from gait_engine.stability import detect_fall, peak_sway, trunk_sway
 from gait_engine.video_input import SourceInfo
 from helpers import front_walk_sequence, landmarks
 
@@ -49,6 +49,20 @@ class SwayTests(unittest.TestCase):
         v, n = trunk_sway(front_walk_sequence(), [], [])
         self.assertIsNone(v)
         self.assertEqual(n, 0)
+
+    def test_peak_is_the_second_highest_stride(self):          # docs/sway-alert-protocol.md
+        self.assertEqual(peak_sway([0.1, 0.5, 0.12, 0.11]), 0.12)  # one odd stride alone does not count
+        self.assertEqual(peak_sway([0.1, 0.5, 0.45, 0.11]), 0.45)  # a two-stride lurch does
+        self.assertIsNone(peak_sway([0.1, 0.5, 0.45]))             # fewer than 4 strides
+
+    def test_front_walk_result_carries_sway(self):
+        from gait_engine.pipeline import front_sway
+        seq = with_sway(front_walk_sequence(duration_s=6.0), 0.2)
+        m = measure_for_view(seq, "front", CFG)
+        sw = front_sway(seq, "front", CFG, m.strides)
+        self.assertGreaterEqual(sw.strides, 4)
+        self.assertAlmostEqual(sw.peak, 0.4, delta=0.1)
+        self.assertIsNone(front_sway(seq, "side", CFG, m.strides))
 
 
 def standing_then(fall: str | None, fps=30.0, seconds=4.0, at=2.0):

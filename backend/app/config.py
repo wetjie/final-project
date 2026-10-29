@@ -110,6 +110,13 @@ def load_config(instance_path: str | os.PathLike, overrides: dict | None = None)
         "ALERT_REPEAT_WINDOW_DAYS": _int("ALERT_REPEAT_WINDOW_DAYS", 7, minimum=2),
         "BASELINE_DAYS": _int("BASELINE_DAYS", 28, minimum=7),
         "BASELINE_MIN_DAYS": _int("BASELINE_MIN_DAYS", 7, minimum=3),
+        # docs/home-baseline-protocol.md: experimental, off until its home test passes
+        "BASELINE_ASYMMETRY_ALERT": _bool("BASELINE_ASYMMETRY_ALERT", False),
+        # docs/sway-alert-protocol.md: per-walk sudden-sway alert, experimental, off until its home test passes
+        "SWAY_ALERT": _bool("SWAY_ALERT", False),
+        # gait model day flags: on (alert), off (information only), with_baseline_change (alert only when the same
+        # day also has a personal-baseline change); owner and supervisor decide (docs/home-baseline-protocol.md item 4)
+        "MODEL_FLAG_ALERTS": os.environ.get("MODEL_FLAG_ALERTS", "").strip() or "on",
         "ALERT_SWEEP_S": _int("ALERT_SWEEP_S", 300, minimum=30),
         # none = in-app inbox only (no push service is configured yet); log = write pushes to the log (demo)
         "PUSH_PROVIDER": os.environ.get("PUSH_PROVIDER", "none").strip().lower(),
@@ -123,6 +130,8 @@ def load_config(instance_path: str | os.PathLike, overrides: dict | None = None)
         raise ConfigError(f"ANALYSIS_MODE must be 'thread' or 'sync', got {config['ANALYSIS_MODE']!r}")
     if config["PUSH_PROVIDER"] not in ("none", "log"):
         raise ConfigError(f"PUSH_PROVIDER must be 'none' or 'log', got {config['PUSH_PROVIDER']!r}")
+    if config["MODEL_FLAG_ALERTS"] not in ("on", "off", "with_baseline_change"):
+        raise ConfigError(f"MODEL_FLAG_ALERTS must be on, off or with_baseline_change, got {config['MODEL_FLAG_ALERTS']!r}")
     if "*" in config["CORS_ORIGINS"]:
         raise ConfigError("CORS_ORIGINS must list exact origins, not '*'.")
     try:

@@ -1,0 +1,52 @@
+{
+ "note": "Sensitivity analysis on Voisard (used before): not an independent test.",
+ "band": 0.0814,
+ "results": {
+  "none": {
+   "days": 438,
+   "days_assessed": 438,
+   "people_assessed": 1.0,
+   "stroke_any_flag": 0.839,
+   "healthy_any_flag": 0.226,
+   "clean": {
+    "stroke_any_flag": 0.816,
+    "healthy_any_flag": 0.123
+   }
+  },
+  "T": {
+   "days": 438,
+   "days_assessed": 0,
+   "people_assessed": 0.0,
+   "stroke_any_flag": 0.0,
+   "healthy_any_flag": 0.0,
+   "clean": {
+    "stroke_any_flag": 0.0,
+    "healthy_any_flag": 0.0
+   }
+  },
+  "M": {
+   "days": 438,
+   "days_assessed": 131,
+   "people_assessed": 0.598,
+   "stroke_any_flag": 0.373,
+   "healthy_any_flag": 0.05,
+   "clean": {
+    "stroke_any_flag": 0.367,
+    "healthy_any_flag": 0.027
+   }
+  },
+  "TM": {
+   "days": 438,
+   "days_assessed": 0,
+   "people_assessed": 0.0,
+   "stroke_any_flag": 0.0,
+   "healthy_any_flag": 0.0,
+   "clean": {
+    "stroke_any_flag": 0.0,
+    "healthy_any_flag": 0.0
+   }
+  }
+ },
+ "acceptable": [],
+ "chosen": null
+}

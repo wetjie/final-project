@@ -3,10 +3,11 @@
 // tuning and PIR pin. Adds PIR-triggered frame bursts, chunked upload to the
 // backend with the device key, heartbeat and frame-rate measurement.
 //
-// Flow: PIR HIGH for PIR_CONFIRM_MS -> capture JPEG frames into PSRAM as fast
-// as the camera allows -> stop when PIR has been LOW for BURST_TAIL_MS, or after
-// BURST_MAX_MS, or when the buffer is full -> upload (POST session, PGB1 chunks,
-// finish) -> cooldown. Uploading after capture keeps the frame rate steady.
+// Flow (0.8): PIR HIGH for PIR_CONFIRM_MS -> capture JPEG frames into PSRAM as fast
+// as the camera allows -> keep going while the picture moves (80x60 frame difference,
+// ~5 times a second) or the PIR is HIGH; stop when both have been quiet for
+// STILL_STOP_MS, or after RECORD_MAX_MS, or when the buffer is full -> upload
+// (POST session, PGB1 chunks, finish). Uploading after capture keeps the frame rate steady.
 //
 // Protocol: docs/api.md ("Camera protocol"). Compiled with PlatformIO; not
 // tested on hardware by the developer tooling.
@@ -15,9 +16,12 @@
 #include <HTTPClient.h>
 #include <WiFi.h>
 
+#include <utility>
+
 #include "config.h"
 #include "esp_camera.h"
 #include "esp_http_server.h"
+#include "img_converters.h"
 #include "secrets.h"
 
 // ================= OV5640 pin map (unchanged from the original) =================
@@ -46,12 +50,12 @@ struct FrameRef {
 };
 
 static uint8_t* burstBuf = nullptr;
+static size_t burstBufSize = 0;
 static FrameRef* frameRefs = nullptr;
 static uint8_t* chunkBuf = nullptr;
 static size_t chunkBufSize = 0;
 
 static volatile bool capturing = false;
-static volatile int previewViewers = 0;
 
 static uint32_t lastHeartbeat = 0;
 static uint32_t lastUploadDone = 0;
@@ -60,6 +64,8 @@ static uint32_t lastRadioMs = 0;      // last time this board transmitted (PIR i
 static uint32_t ignoredPir = 0;
 static int lastBurstFrames = 0;
 static float lastBurstFps = 0;
+static float lastBurstSeconds = 0;
+static const char* lastStopReason = "none";
 static bool cameraOk = false;
 
 // ================= Status light =================
@@ -217,9 +223,73 @@ static void sendHeartbeat() {
                 ",\"last_burst_frames\":" + String(lastBurstFrames) +
                 ",\"temperature_c\":" + String(temperatureRead(), 1);
   if (lastBurstFrames > 1) json += ",\"last_burst_fps\":" + String(lastBurstFps, 2);
+  if (lastBurstFrames > 1) json += ",\"last_burst_seconds\":" + String(lastBurstSeconds, 1);
+  json += String(",\"last_stop_reason\":\"") + lastStopReason + "\"";
   json += "}";
   int code = postJson("/api/v1/device/heartbeat", json, nullptr);
   Serial.printf("[heartbeat] %d\n", code);
+}
+
+// ================= Motion (is someone still walking in the picture?) =================
+#define MOTION_W 80
+#define MOTION_H 60
+static uint8_t* motionRgb = nullptr;      // 80x60 RGB565 decode of a frame
+static uint8_t motionPrev[MOTION_W * MOTION_H];
+static uint8_t motionCur[MOTION_W * MOTION_H];
+static bool motionHavePrev = false;
+static int idleNoise[IDLE_NOISE_SAMPLES];
+static int idleNoiseCount = 0, idleNoiseNext = 0;
+
+// Median per mille of changed pixels between idle checks: the scene's own noise (sensor noise,
+// light flicker), measured while nobody triggered a recording. 0 until measured.
+static int noiseFloor() {
+  if (idleNoiseCount < IDLE_NOISE_MIN_SAMPLES) return 0;
+  int tmp[IDLE_NOISE_SAMPLES];
+  memcpy(tmp, idleNoise, sizeof(int) * idleNoiseCount);
+  for (int i = 1; i < idleNoiseCount; i++)
+    for (int j = i; j > 0 && tmp[j - 1] > tmp[j]; j--) std::swap(tmp[j - 1], tmp[j]);
+  return tmp[idleNoiseCount / 2] < IDLE_NOISE_CAP ? tmp[idleNoiseCount / 2] : IDLE_NOISE_CAP;
+}
+
+static int motionThreshold() {
+  int t = 2 * noiseFloor() + MOTION_NOISE_MARGIN;
+  if (t > MOTION_MAX_THRESHOLD) t = MOTION_MAX_THRESHOLD;
+  return t > MOTION_MIN_PERMILLE ? t : MOTION_MIN_PERMILLE;
+}
+
+// Decodes the JPEG at 1/8 scale (VGA -> 80x60) into 8-bit luma. False if it cannot.
+static bool lumaOf(const camera_fb_t* fb, uint8_t* out) {
+  if (fb->width / 8 != MOTION_W || fb->height / 8 != MOTION_H) return false;
+  if (!jpg2rgb565(fb->buf, fb->len, motionRgb, JPG_SCALE_8X)) return false;
+  for (int i = 0; i < MOTION_W * MOTION_H; i++) {
+    uint8_t hi = motionRgb[2 * i], lo = motionRgb[2 * i + 1];       // big-endian RGB565
+    int r = (hi >> 3) << 3, g = (((hi & 0x07) << 3) | (lo >> 5)) << 2, b = (lo & 0x1F) << 3;
+    out[i] = (uint8_t)((77 * r + 150 * g + 29 * b) >> 8);
+  }
+  return true;
+}
+
+// Per mille of pixels whose brightness changed by more than MOTION_PIXEL_DELTA since the last
+// check, after removing an overall brightness change (auto-exposure, lights). -1: no reference yet.
+static int motionPermille(const camera_fb_t* fb) {
+  if (motionRgb == nullptr || !lumaOf(fb, motionCur)) return -1;
+  int result = -1;
+  if (motionHavePrev) {
+    long sumCur = 0, sumPrev = 0;
+    for (int i = 0; i < MOTION_W * MOTION_H; i++) {
+      sumCur += motionCur[i];
+      sumPrev += motionPrev[i];
+    }
+    int shift = (int)((sumCur - sumPrev) / (MOTION_W * MOTION_H));
+    int changed = 0;
+    for (int i = 0; i < MOTION_W * MOTION_H; i++) {
+      if (abs((int)motionCur[i] - (int)motionPrev[i] - shift) > MOTION_PIXEL_DELTA) changed++;
+    }
+    result = changed * 1000 / (MOTION_W * MOTION_H);
+  }
+  memcpy(motionPrev, motionCur, sizeof(motionPrev));
+  motionHavePrev = true;
+  return result;
 }
 
 // ================= Burst capture =================
@@ -232,35 +302,69 @@ static int captureBurst() {
   size_t used = 0;
   int n = 0;
   int grabFailures = 0;
+  int motionChecks = 0, motionMax = 0;
+  uint32_t motionMs = 0;
   uint32_t start = millis();
-  uint32_t lastPirHigh = start;
+  uint32_t lastPirHigh = start, lastMotion = start, lastCheck = 0, lastLog = start;
+  motionHavePrev = false;
+  lastStopReason = "still";
+  const int threshold = motionThreshold();
+  Serial.printf("[motion] threshold %d per mille (idle noise %d from %d samples)\n", threshold, noiseFloor(),
+                idleNoiseCount);
   while (true) {
     uint32_t now = millis();
     if (digitalRead(PIR_PIN) == HIGH) lastPirHigh = now;
-    if (now - start >= BURST_MAX_MS || n >= BURST_MAX_FRAMES) break;
-    if (now - start >= BURST_MIN_MS && now - lastPirHigh >= BURST_TAIL_MS) break;
+    if (now - start >= RECORD_MAX_MS) {
+      lastStopReason = "max_time";
+      break;
+    }
+    if (n >= BURST_MAX_FRAMES) {
+      lastStopReason = "max_frames";
+      break;
+    }
+    if (now - start >= RECORD_MIN_MS && now - lastMotion >= STILL_STOP_MS && now - lastPirHigh >= STILL_STOP_MS) break;
     camera_fb_t* fb = esp_camera_fb_get();
     if (!fb) {
       grabFailures++;
       continue;
     }
-    if (used + fb->len > BURST_BUFFER_BYTES) {  // buffer full: stop, keep what we have
+    if (used + fb->len > burstBufSize) {  // buffer full: stop, keep what we have
       esp_camera_fb_return(fb);
-      Serial.println("[burst] buffer full");
+      lastStopReason = "buffer_full";
       break;
     }
     memcpy(burstBuf + used, fb->buf, fb->len);
     frameRefs[n] = {millis() - start, (uint32_t)used, (uint32_t)fb->len};
     used += fb->len;
     n++;
+    if (now - lastCheck >= MOTION_CHECK_MS) {
+      lastCheck = now;
+      uint32_t t0 = millis();
+      int pm = motionPermille(fb);
+      motionMs += millis() - t0;
+      if (pm >= 0) {
+        motionChecks++;
+        if (pm > motionMax) motionMax = pm;
+        if (pm >= threshold) lastMotion = now;
+      }
+      if (now - lastLog >= 1000) {  // once a second, so the threshold can be tuned from the log
+        lastLog = now;
+        Serial.printf("[motion] t=%.1fs changed=%d permille (threshold %d, max %d) pir=%d\n",
+                      (now - start) / 1000.0f, pm, threshold, motionMax, digitalRead(PIR_PIN));
+      }
+    }
     esp_camera_fb_return(fb);
   }
   capturing = false;
+  motionHavePrev = false;            // the idle noise starts from a fresh reference
   float span = n > 1 ? (frameRefs[n - 1].ts_ms - frameRefs[0].ts_ms) / 1000.0f : 0;
   lastBurstFrames = n;
   lastBurstFps = span > 0 ? (n - 1) / span : 0;
-  Serial.printf("[burst] %d frames, %.1f s, %.2f fps measured, %u KB (%.1f s elapsed, %d grab failures)\n", n, span,
-                lastBurstFps, (unsigned)(used / 1024), (millis() - start) / 1000.0f, grabFailures);
+  lastBurstSeconds = span;
+  Serial.printf("[burst] %d frames, %.1f s, %.2f fps measured, %u KB of %u KB, stop: %s "
+                "(%d grab failures; %d motion checks, %.1f ms each)\n", n, span, lastBurstFps,
+                (unsigned)(used / 1024), (unsigned)(burstBufSize / 1024), lastStopReason, grabFailures,
+                motionChecks, motionChecks ? (float)motionMs / motionChecks : 0.0f);
   return n;
 }
 
@@ -325,41 +429,48 @@ static bool uploadBurst(int n) {
 
 // ================= Optional live preview (original MJPEG server) =================
 #if ENABLE_PREVIEW
-static esp_err_t stream_handler(httpd_req_t* req) {
-  static const char* CT = "multipart/x-mixed-replace;boundary=123456789000000000000987654321";
-  static const char* BOUNDARY = "\r\n--123456789000000000000987654321\r\n";
-  static const char* PART = "Content-Type: image/jpeg\r\nContent-Length: %u\r\n\r\n";
-  char part[64];
-  if (httpd_resp_set_type(req, CT) != ESP_OK) return ESP_FAIL;
-  previewViewers++;
-  esp_err_t res = ESP_OK;
-  while (res == ESP_OK) {
-    if (capturing) {  // never compete with a burst for frames
-      delay(100);
-      continue;
-    }
-    camera_fb_t* fb = esp_camera_fb_get();
-    if (!fb) {
-      res = ESP_FAIL;
-      break;
-    }
-    size_t hlen = snprintf(part, sizeof(part), PART, fb->len);
-    res = httpd_resp_send_chunk(req, part, hlen);
-    if (res == ESP_OK) res = httpd_resp_send_chunk(req, (const char*)fb->buf, fb->len);
-    if (res == ESP_OK) res = httpd_resp_send_chunk(req, BOUNDARY, strlen(BOUNDARY));
-    esp_camera_fb_return(fb);
-    delay(40);  // ~20 fps preview, as in the original (limits heat)
+// One JPEG per request, so no connection stays open and recording is never blocked.
+static esp_err_t jpg_handler(httpd_req_t* req) {
+  if (capturing) {  // never take frames from a recording
+    httpd_resp_set_status(req, "503 Service Unavailable");
+    httpd_resp_set_type(req, "text/plain");
+    return httpd_resp_sendstr(req, "recording");
   }
-  previewViewers--;
+  camera_fb_t* fb = esp_camera_fb_get();
+  if (!fb) {
+    httpd_resp_send_500(req);
+    return ESP_FAIL;
+  }
+  httpd_resp_set_type(req, "image/jpeg");
+  httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+  esp_err_t res = httpd_resp_send(req, (const char*)fb->buf, fb->len);
+  esp_camera_fb_return(fb);
   return res;
+}
+
+static esp_err_t page_handler(httpd_req_t* req) {
+  static const char* PAGE =
+      "<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width'>"
+      "<title>Papa Go camera</title><body style='margin:0;background:#111;color:#ddd;font:14px sans-serif'>"
+      "<p id=s style='padding:8px'>Camera preview (the board keeps recording normally)</p>"
+      "<img id=i style='width:100%;max-width:960px;display:block;margin:auto'>"
+      "<script>const i=document.getElementById('i'),s=document.getElementById('s');"
+      "function next(){fetch('/jpg?t='+Date.now()).then(r=>{if(r.status==503){s.textContent='Recording...';return null}"
+      "return r.blob()}).then(b=>{if(b){i.src=URL.createObjectURL(b);s.textContent='Camera preview'}})"
+      ".catch(()=>{s.textContent='Board not reachable'}).finally(()=>setTimeout(next,500))}next()</script>";
+  httpd_resp_set_type(req, "text/html");
+  return httpd_resp_sendstr(req, PAGE);
 }
 
 static void startPreview() {
   httpd_config_t config = HTTPD_DEFAULT_CONFIG();
+  config.lru_purge_enable = true;   // drop idle connections instead of refusing new ones
   httpd_handle_t server = nullptr;
-  httpd_uri_t uri = {.uri = "/", .method = HTTP_GET, .handler = stream_handler, .user_ctx = nullptr};
+  httpd_uri_t page = {.uri = "/", .method = HTTP_GET, .handler = page_handler, .user_ctx = nullptr};
+  httpd_uri_t jpg = {.uri = "/jpg", .method = HTTP_GET, .handler = jpg_handler, .user_ctx = nullptr};
   if (httpd_start(&server, &config) == ESP_OK) {
-    httpd_register_uri_handler(server, &uri);
+    httpd_register_uri_handler(server, &page);
+    httpd_register_uri_handler(server, &jpg);
     Serial.printf("[preview] http://%s/\n", WiFi.localIP().toString().c_str());
   }
 }
@@ -388,7 +499,18 @@ void setup() {
                 (unsigned)(ESP.getFreePsram() / 1024));
   // camera first: its frame buffers live in PSRAM too
   cameraOk = initCamera();
-  burstBuf = (uint8_t*)ps_malloc(BURST_BUFFER_BYTES);
+  // the largest recording buffer that still leaves BURST_MIN_FREE_PSRAM free (6 MB, then smaller)
+  size_t others = BURST_MIN_FREE_PSRAM + CHUNK_BUFFER_BYTES + sizeof(FrameRef) * BURST_MAX_FRAMES +
+                  MOTION_W * MOTION_H * 2;
+  size_t room = ESP.getFreePsram() > others ? ESP.getFreePsram() - others : 0;
+  for (burstBufSize = BURST_BUFFER_BYTES < room ? BURST_BUFFER_BYTES : room; burstBufSize >= 512 * 1024;
+       burstBufSize -= 512 * 1024) {
+    burstBuf = (uint8_t*)ps_malloc(burstBufSize);
+    if (burstBuf) break;
+  }
+  if (!burstBuf) burstBufSize = 0;
+  Serial.printf("[psram] recording buffer %u KB\n", (unsigned)(burstBufSize / 1024));
+  motionRgb = (uint8_t*)ps_malloc(MOTION_W * MOTION_H * 2);
   frameRefs = (FrameRef*)ps_malloc(sizeof(FrameRef) * BURST_MAX_FRAMES);
   chunkBufSize = CHUNK_BUFFER_BYTES;           // chunks are packed by size (framesThatFit)
   chunkBuf = (uint8_t*)ps_malloc(chunkBufSize);
@@ -415,7 +537,29 @@ void loop() {
     lastHeartbeat = millis();
   }
 
-  bool ready = burstBuf && frameRefs && chunkBuf && previewViewers == 0 &&
+  // idle noise: compare two frames IDLE_NOISE_MS apart while nobody is being recorded
+  static uint32_t lastIdle = 0;
+  if (cameraOk && now - lastIdle >= IDLE_NOISE_MS && digitalRead(PIR_PIN) == LOW) {
+    lastIdle = now;
+    camera_fb_t* fb = esp_camera_fb_get();
+    if (fb) {
+      int pm = motionPermille(fb);
+      esp_camera_fb_return(fb);
+      if (pm >= 0) {
+        idleNoise[idleNoiseNext] = pm;
+        idleNoiseNext = (idleNoiseNext + 1) % IDLE_NOISE_SAMPLES;
+        if (idleNoiseCount < IDLE_NOISE_SAMPLES) idleNoiseCount++;
+        static uint32_t lastIdleLog = 0;
+        if (now - lastIdleLog >= 30000) {
+          lastIdleLog = now;
+          Serial.printf("[idle] noise %d per mille now, median %d, motion threshold %d\n", pm, noiseFloor(),
+                        motionThreshold());
+        }
+      }
+    }
+  }
+
+  bool ready = burstBuf && frameRefs && chunkBuf &&
                (lastUploadDone == 0 || now - lastUploadDone >= COOLDOWN_MS);
   // A trigger counts only if the PIR's latest rise was not just after this board
   // transmitted (radio interference); it then stays valid while the PIR is HIGH,

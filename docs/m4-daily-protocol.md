@@ -13,6 +13,8 @@ Extends `docs/m4-v2-protocol.md` and `docs/m8-protocol.md`. The model itself (`g
   | each short walk on its own | 0.832 | **34 %** |
   | the whole set of short walks, pooled once | 0.834 (published external result) | **12 %** |
 
+  **Correction (28 Oct 2026)**: the 12 % row pools *all* of a person's walks once (about a whole session). The rule actually used, a day of short walks assessed once it reaches ≥ 10 strides (`short_pooled`, k = 10), gives **22 %** healthy people flagged at least once with front-view camera errors: 15.5 % at k = 20, 12.3 % without camera errors. The comparison like for like is therefore 34 % → 22 %, not 34 % → 12 %.
+
   Scoring every walk gives a healthy person many chances to be flagged, so on a typical day a third of healthy people would get an alert. Pooling the day into one assessment keeps the false-alert rate near the model's tested level.
 - **Honesty note**: Voisard was the external test and had been used once (23 Oct). This analysis reused it and **was seen before this protocol was written**. It is reported as a sensitivity analysis, not as an independent test.
 
@@ -81,3 +83,81 @@ Extends `docs/m4-v2-protocol.md` and `docs/m8-protocol.md`. The model itself (`g
 
 - The flags above are **false flags**. The walks are young healthy GPJATK participants replayed through the mock camera, but the test profile's age is 78, so they were judged against 78-year-old norms. This is the expected risk when the age is wrong, and it shows why one final check per day matters.
 - Finalizing a second time created nothing new.
+
+## First real walks (28 Oct 2026)
+
+**Data.** The owner's 10 living-room webcam walks, filmed 25 Oct 2026 between 01:22 and 01:26 (Windows Camera, 15 fps). They were uploaded to the local dev backend with their filming time. This uses the upload API's new optional `captured_at` field. The profile is a new test person with no age, so the model without age (`gait_rf_v2_noage`) was used. The finalize sweep then judged the day.
+
+**Pipeline.**
+- All 10 walks passed quality: 7 front view (36 strides) and 3 side view (23 strides).
+- The 25 Oct day was finalized for each view. One flag alert per view was created (push `not_configured`, so nothing was sent).
+
+**Result: both views flagged.**
+
+| View | Walks | Strides | Model score | Model threshold |
+| --- | --- | --- | --- | --- |
+| Front | 7 | 36 | 0.49 | 0.29 |
+| Side | 3 | 23 | 0.37 | 0.29 |
+
+- Front-view reasons: stance-time asymmetry 1.12, stride variability 9.9 %.
+- Side-view reasons: stance-time asymmetry 1.14, step-time asymmetry 1.13, stride variability 14.5 %.
+- The healthy-adult typical values are 1.01, 1.02 and 2.1 %.
+- The owner has no known gait problem, so these are **false flags**.
+
+**What the strides show.**
+- Side-view strides ran from 0.79 to 1.51 s around a median of 1.25 s.
+- Front-view strides ran from 1.07 to 1.53 s.
+- The 15 fps frame step alone would add only about 2 % variability. The rest comes from the setting: short living-room passes with starts, stops and turns, plus event-detection errors (the 0.79 and 0.86 s side strides).
+- The model was trained on steady walkway walking, so this variability looks abnormal to it.
+
+**Meaning.** Home walking is far more variable than the training data. The walk-level and pooled specificity estimates from Voisard and the lab data do not carry over to a living room. Nothing was changed. Possible remedies need their own protocol and re-validation, because they change the features the model sees:
+- keep only steady strides (for example, drop each pass's first and last stride);
+- record longer straight corridor walks (the 45 s firmware plan).
+
+## Steady strides at home: protocol (fixed 28 Oct 2026, before any of it was run)
+
+**Problem** (section above): home walks contain starts, stops, turns and wrong events. That inflates stride variability and asymmetry, so a healthy person's day was flagged. The model and its training are **not changed**. Only the strides that go into a day's features are filtered, so that home walks look more like the steady walkway passes the model was trained on.
+
+**Candidate filters** (applied per walk, before pooling; `gait_engine/pooled.py`, off by default):
+- **T, trim ends**: drop each foot's first and last stride of the walk (gait starting and stopping). A foot with fewer than 3 strides in that walk keeps none.
+- **M, median band**: drop strides whose duration differs from the walk's median stride by more than *m*. *m* is not chosen by hand. It is the 99th percentile of |stride / walk median − 1| over the **healthy** Van Criekinge training walks (the model's own training data). It is computed once and frozen before step E1.
+- **TM**: both.
+
+**E1, sensitivity analysis on Voisard** (used before, so not an independent test). `training/m4/experiment_walk_length.py`, mode `short_pooled`, k = 10, with GPJATK front-view camera errors. For no filter, T, M and TM, report:
+- stroke_any_flag (now 0.816);
+- healthy_any_flag (now 0.123);
+- the share of people still assessed.
+
+A filter is **acceptable** if stroke_any_flag falls by at most 0.05, healthy_any_flag does not rise, and coverage stays ≥ 0.90 of the no-filter coverage.
+
+**Choice**: among acceptable filters, the one with the lowest healthy_any_flag. Ties: higher stroke_any_flag, then the simpler one (T or M before TM). If none is acceptable, nothing changes and the attempt ends.
+
+**E2, development (already seen)**: the owner's 25 Oct living-room day is re-run with the chosen filter. It is reported, but it does not choose.
+
+**E3, home test** (new recordings, made only after the filter is frozen; computer camera or ESP32, uploaded with their filming time):
+- healthy adults at home on at least 3 different days (the owner, and any family member who agrees);
+- each final day and view counts once;
+- at least 6 view-days.
+
+**Pass rule**: at most 1 in 6 healthy view-days flagged (specificity ≥ 0.83), with at least 80 % of view-days assessed. If it passes, the filter is switched on (`docs/milestones.md` records it). If it fails, it stays off, and home specificity is reported as the known limit.
+
+**Known limits**: no stroke survivors at home, so home sensitivity is not measured. E1 is the only check that the filter does not hide real asymmetry or variability.
+
+### Results (28 Oct 2026)
+
+- **m frozen at 0.0814**: the 99th percentile of 1,685 healthy Van Criekinge strides (`training/reports/steady_band.json`).
+- **E1** (`training/m4/experiment_steady.py e1` → `training/reports/steady_e1_voisard.json`). 438 Voisard days, with front-view camera errors:
+
+  | Filter | Days assessed | People assessed | Stroke flagged ≥ once | Healthy flagged ≥ once |
+  | --- | --- | --- | --- | --- |
+  | none | 438 | 1.00 | 0.839 | 0.226 |
+  | T | 0 | 0.00 | – | – |
+  | M | 131 | 0.60 | 0.373 | 0.050 |
+  | TM | 0 | 0.00 | – | – |
+
+  Without camera errors, none gives 0.816 / 0.123. This reproduces `walk_length_voisard.json`, so the new path is the same as before.
+
+- **No filter is acceptable. By the rule the attempt ends: nothing is switched on, and E2 and E3 are not run.**
+  - T removes almost everything from 5-stride walks (2–3 strides per foot, so 0–1 are kept), and no day reaches 10 strides.
+  - M keeps healthy days quiet, but it also removes most of what separates stroke survivors (0.84 → 0.37) and leaves 40 % of people unassessed. It hides the very variability the model looks for.
+- **Conclusion**: with walks this short, the false flags at home cannot be filtered away without losing the signal. What remains open is longer, straighter walks (the 45 s corridor recordings) and data from real homes. Until then, the home false-flag rate is a stated limit: the 25 Oct living-room day was flagged on both views.

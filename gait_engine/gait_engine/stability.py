@@ -1,8 +1,9 @@
 """EXPERIMENTAL: sideways sway while walking, and falls (docs/stability-protocol.md).
 
-Neither is wired into the analysis or the alerts until it passes the protocol.
+The fall detector is not wired in. Sway values are computed for every front-view walk
+(`GaitResult.sway`), but only alert once docs/sway-alert-protocol.md passes (backend SWAY_ALERT).
 
-- `trunk_sway`: front view only. The hip midpoint's sideways image position, with the slow
+- `trunk_sway` / `peak_sway`: front view only. The hip midpoint's sideways image position, with the slow
   drift of the walking path removed (high-pass), in torso lengths; per stride the peak-to-peak
   range; the walk's value is the median over strides. A side view cannot see sideways motion.
 - `detect_fall`: any view. The person spends at least a second in a fallen posture: lying across the picture (much wider than tall) or lying towards the camera
@@ -37,8 +38,8 @@ def hip_sway_signal(seq: PoseSequence, seg: WalkSegment) -> np.ndarray | None:
     return filtfilt(b, a, hip_x) / torso
 
 
-def trunk_sway(seq: PoseSequence, segments: list[WalkSegment], strides) -> tuple[float | None, int]:
-    """(median per-stride peak-to-peak sideways hip sway in torso lengths, strides used).
+def sway_ranges(seq: PoseSequence, segments: list[WalkSegment], strides) -> list[float]:
+    """Per-stride peak-to-peak sideways hip sway in torso lengths (front view).
 
     `strides`: StrideRecord-like objects with start_s and duration_s (from the front-view measurement)."""
     times = np.array([f.timestamp_ms / 1000 for f in seq.frames])
@@ -52,9 +53,26 @@ def trunk_sway(seq: PoseSequence, segments: list[WalkSegment], strides) -> tuple
             inside = (t >= st.start_s) & (t <= st.start_s + st.duration_s)
             if st.start_s >= t[0] and st.start_s + st.duration_s <= t[-1] and inside.sum() >= 3:
                 ranges.append(float(np.ptp(sig[inside])))
+    return ranges
+
+
+def trunk_sway(seq: PoseSequence, segments: list[WalkSegment], strides) -> tuple[float | None, int]:
+    """(median per-stride sideways hip sway in torso lengths, strides used)."""
+    ranges = sway_ranges(seq, segments, strides)
     if len(ranges) < MIN_SWAY_STRIDES:
         return None, len(ranges)
     return float(np.median(ranges)), len(ranges)
+
+
+MIN_PEAK_STRIDES = 4          # docs/sway-alert-protocol.md
+
+
+def peak_sway(ranges: list[float]) -> float | None:
+    """The walk's second-highest stride sway (docs/sway-alert-protocol.md): a sudden lurch of two strides
+    shows, a single wrong pose stride does not. None below MIN_PEAK_STRIDES strides."""
+    if len(ranges) < MIN_PEAK_STRIDES:
+        return None
+    return float(sorted(ranges)[-2])
 
 
 # ---------------------------------------------------------------- falls

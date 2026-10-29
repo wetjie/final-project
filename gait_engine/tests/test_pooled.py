@@ -8,7 +8,7 @@ from pathlib import Path
 
 import numpy as np
 
-from gait_engine.pooled import pooled_features
+from gait_engine.pooled import pooled_features, steady_strides
 from gait_engine.schemas import StrideRecord
 
 TRAINING = Path(__file__).resolve().parents[2] / "training" / "m4"
@@ -102,3 +102,29 @@ class DroppedStrideTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SteadyStridesTest(unittest.TestCase):
+    """Experimental steady-stride filter (docs/m4-daily-protocol.md "Steady strides at home"). SIMULATED strides."""
+
+    def walk(self):
+        # left strides start at 0, 1, 2, 3 s; right at 0.5, 1.5, 2.5 s; one wrong 0.6 s right stride at 3.5 s
+        left = [StrideRecord("left", float(i), 1.0, 60.0) for i in range(4)]
+        right = [StrideRecord("right", i + 0.5, 1.0, 60.0) for i in range(3)] + [StrideRecord("right", 3.5, 0.6, 60.0)]
+        return left + right
+
+    def test_off_by_default_keeps_every_stride_within_limits(self):
+        self.assertEqual(len(steady_strides(self.walk())), 8)
+        self.assertEqual(pooled_features([self.walk()]), pooled_features([self.walk()], False, None))
+
+    def test_trim_ends_drops_each_foot_first_and_last(self):
+        kept = steady_strides(self.walk(), trim_ends=True)
+        self.assertEqual(sorted((s.side, s.start_s) for s in kept),
+                         [("left", 1.0), ("left", 2.0), ("right", 1.5), ("right", 2.5)])
+        self.assertEqual(steady_strides(self.walk()[:2] + self.walk()[4:6], trim_ends=True), [])  # < 3 per foot
+
+    def test_band_drops_strides_far_from_the_walk_median(self):
+        kept = steady_strides(self.walk(), band=0.25)
+        self.assertEqual(len(kept), 7)
+        self.assertNotIn(0.6, [s.duration_s for s in kept])
+

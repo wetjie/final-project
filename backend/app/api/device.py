@@ -72,9 +72,10 @@ def heartbeat():
          .integer("free_heap", minimum=0, maximum=10**9)
          .integer("free_psram", minimum=0, maximum=10**10)
          .integer("last_burst_frames", minimum=0, maximum=100000)
+         .string("last_stop_reason", max_len=24)      # firmware 0.8: still / max_time / buffer_full / max_frames
          .done())
     body = request.get_json()
-    for name in ("last_burst_fps", "temperature_c"):          # floats reported by the device
+    for name in ("last_burst_fps", "last_burst_seconds", "temperature_c"):   # floats reported by the device
         if name in body and body[name] is not None:
             if isinstance(body[name], bool) or not isinstance(body[name], (int, float)):
                 raise ValidationError({name: "Must be a number."})

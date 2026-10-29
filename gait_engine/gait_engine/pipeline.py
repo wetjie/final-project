@@ -7,6 +7,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+import numpy as np
+
 from . import quality
 from .config import EngineConfig
 from .pose import PoseEstimator, PoseSequence
@@ -77,8 +79,21 @@ def analyse_detailed(open_source, origin: DataOrigin, config: EngineConfig | Non
     from .uncertainty import add_intervals
     m.metrics = add_intervals(m.metrics, m.strides)
     result = GaitResult(origin, check.quality, m.metrics, m.cycles_detected, versions, tuple(m.warnings),
-                        strides=tuple(m.strides))
+                        strides=tuple(m.strides), sway=front_sway(check.pose, check.quality.view, config, m.strides))
     return AnalysisDetail(result, check, m)
+
+
+def front_sway(seq: PoseSequence, view: str | None, config: EngineConfig, strides):
+    """Sideways sway of a front-view walk (experimental, docs/sway-alert-protocol.md); None for other views."""
+    from .frontal import front_stretches
+    from .schemas import Sway
+    from .stability import peak_sway, sway_ranges
+    from .views import FRONT
+
+    if view != FRONT:
+        return None
+    ranges = sway_ranges(seq, front_stretches(seq, config.quality, config.gait), strides)
+    return Sway(peak_sway(ranges), float(np.median(ranges)) if len(ranges) >= 2 else None, len(ranges))
 
 
 def measure_for_view(seq: PoseSequence, view: str | None, config: EngineConfig, subject=None):

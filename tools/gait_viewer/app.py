@@ -50,9 +50,12 @@ DEVICE_KEY = os.environ.get("PAPA_GO_DEVICE_KEY", "").strip()
 SERVER = os.environ.get("PAPA_GO_SERVER", "http://127.0.0.1:5000").rstrip("/")
 MAX_UPLOAD_MB = 200
 
-UPLOADS = Path(tempfile.mkdtemp(prefix="papa_go_viewer_"))
+KEEP_DIR = os.environ.get("PAPA_GO_KEEP_DIR", "").strip()   # set: recordings are kept there (dev data collection)
+UPLOADS = Path(KEEP_DIR) if KEEP_DIR else Path(tempfile.mkdtemp(prefix="papa_go_viewer_"))
+UPLOADS.mkdir(parents=True, exist_ok=True)
 DEVICE_UPLOADS = Path(os.environ.get("PAPA_GO_UPLOAD_DIR", ROOT / "backend" / "instance" / "uploads"))
-atexit.register(shutil.rmtree, UPLOADS, ignore_errors=True)
+if not KEEP_DIR:
+    atexit.register(shutil.rmtree, UPLOADS, ignore_errors=True)
 
 app = Flask(__name__, static_folder=None)
 app.config["MAX_CONTENT_LENGTH"] = MAX_UPLOAD_MB * 1024 * 1024
@@ -347,6 +350,6 @@ def _error(code, message, status):
 
 if __name__ == "__main__":
     port = int(os.environ.get("GAIT_VIEWER_PORT", "5050"))
-    print(f"Gait viewer: http://127.0.0.1:{port}  (uploads in {UPLOADS}, deleted on exit)")
+    print(f"Gait viewer: http://127.0.0.1:{port}  (uploads in {UPLOADS}, {'kept' if KEEP_DIR else 'deleted on exit'})")
     print(f"Webcam recordings sent to the backend: {SERVER if DEVICE_KEY else 'no (PAPA_GO_DEVICE_KEY not set)'}")
     app.run(host="127.0.0.1", port=port, debug=False, threaded=True)

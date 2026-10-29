@@ -36,7 +36,14 @@ CADENCE_ERROR = {"side": 2.6, "front": 5.5}
 ALERT_METRIC = "cadence"
 # shown in the baseline view as information only; they never alert (docs/m8-protocol.md)
 INFO_METRICS = {"stride_time": "high", "stance_time_symmetry_ratio": "high", "swing_time_symmetry_ratio": "high",
-                "stride_time_variability": "high"}
+                "step_time_symmetry_ratio": "high", "stride_time_variability": "high"}
+# docs/home-baseline-protocol.md: the one asymmetry metric the front-view pilot could see change; experimental
+ASYMMETRY_METRIC = "step_time_symmetry_ratio"
+# docs/sway-alert-protocol.md: a walk's peak sway must pass the person's own mean + 3 SD over their recent walks
+# AND the healthy floor: the 99th percentile on GPJATK development front walks (17 walks with a value,
+# training/evaluation/results/sway_peak_reference_dev.json, frozen 28 Oct 2026)
+SWAY_FLOOR = 0.2177
+SWAY_BASELINE_WALKS = (20, 60)      # at least, at most
 MAX_PUSH_ATTEMPTS = 3
 SWEEP_LOOKBACK_H = 24
 SWEEP_MIN_AGE_S = 120          # leave walks the worker has just finished to the worker
@@ -77,6 +84,7 @@ def baseline(elderly_id: str, metric: str, view: str, simulated: bool, day: date
     else:
         out["limit"] = round(mean + 3 * sd, 3) if INFO_METRICS.get(metric) == "high" else round(mean - 3 * sd, 3)
         outside = (lambda v: v > out["limit"]) if INFO_METRICS.get(metric) == "high" else (lambda v: v < out["limit"])
+    out["previous_days"] = [d for d in base if date.fromisoformat(d["date"]) >= day - timedelta(days=2)]
     if today is None or today["value"] is None:
         out["status"] = "no_data_today"
     elif not today["reliable"]:
@@ -85,6 +93,54 @@ def baseline(elderly_id: str, metric: str, view: str, simulated: bool, day: date
         out["status"] = "changed" if metric == ALERT_METRIC else "outside_personal_range_info"
     else:
         out["status"] = "within_personal_range"
+    return out
+
+
+def asymmetry_change(elderly_id: str, view: str, simulated: bool, day: date) -> dict:
+    """Step-time asymmetry against the person's own range (docs/home-baseline-protocol.md). Statistical process
+    control limits, not medical thresholds: `rule` is "3sd" (today > mean + 3 SD, Western Electric rule 1),
+    "2_of_3_beyond_2sd" (today and one of the 2 days before > mean + 2 SD, rule 5), or None. The limits of all three
+    days are today's baseline mean and SD."""
+    b = baseline(elderly_id, ASYMMETRY_METRIC, view, simulated, day)
+    b["rule"] = None
+    t = b["today"]
+    if b["mean"] is None or t is None or t["value"] is None or not t["reliable"]:
+        return b
+    two_sd = b["mean"] + 2 * b["sd"]
+    if t["value"] > b["mean"] + 3 * b["sd"]:
+        b["rule"] = "3sd"
+    elif t["value"] > two_sd and any(d["value"] > two_sd for d in b.get("previous_days", [])):
+        b["rule"] = "2_of_3_beyond_2sd"
+    return b
+
+
+def sway_baseline(session: MonitoringSession) -> dict:
+    """This walk's peak sway against the person's own earlier front-view walks (docs/sway-alert-protocol.md)."""
+    from .models import GaitAnalysis
+    a = session.analysis
+    simulated = session.origin == SIMULATED
+    q = (db.session.query(GaitAnalysis.sway_peak)
+         .join(MonitoringSession, GaitAnalysis.session_id == MonitoringSession.id)
+         .filter(MonitoringSession.elderly_id == session.elderly_id, MonitoringSession.id != session.id,
+                 MonitoringSession.status == "done", MonitoringSession.captured_at < session.captured_at,
+                 GaitAnalysis.view == "front", GaitAnalysis.quality_passed.is_(True), GaitAnalysis.sway_peak.isnot(None)))
+    q = q.filter(MonitoringSession.origin == SIMULATED) if simulated else q.filter(MonitoringSession.origin != SIMULATED)
+    values = [v for (v,) in q.order_by(MonitoringSession.captured_at.desc()).limit(SWAY_BASELINE_WALKS[1]).all()]
+    return sway_limit(a.sway_peak, values)
+
+
+def sway_limit(value: float | None, earlier: list[float]) -> dict:
+    """The rule itself: `value` against `earlier` peak sways, most recent first (also used by the home test's
+    scoring, training/evaluation/sway_home_score.py)."""
+    values = earlier[:SWAY_BASELINE_WALKS[1]]
+    out = {"value": value, "walks": len(values), "needed_walks": SWAY_BASELINE_WALKS[0], "floor": SWAY_FLOOR,
+           "mean": None, "sd": None, "limit": None, "changed": False}
+    if value is None or len(values) < SWAY_BASELINE_WALKS[0]:
+        return out
+    mean, sd = statistics.fmean(values), statistics.stdev(values)
+    out["mean"], out["sd"] = round(mean, 4), round(sd, 4)
+    out["limit"] = round(max(mean + 3 * sd, SWAY_FLOOR), 4)
+    out["changed"] = value > out["limit"]
     return out
 
 
@@ -109,6 +165,15 @@ def check_session(session: MonitoringSession) -> list[Notification]:
                     "days). A sudden change can have many causes, such as tiredness, illness, pain or a new medicine. "
                     f"Consider checking in with {name}. {NOT_DIAGNOSIS} {FAST_ADVICE}"),
                     {"baseline": b}, f"gait_change:{session.elderly_id}:{a.view}:{day.isoformat()}", session, simulated)
+        if _cfg("SWAY_ALERT") and a.view == "front" and a.sway_peak is not None:
+            b = sway_baseline(session)
+            if b["changed"]:
+                created += _notify(session.elderly, "sway_change", (
+                    f"{name} swayed sideways much more than usual on a walk at {_local_time(session.captured_at)} "
+                    f"(experimental measure: {b['value']:.2f} against their usual {b['mean']:.2f} ± {b['sd']:.2f} "
+                    f"torso lengths over {b['walks']} walks). Consider checking in with {name} now. "
+                    f"{NOT_DIAGNOSIS} {FAST_ADVICE}"),
+                    {"sway": b}, f"sway_change:{session.elderly_id}:{a.view}:{day.isoformat()}", session, simulated)
     session.alerts_checked_at = utcnow()
     db.session.commit()
     return created
@@ -119,10 +184,29 @@ def check_day(row) -> list[Notification]:
     view and day, and the repeated-flag rule over final days. Idempotent (dedup keys). Commits."""
     from .models import DayAssessment, ElderlyUser
     created = []
-    if row.outcome != "flagged":
-        return created
     elderly = db.session.get(ElderlyUser, row.elderly_id)
     name, day = elderly.full_name, row.day
+    change_key = f"gait_change:{row.elderly_id}:{row.view}:{day.isoformat()}"
+    mode = _cfg("MODEL_FLAG_ALERTS")
+    asym = None
+    if row.view in CADENCE_ERROR and (_cfg("BASELINE_ASYMMETRY_ALERT") or mode == "with_baseline_change"):
+        asym = asymmetry_change(row.elderly_id, row.view, row.simulated, day)
+    if _cfg("BASELINE_ASYMMETRY_ALERT") and asym and asym["rule"]:
+        t = asym["today"]
+        created += _notify(elderly, "gait_change", (
+            f"{name}'s steps on {day.strftime('%d %b')} were more uneven between the left and right foot than usual "
+            f"({row.view} view, experimental): step-time asymmetry {t['value']:.2f} against their usual "
+            f"{asym['mean']:.2f} ± {asym['sd']:.2f} over {asym['baseline_days']} days. A change can have many causes, "
+            f"such as pain, a minor injury or tiredness. Consider checking in with {name}. {NOT_DIAGNOSIS} {FAST_ADVICE}"),
+            {"baseline": asym}, change_key, None, row.simulated)
+    if row.outcome != "flagged" or mode == "off":
+        db.session.commit()
+        return created
+    if mode == "with_baseline_change":
+        cadence_change = Notification.query.filter_by(elderly_id=row.elderly_id, dedup_key=change_key).first()
+        if not ((asym and asym["rule"]) or cadence_change is not None):
+            db.session.commit()
+            return created
     created += _notify(elderly, "gait_pattern_flag", (
         f"{name}'s walks on {day.strftime('%d %b')} ({row.walks} walks, {row.strides} strides, {row.view} view) were "
         "flagged by the gait model: the day's walking-timing pattern looks more like people after a stroke than "
@@ -136,7 +220,7 @@ def check_day(row) -> list[Notification]:
     flag_days = sorted({d for (d,) in db.session.query(DayAssessment.day).filter(
         DayAssessment.elderly_id == row.elderly_id, DayAssessment.simulated.is_(row.simulated),
         DayAssessment.outcome == "flagged", DayAssessment.day >= first, DayAssessment.day <= day).all()})
-    if len(flag_days) >= _cfg("ALERT_REPEAT_DAYS"):
+    if mode == "on" and len(flag_days) >= _cfg("ALERT_REPEAT_DAYS"):        # with_baseline_change: no repeat rule
         recent = Notification.query.filter(
             Notification.elderly_id == row.elderly_id, Notification.alert_type == "gait_pattern_flag_repeated",
             Notification.is_simulated.is_(row.simulated),

@@ -12,7 +12,7 @@ from dataclasses import replace
 from unittest import mock
 
 from gait_engine.config import EngineConfig, GaitSettings, QualityThresholds
-from gait_engine.frontal import FRONT_AWAY_NOTE, FRONT_METRICS, FRONT_NOTE, FRONT_UNVALIDATED, measure_front
+from gait_engine.frontal import front_stretches, FRONT_AWAY_NOTE, FRONT_METRICS, FRONT_NOTE, FRONT_UNVALIDATED, measure_front
 from gait_engine.pipeline import measure_for_view
 from gait_engine.quality import assess
 from gait_engine.schemas import MeasurementStatus, SubjectInfo
@@ -75,6 +75,33 @@ class ViewDetectionTests(unittest.TestCase):
             for i in range(start, start + 12):
                 seq.frames[i] = replace(seq.frames[i], landmarks=None)
         self.assertEqual(front_segments(seq, CFG.quality), [])
+
+
+class StandingStillTests(unittest.TestCase):
+    def standing_after_walk(self):
+        """A walk, then 3 s of the last pose with the ankles jittering, as a person standing at the far end."""
+        seq = front_walk_sequence(duration_s=5.0, towards=False, start_m=2.5)     # away: still in the picture at the end
+        last = seq.frames[-1]
+        for k in range(1, 91):
+            lm = last.landmarks.copy()
+            lm[27, 1] += 0.004 * (-1) ** (k // 5)
+            lm[28, 1] -= 0.004 * (-1) ** (k // 5)
+            seq.frames.append(replace(last, index=last.index + k, timestamp_ms=last.timestamp_ms + round(k * 1000 / 30),
+                                      landmarks=lm))
+        return seq
+
+    def test_standing_leaves_the_timing_frames(self):
+        seq = self.standing_after_walk()
+        fps = seq.source.fps
+        on = front_stretches(seq, CFG.quality, CFG.gait)
+        off = front_stretches(seq, CFG.quality, replace(CFG.gait, front_min_still_s=0.0))
+        self.assertGreater(off[-1].end / fps, 7.5)
+        self.assertLess(on[-1].end / fps, 6.0)
+
+    def test_a_walk_without_standing_is_unchanged(self):
+        seq = front_walk_sequence(duration_s=5.0)
+        off = front_stretches(seq, CFG.quality, replace(CFG.gait, front_min_still_s=0.0))
+        self.assertEqual(front_stretches(seq, CFG.quality, CFG.gait), off)
 
 
 class SimulatedTimingTests(unittest.TestCase):

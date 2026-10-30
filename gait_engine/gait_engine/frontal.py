@@ -47,7 +47,7 @@ from .periodicity import stride_period
 from .pose import X, Y, PoseSequence
 from .schemas import METRIC_UNITS, Measurement, MeasurementStatus
 from .pose import FRONT_FRAME_LANDMARKS
-from .views import WalkSegment, in_frame_mask, runs, torso_lengths, turning_mask
+from .views import WalkSegment, in_frame_mask, runs, standing_mask, torso_lengths, turning_mask
 
 FRONT_NOTE = "front view: experimental event detector, not yet validated"
 FRONT_METRICS = ("cadence", "stride_time", "step_time")   # the ones published studies support (Stenum 2024)
@@ -86,6 +86,8 @@ def front_stretches(seq: PoseSequence, t: QualityThresholds, s: GaitSettings) ->
     usable = in_frame_mask(seq, FRONT_FRAME_LANDMARKS) & ~turning_mask(seq, t) & (np.nan_to_num(torso) >= min_torso)
     if s.front_reversal_margin_s > 0:
         usable &= ~_near_reversals(seq, torso, s.front_reversal_margin_s)
+    if s.front_min_still_s > 0:
+        usable &= ~standing_mask(seq, s.front_min_still_s, s.front_still_size_rate, s.front_still_sideways)
     out = []
     for a, b in runs(usable):
         if (b - a) / fps < t.front_min_segment_s:

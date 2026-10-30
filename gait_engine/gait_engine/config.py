@@ -145,6 +145,12 @@ class GaitSettings:
     # images (LIVE 1280 px) the fraction alone asked for twice as many pixels. A walk whose cadence
     # is not confirmed with it is measured again without it. 0 turns it off.
     front_min_torso_px: float = 43.2
+    # [home walks + test sets] 31 Oct 2026 (docs/front-standing-protocol.md): stretches of at least this
+    # length with no body movement leave the timing frames; someone standing still has only foot jitter,
+    # which was counted as steps. 0 turns it off.
+    front_min_still_s: float = 0.8
+    front_still_size_rate: float = 0.08     # below this size change per second (the view decision's limit)
+    front_still_sideways: float = 0.5       # and below this many torso lengths per second sideways
 
 
 @dataclass(frozen=True)

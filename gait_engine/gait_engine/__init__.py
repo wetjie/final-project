@@ -23,7 +23,7 @@ from .schemas import (  # noqa: F401
     SubjectInfo,
 )
 
-__version__ = "0.3.1"   # 0.3.1: front-view pixel floor for far frames (docs/front-coverage-protocol.md)
+__version__ = "0.3.2"   # 0.3.2: front view leaves out standing still (docs/front-standing-protocol.md)
 
 
 def check_recording(*args, **kwargs):

@@ -119,6 +119,27 @@ def turning_mask(seq: PoseSequence, t: QualityThresholds) -> np.ndarray:
     return out
 
 
+def standing_mask(seq: PoseSequence, min_still_s: float, size_rate: float, sideways: float) -> np.ndarray:
+    """Frames in a stretch of at least `min_still_s` where the body neither changes size nor moves sideways."""
+    out = np.zeros(len(seq.frames), bool)
+    fps = seq.source.fps
+    w, h = seq.source.width or 1, seq.source.height or 1
+    torso = torso_lengths(seq)
+    ok = ~np.isnan(torso) & (np.nan_to_num(torso) > 0)
+    b, a = butter(2, min(1.0 / ((fps or 1.0) / 2), 0.99))
+    if not fps or ok.sum() <= 3 * max(len(a), len(b)):
+        return out
+    t = np.array([f.timestamp_ms / 1000 for f in seq.frames])
+    hip = np.array([(f.landmarks[[23, 24], X].mean() * w if f.landmarks is not None else np.nan) for f in seq.frames])
+    size = filtfilt(b, a, np.interp(t, t[ok], np.log(torso[ok])))
+    across = filtfilt(b, a, np.interp(t, t[ok], hip[ok] / torso[ok]))
+    still = (np.abs(np.gradient(size, t)) < size_rate) & (np.abs(np.gradient(across, t)) < sideways)
+    for s, e in runs(still):
+        if (e - s) / fps >= min_still_s:
+            out[s:e] = True
+    return out
+
+
 def front_segments(seq: PoseSequence, t: QualityThresholds) -> list[WalkSegment]:
     fps = seq.source.fps
     if not fps:

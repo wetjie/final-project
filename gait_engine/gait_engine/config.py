@@ -139,6 +139,12 @@ class GaitSettings:
                                          #   strike gives that strike its side
     front_min_torso_fraction: float = 0.08  # [dev set] farther frames (torso < 8 % of the image
                                          #   height) gave jittering feet in MediaPipe
+    # [test set] 30 Oct 2026 (docs/front-coverage-protocol.md): > 0, a frame whose torso is at least
+    # this many pixels is near enough even below the fraction. 43.2 = 8 % of GPJATK's 540 px, where
+    # the fraction was chosen; foot jitter depends on the person's size in pixels, so on taller
+    # images (LIVE 1280 px) the fraction alone asked for twice as many pixels. A walk whose cadence
+    # is not confirmed with it is measured again without it. 0 turns it off.
+    front_min_torso_px: float = 43.2
 
 
 @dataclass(frozen=True)

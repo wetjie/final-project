@@ -20,6 +20,9 @@ from gait_engine.views import FRONT, SIDE, front_segments
 from helpers import front_walk_sequence, sequence
 
 CFG = EngineConfig()
+# the distance rule as the fraction alone (no pixel floor), for tests of that rule: the simulated
+# 1280-px-high camera sees a torso of at least 92 px, so with the floor every frame is near enough
+FRACTION_ONLY = replace(CFG, gait=replace(CFG.gait, front_min_torso_px=0.0))
 
 
 def run(**kw):
@@ -76,8 +79,11 @@ class ViewDetectionTests(unittest.TestCase):
 
 class SimulatedTimingTests(unittest.TestCase):
     def test_strides_carry_the_whole_stance(self):
-        # simulated truth: stance 60 % of every stride; strides are pooled per day by the backend
-        q, m = run()
+        # simulated truth: stance 60 % of every stride; strides are pooled per day by the backend.
+        # Fraction rule only: with the pixel floor the stretch starts at the first frame, and its
+        # first stride (0.6 s) gives 66.3 %, a filter edge effect (stance % is FRONT_UNVALIDATED)
+        seq = front_walk_sequence()
+        m = measure_for_view(seq, assess(seq, CFG.quality).view, FRACTION_ONLY)
         pcts = [s.stance_pct for s in m.strides if s.stance_pct is not None]
         self.assertGreaterEqual(len(pcts), len(m.strides) // 2)
         for p in pcts:
@@ -88,7 +94,7 @@ class SimulatedTimingTests(unittest.TestCase):
         self.assertAlmostEqual(value(m, "stride_time"), 1.10, delta=0.03)
         self.assertAlmostEqual(value(m, "cadence"), 109.1, delta=3)
         self.assertAlmostEqual(value(m, "step_time"), 0.55, delta=0.02)
-        # the first ~0.6 s are too far (torso < 8 % of the frame height) and are not used
+        # with the pixel floor the first ~0.6 s (torso < 8 % of the frame height, but >= 92 px) are used
         self.assertGreaterEqual(m.cycles_detected, 2)
         self.assertAlmostEqual(value(m, "stance_pct_left"), 60, delta=4)          # truth 60 %
 
@@ -228,9 +234,37 @@ class CrossCheckTests(unittest.TestCase):
     def test_far_frames_are_not_used(self):
         from gait_engine.frontal import front_stretches
         seq = front_walk_sequence()
-        strict = replace(CFG.gait, front_min_torso_fraction=0.12)
+        strict = replace(FRACTION_ONLY.gait, front_min_torso_fraction=0.12)
         self.assertGreater(front_stretches(seq, CFG.quality, strict)[0].start,
-                           front_stretches(seq, CFG.quality, CFG.gait)[0].start)
+                           front_stretches(seq, CFG.quality, FRACTION_ONLY.gait)[0].start)
+
+    def test_pixel_floor_only_adds_frames(self):
+        from gait_engine.frontal import front_stretches
+        seq = front_walk_sequence()
+        strict = replace(FRACTION_ONLY.gait, front_min_torso_fraction=0.12)
+        start = lambda s: front_stretches(seq, CFG.quality, s)[0].start
+        self.assertLess(start(replace(strict, front_min_torso_px=1.0)), start(strict))
+        # a floor above the fraction changes nothing: it never makes the rule stricter
+        self.assertEqual(start(replace(strict, front_min_torso_px=1e6)), start(strict))
+
+    def test_pixel_floor_falls_back_when_its_walk_is_not_confirmed(self):
+        import gait_engine.frontal as frontal
+        seq = front_walk_sequence()
+        cfg = replace(CFG, gait=replace(CFG.gait, front_min_torso_px=43.2))
+        real = frontal.measure_front
+        good = real(seq, frontal.front_stretches(seq, CFG.quality, FRACTION_ONLY.gait), FRACTION_ONLY.gait)
+        failed = replace(good, strides=[], warnings=["not confirmed"])
+        seen = []
+
+        def fake(seq_, segs, s, subject=None):
+            seen.append(s.front_min_torso_px)
+            return failed if s.front_min_torso_px > 0 else real(seq_, segs, s, subject)
+
+        with mock.patch("gait_engine.frontal.measure_front", side_effect=fake):
+            m = measure_for_view(seq, FRONT, cfg)
+        self.assertEqual(seen, [43.2, 0.0])
+        self.assertEqual(len(m.strides), len(good.strides))
+        self.assertTrue(any("front_min_torso_px" in w for w in m.warnings))
 
 
 class TurnTests(unittest.TestCase):

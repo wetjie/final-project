@@ -37,6 +37,14 @@ def iso(dt: datetime | None) -> str | None:
     return dt.replace(tzinfo=timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
 
+def _front_note() -> str:
+    """gait_engine.frontal.FRONT_NOTE (the engine is imported lazily, as in app.analysis)."""
+    from .analysis import load_engine
+    load_engine()
+    from gait_engine.frontal import FRONT_NOTE
+    return FRONT_NOTE
+
+
 family_elderly = db.Table(
     "family_elderly",
     db.Column("family_member_id", db.String(36), db.ForeignKey("family_members.id", ondelete="CASCADE"), primary_key=True),
@@ -217,6 +225,10 @@ class GaitAnalysis(db.Model):
     warnings = db.Column(db.JSON, nullable=False, default=list)
     engine_versions = db.Column(db.JSON, nullable=False, default=dict)
     analysed_at = db.Column(db.DateTime, nullable=False, default=utcnow)
+    # front view only, experimental (docs/sway-alert-protocol.md): sideways hip sway in torso lengths
+    sway_peak = db.Column(db.Float)
+    sway_median = db.Column(db.Float)
+    sway_strides = db.Column(db.Integer)
     session = db.relationship("MonitoringSession", back_populates="analysis")
     metrics = db.relationship("GaitMetric", back_populates="analysis", cascade="all, delete-orphan",
                               order_by="GaitMetric.name")
@@ -233,6 +245,11 @@ class GaitAnalysis(db.Model):
             "cycles_detected": self.cycles_detected,
             "metrics": {m.name: m.to_dict() for m in self.metrics},
             "strides": [s.to_dict() for s in self.strides],
+            "sway": None if self.sway_strides is None else {
+                "peak": self.sway_peak, "median": self.sway_median, "strides": self.sway_strides,
+                "unit": "torso lengths",
+                # the project rules: front-view values carry FRONT_NOTE (sway uses that detector's strides)
+                "note": f"{_front_note()}; experimental sideways hip sway measure, not yet validated"},
             "warnings": self.warnings,
             "engine_versions": self.engine_versions,
             "analysed_at": iso(self.analysed_at),

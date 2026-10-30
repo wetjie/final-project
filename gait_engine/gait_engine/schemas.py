@@ -15,9 +15,9 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass, field
 from enum import Enum
 
-ENGINE_SCHEMA_VERSION = "6"   # 2: QualityReport.view; 3: symmetry ratios; 4: distances may be ESTIMATED;
+ENGINE_SCHEMA_VERSION = "7"   # 2: QualityReport.view; 3: symmetry ratios; 4: distances may be ESTIMATED;
                               # 5: GaitResult.strides (per-stride records) and Measurement.interval;
-                              # 6: step_time_symmetry_ratio
+                              # 6: step_time_symmetry_ratio; 7: GaitResult.sway (front view, experimental)
 
 DISCLAIMER = (
     "Prototype for abnormal-gait awareness only. It does not diagnose, predict "
@@ -163,6 +163,15 @@ METRIC_UNITS = {
 
 
 @dataclass(frozen=True)
+class Sway:
+    """Sideways hip sway of one front-view walk, in torso lengths (gait_engine.stability; experimental,
+    docs/sway-alert-protocol.md). A relative image measure, not a distance."""
+    peak: float | None          # second-highest stride (None below 4 strides)
+    median: float | None        # median stride (None below 2 strides)
+    strides: int
+
+
+@dataclass(frozen=True)
 class GaitResult:
     origin: DataOrigin
     quality: QualityReport
@@ -172,6 +181,7 @@ class GaitResult:
     warnings: tuple[str, ...] = ()
     schema_version: str = ENGINE_SCHEMA_VERSION
     strides: tuple[StrideRecord, ...] = ()
+    sway: Sway | None = None
 
     def __post_init__(self):
         unknown = set(self.metrics) - set(METRIC_UNITS)
@@ -182,7 +192,7 @@ class GaitResult:
                 raise ValueError(f"{name} must be in {METRIC_UNITS[name]}, got {m.unit}")
         if not self.quality.passed:
             measured = [n for n, m in self.metrics.items() if m.status is not MeasurementStatus.UNAVAILABLE]
-            if measured or self.strides:
+            if measured or self.strides or self.sway is not None:
                 raise ValueError("a recording that failed quality checks cannot carry measurements")
 
     def to_dict(self) -> dict:

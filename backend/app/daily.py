@@ -80,8 +80,6 @@ def daily_values(elderly_id, metric, since, *, until=None, view=None, simulated=
                         "value": None if mean is None else round(mean, 3),
                         "reliable": cycles >= MIN_RELIABLE_CYCLES})
         return out
-    if metric == "step_time_symmetry_ratio":      # steps are not stored per stride: points only
-        return []
     return _pooled_from_strides(elderly_id, metric, since, until, view, simulated)
 
 
@@ -104,6 +102,25 @@ def _pooled_from_strides(elderly_id, metric, since, until, view, simulated) -> l
                 mean = sum(d) / len(d)
                 sd = (sum((x - mean) ** 2 for x in d) / len(d)) ** 0.5       # population SD, as the engine
                 value, reliable = round(sd / mean * 100, 3), len(d) >= MIN_RELIABLE_CV_STRIDES
+        elif metric == "step_time_symmetry_ratio":
+            # steps as the model's features define them (gait_engine.pooled), walk by walk, pooled per side
+            from .analysis import load_engine
+            load_engine()
+            from gait_engine.pooled import steady_strides, walk_steps
+            per_walk = defaultdict(list)
+            for sid, st in by_day[day]:
+                per_walk[sid].append(st)
+            steps, used = {"left": [], "right": []}, 0
+            for walk in per_walk.values():
+                kept = steady_strides(walk)
+                used += len(kept)
+                durations, sides = walk_steps(kept)
+                for d, side in zip(durations, sides):
+                    steps[side].append(d)
+            if min(len(steps["left"]), len(steps["right"])) >= MIN_SYMMETRY_PER_SIDE:
+                lo, hi = sorted((sum(steps["left"]) / len(steps["left"]), sum(steps["right"]) / len(steps["right"])))
+                value = round(hi / lo, 3)
+                reliable = used >= MIN_RELIABLE_CYCLES          # the strides the steps came from, not all stored
         else:
             phase = "stance" if metric.startswith("stance") else "swing"
             times = {"left": [], "right": []}

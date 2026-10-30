@@ -31,6 +31,12 @@ This repository is published as open access. Only components whose licences allo
 | [Azure-Samples/msdocs-flask-postgresql-sample-app](https://github.com/Azure-Samples/msdocs-flask-postgresql-sample-app) | MIT, © Microsoft | Bicep/azd layout, env-based config (Milestone 10) |
 | [flutter/samples `compass_app`](https://github.com/flutter/samples) | BSD-3-Clause, © The Flutter Authors | Planned for Milestone 6 but not used: the app has its own small API client / session layering |
 
+## Code and weights copied
+
+| Source | Licence | What was copied |
+| --- | --- | --- |
+| [taufeeque9/HumanFallDetection](https://github.com/taufeeque9/HumanFallDetection) commit `0f9fa00` | MIT, © 2020 Mohammad Taufeeque and Samad Koita (licence kept in `training/evaluation/hfd_port/LICENSE`) | Fall features, tracking and decision code and the trained LSTM weights (converted to NumPy), in `training/evaluation/hfd_port/`; evaluation only (`docs/stability-protocol.md` §3). Its OpenPifPaf pose stage (AGPL) is not used. The weights were trained on UP-Fall, whose terms for derived models are unclear. |
+
 ## Datasets (not redistributed)
 
 GAVD annotations (MIT) and the Van Criekinge et al. 2023 gait dataset are downloaded by the user into `training/data/` and are git-ignored. Cite both papers in the report.
@@ -49,6 +55,7 @@ Other clips used in testing are downloaded into the git-ignored `gait_engine/tes
 | --- | --- | --- |
 | Mehdizadeh S., Nabavi H., Sabo A., Arora T., Iaboni A., Taati B., "The Toronto older adults gait archive: video and 3D inertial motion capture data of older adults' walking", *Scientific Data* 9:398, 2022, doi:10.1038/s41597-022-01495-z (data doi:10.6084/m9.figshare.c.5515953) | data CC0 (figshare), article CC BY 4.0 | Front-view cadence check on older adults and the sideways-sway check against balance scores (`docs/stability-protocol.md`). Data stays local. |
 | Eraso Guerrero J. C., Muñoz España E., Muñoz Añasco M., Pinto Lopera J. E., "Dataset for human fall recognition in an uncontrolled environment", *Data in Brief* 45:108610, 2022, doi:10.1016/j.dib.2022.108610 (data: Mendeley Data doi:10.17632/7w7fccy7ky.4) | CC BY 4.0 | Development and test of the experimental fall detector (`docs/stability-protocol.md`). Data stays local. |
+| Fernández-González C., Saoudi H., Mazariegos-Iglesias C. et al., "LIVE-GaitNeuroKids: A multimodal and Longitudinal Gait dataset with Inertial, Video and surface Electromyography in Neuromotor conditions and typically developing children", *Scientific Data* 2026, doi:10.1038/s41597-026-08424-4 (data: Zenodo doi:10.5281/zenodo.21278362) | data CC BY 4.0, article CC BY-NC-ND 4.0 (cited only) | Whether the camera sees real gait asymmetry (`docs/livegait-protocol.md`). Data stays local. |
 | Schreiber C., Moissenet F., "A multimodal dataset of human gait at different walking speeds established on injury-free adult participants", *Scientific Data* 6:111, 2019, doi:10.1038/s41597-019-0124-4 | CC BY 4.0 | Training the M4 v2 model (healthy slow walkers). Data stays local. |
 | Voisard C. et al., "A Dataset of Clinical Gait Signals with Wearable Sensors from Healthy, Neurological, and Orthopedic Cohorts", *Scientific Data* 2025, doi:10.1038/s41597-025-05959-w (data doi:10.6084/m9.figshare.28806086) | data CC BY (figshare); article CC BY-NC-ND 4.0 (cited only) | External test of the M4 models. Data stays local. |
 | Van Criekinge T. et al., "A full-body motion capture gait dataset of 138 able-bodied adults across the life span and 50 stroke survivors", *Scientific Data* 10:852, 2023, doi:10.1038/s41597-023-02767-y | data CC0 (figshare), article CC BY 4.0 | Training and testing the Milestone 4 Random Forest (`docs/m4-protocol.md`). The data stays local; the trained model is not committed. |

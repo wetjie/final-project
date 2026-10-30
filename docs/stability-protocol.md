@@ -36,6 +36,44 @@ These numbers are engineering starting values. They may be changed **only on the
 
 **Known limits, stated wherever the result is quoted**: the falls are simulated by young adults onto mats, not real falls of older people; the camera only records while the PIR and the motion rule keep it on, so a fall right after the recording stops is missed; MediaPipe often loses people lying on the floor.
 
+## 3. Second fall detector: a published LSTM, ported (fixed 28 Oct 2026, before it was run on any data)
+
+Our own detector failed (§2, Steps run). Owner's request (28 Oct 2026): look for an existing open system and use it as it is. No permissively licensed complete system was found: [taufeeque9/HumanFallDetection](https://github.com/taufeeque9/HumanFallDetection) (MIT) needs OpenPifPaf (AGPL); the others found have no licence, are GPL or use Ultralytics (AGPL). So only the MIT part of taufeeque9 is used: its five per-frame features and its trained LSTM (`model/lstm_weights.sav`, commit `0f9fa00`, sha256 `87bc1abd…221661b`), fed with **our MediaPipe poses** instead of OpenPifPaf.
+
+**Port** (`training/evaluation/hfd_port/`, MIT notice kept): the feature, tracking and decision code is copied with only these changes: MediaPipe landmarks replace the COCO-17 points (same joints: nose, eyes, ears, shoulders, elbows, wrists, hips, knees; MediaPipe visibility stands in for the OpenPifPaf confidence; both are image-normalised x/W, y/H); `np.math` (removed in NumPy 2) becomes `math`; the 2-layer LSTM runs in NumPy with the published weights (checked against PyTorch on the same inputs before any CAUCAFall clip is scored, max difference ≤ 1e-5). Frames are fed at the files' own 20 fps with their real time stamps (the authors' UP-Fall videos were 18 fps). No feature, threshold, weight or rule is changed or tuned.
+
+**Decision per clip** (fixed now): the clip is a detected fall if any frame ends as the authors' "FALL" label (class 0 after their own post-processing). Their "FALL Warning" label is reported but does not count.
+
+**Test**: all 10 subjects (100 clips), run once. The model was never fitted to CAUCAFall and nothing is tuned, so no development split is needed. Our even subjects were already used once by our own detector; the even-subject result is also given so the two detectors can be compared on the same clips. **Pass rule** as §2 (on all 10 subjects): sensitivity ≥ 0.90 and specificity ≥ 0.90, else not shipped.
+
+**Known limits**: as §2; also the LSTM was trained on OpenPifPaf poses of UP-Fall (young adults, two fixed cameras), whose licence for derived models is unclear ("used with permission" in the authors' README), so even a pass would need that cleared before shipping.
+
+## 4. Third fall detector: more posture features, with a new test set (fixed 28 Oct 2026, before any of it was run)
+
+Owner's choice (28 Oct 2026): (2) handle a pose that is lost after the body drops, (3) catch falls towards or away from the camera by the drop in body height, (4) combine the features in a small trained classifier.
+
+**Data.** CAUCAFall's test clips have now been used twice (§2, §3), so all 10 CAUCAFall subjects become **development** data. The **test** is a dataset nobody on this project has opened: **GMDCSA24** (Alam et al. 2024, *Data in Brief*; GitHub `ekramalam/GMDCSA24-A-Dataset-for-Human-Fall-Detection-in-Videos`, MIT; Zenodo 10.5281/zenodo.13354453, CC BY 4.0). It has 4 subjects in 3 homes, RGB, day and night, with 79 fall and 81 activity videos. Each video is labelled fall or activity by its folder. It is downloaded only with the owner's approval, and only after both candidates below are frozen.
+
+**Per-clip features** (MediaPipe poses as §2, the same 5-frame median; "held" means for every posed frame of a 1 s window, and needing at least half of the window posed):
+- `aspect`: §2's body width / height, held.
+- `head_hip`: §2's head-below-hip value, held.
+- `height`: body height (vertical extent of §2's body points: nose, shoulders, hips, knees, ankles) / standing height, held at its lowest. Standing height is the 90th percentile of the clip.
+- `hip_drop`: how far the hips sit below their standing level, in standing heights, held at its highest. The standing level is the median hip height over frames whose body height is ≥ 0.9 × standing.
+- `drop_speed`: the fastest hip descent over 0.5 s, in standing heights per second.
+- `lost_after_drop`: (2) the `hip_drop` of the last posed frame before the pose disappears for ≥ 1 s (or until the clip ends, if that is ≥ 0.5 s); 0 if the pose never goes.
+
+A clip with fewer than 3 posed frames gets no alert.
+
+**Candidates**, both scored by leave-one-subject-out on the 10 CAUCAFall subjects. Each fold picks its thresholds or fits its model on 9 subjects and scores the 10th; the pooled out-of-fold sensitivity and specificity are reported.
+- **A, rules**: a fall if `aspect` ≥ a, or `head_hip` ≤ b, or (`height` ≤ c and `hip_drop` ≥ d), or `lost_after_drop` ≥ e. The thresholds are chosen on each fold's training subjects from a fixed grid (a 1.0–1.6, b −0.3 to −0.8, c 0.4–0.8, d and e 0.2–0.6, all in steps of 0.1; e may also be off), maximising min(sensitivity, specificity), with balanced accuracy breaking ties.
+- **B, logistic regression** on the six features (standardised, `class_weight="balanced"`, C = 1, alert at probability ≥ 0.5). A missing `aspect`/`head_hip`/`height`/`hip_drop`/`drop_speed` takes the training activities' median.
+
+**Choice and freeze.** The candidate with the higher out-of-fold min(sensitivity, specificity) is chosen (ties: balanced accuracy). It is then refitted on all 10 CAUCAFall subjects, frozen, and run **once** on all of GMDCSA24.
+
+**Pass rule** on GMDCSA24: sensitivity ≥ 0.90 and specificity ≥ 0.90. If it passes, the fall alert may be shipped as experimental (awareness only). If it fails, nothing is shipped and the attempt ends here: no tuning on GMDCSA24.
+
+**Known limits**: as §2. GMDCSA24 falls are staged by 4 young actors; many start from a chair, so "standing height" may come from a seated pose; some videos do not show the whole body.
+
 ## Steps run
 
 - 26 Oct 2026, before any older-adult data was opened: **sway threshold fixed at 0.232 torso lengths**, the 99th percentile of 86 GPJATK development front walks (16 healthy adults; median 0.089, i.e. about 4–5 cm of sideways hip movement per stride; towards median 0.083, away 0.093). Values: `training/evaluation/results/sway_reference_dev.json` (git-ignored).
@@ -47,6 +85,21 @@ These numbers are engineering starting values. They may be changed **only on the
 - 26 Oct 2026, **CAUCAFall** (`training/evaluation/fall_check.py`; results `results/fall_dev.json`, `fall_test.json`, git-ignored). The files are 20 fps, 720×480 (the article says 23 fps, 1080×960; the files are used as they are).
   - **Development (odd subjects)**: the first detector (hip drop + trunk ≥ 60°) gave sensitivity 0.52 / specificity 0.72; it missed every backward fall, because a person falling towards or away from the camera keeps a trunk that looks upright. A hip-drop + body-height version gave 0.44 / 0.80. Per-clip features showed two postures that separate falls from the activities: **lying across the picture** (body width / height ≥ 1.3 for a whole second; activities ≤ 1.11) and **lying towards the camera** (head lower than the hips by ≥ 0.52 standing heights for a whole second; activities ≥ −0.50). With these: 0.80 / 1.00; dropping an "upright first" condition (it only lost falls whose first poses were already wrong): **0.84 / 1.00**. Frozen.
   - **Test (even subjects), run once: sensitivity 0.72 (18/25), specificity 0.88 (22/25). Does NOT pass** (needs ≥ 0.90 / ≥ 0.90). By the pass rule the fall alert is **not shipped**. Misses: 3 falls had a pose in 0–18 % of frames (subject 6 was filmed in darkness, 0 lux; subject 8 also lost); 4 more were backward, right or sitting falls that never reached either posture. False alarms: kneeling (twice) and picking up an object, at −0.53 and 1.30, just past the thresholds.
+
+- 28 Oct 2026, **§3 ported LSTM (taufeeque9/HumanFallDetection, MIT), run once on all 10 subjects** (`training/evaluation/fall_check.py hfd`; results `results/fall_hfd.json`, git-ignored). Before scoring: the NumPy LSTM matched PyTorch to 8.4e-6, and the whole detector gave the same label on all 19,877 frames with either runtime.
+  - **Sensitivity 0.66 (33/50), specificity 0.46 (23/50). Does NOT pass**, so it is not shipped. Even subjects: 0.64 / 0.36, worse than our own detector on the same clips (0.72 / 0.88).
+  - Counting the authors' "FALL Warning" as well (descriptive only): 0.88 / 0.10.
+  - Misses: 7 of 10 backward falls and 6 of 10 right falls. Subject 8's forward and right falls had a pose in 0–4 % of frames.
+  - False alarms: on all five activities: kneel 8, walk 6, pick up 5, sit down 5, hop 3 (of 10 each).
+  - Seen after the result, not acted on: 16 of the 27 false alarms start within the first second of the clip. That is while the authors' running body height is still 0, so their "upright" check is skipped. Other likely causes: MediaPipe instead of OpenPifPaf poses, and a CAUCAFall camera angle unlike UP-Fall's. Nothing was changed. A tuned version would need a new protocol and new data.
+
+- 28 Oct 2026, **§4 development** (`training/evaluation/fall_v3.py dev`; results `results/fall_v3_dev.json`, git-ignored). Leave-one-subject-out on all 10 CAUCAFall subjects, out-of-fold:
+  - **A, rules: sensitivity 0.80, specificity 0.74. B, logistic regression: 0.72 / 0.84.** A is chosen by the rule (min 0.74 vs 0.72). Neither is near 0.90.
+  - A's thresholds were stable across folds: a 1.0–1.2, b −0.3 to −0.5, e 0.2–0.3. c and d sat at the edge of their grid (0.4, 0.2).
+  - Extra check (same folds, not in the protocol; it changes nothing): without the pose-lost rule (2), 0.78 / 0.78. Without the height rule (3), 0.80 / 0.74, so (3) never decided a clip. With neither (§2's two postures, thresholds refitted per fold), 0.78 / 0.78.
+  - So the new features did not help: (2) gained one fall and lost two activities. A fair out-of-fold estimate for posture rules on MediaPipe poses is about 0.78 / 0.78, below the 0.90 / 0.90 needed.
+  - Still missed: falls whose pose was mostly lost (subject 8), forward and backward falls that never reach a lying posture in the picture, and falls from sitting. False alarms: kneeling (6 of 10) and picking up an object.
+  - **Not frozen and not tested yet.** GMDCSA24 has not been downloaded or opened.
 
 ## Changes to this protocol
 

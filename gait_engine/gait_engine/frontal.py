@@ -9,7 +9,7 @@ separates stance from swing:
 
 Frames are used when the torso and feet are in the frame (the head may be cut off), the person is not turning
 (`views.turning_mask`) and is near enough for stable landmarks (torso >= 8 % of
-the image height; farther away MediaPipe's feet jitter by tens of pixels).
+the image height or >= 43.2 px; farther away MediaPipe's feet jitter by tens of pixels).
 
 Heel strikes are the extrema of the vertical distance between the ankles (the
 front-view method of Stenum et al. 2024, re-implemented from the paper), with
@@ -80,7 +80,10 @@ def front_stretches(seq: PoseSequence, t: QualityThresholds, s: GaitSettings) ->
         return []
     torso = torso_lengths(seq)
     h = seq.source.height or 1
-    usable = in_frame_mask(seq, FRONT_FRAME_LANDMARKS) & ~turning_mask(seq, t) & (np.nan_to_num(torso) >= s.front_min_torso_fraction * h)
+    min_torso = s.front_min_torso_fraction * h
+    if s.front_min_torso_px > 0:
+        min_torso = min(min_torso, s.front_min_torso_px)
+    usable = in_frame_mask(seq, FRONT_FRAME_LANDMARKS) & ~turning_mask(seq, t) & (np.nan_to_num(torso) >= min_torso)
     if s.front_reversal_margin_s > 0:
         usable &= ~_near_reversals(seq, torso, s.front_reversal_margin_s)
     out = []

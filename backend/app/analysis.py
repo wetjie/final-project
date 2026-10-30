@@ -207,6 +207,9 @@ def store_result(session: MonitoringSession, result, info: dict) -> None:
         quality_issues=[{"code": i.code, "message": i.message} for i in q.issues],
         warnings=list(result.warnings), engine_versions=dict(result.engine_versions),
     )
+    sway = getattr(result, "sway", None)
+    if sway is not None:
+        analysis.sway_peak, analysis.sway_median, analysis.sway_strides = sway.peak, sway.median, sway.strides
     db.session.add(analysis)       # before any lazy load below can autoflush
     for name, m in result.metrics.items():
         iv = getattr(m, "interval", None)

@@ -152,3 +152,15 @@ def test_device_recordings_appear_for_the_family(client, user, elderly, device, 
     client.post(f"/api/v1/device/sessions/{sid}/finish", json={"frames": total}, headers=dh)
     listed = client.get(f"/api/v1/elderly/{elderly['id']}/recordings", headers=user["h"]).get_json()["data"]
     assert listed[0]["id"] == sid and listed[0]["origin"] == "device"
+
+
+def test_heartbeat_keeps_recording_length_and_stop_reason(client, user, elderly, device):
+    d, dh = device()
+    r = client.post("/api/v1/device/heartbeat", json={"firmware_version": "0.8.0", "last_burst_frames": 480,
+                                                      "last_burst_seconds": 41.3, "last_stop_reason": "still"},
+                    headers=dh)
+    assert r.status_code == 200
+    hb = device_list(client, user, elderly)[0]["last_heartbeat"]
+    assert hb["last_burst_seconds"] == 41.3 and hb["last_stop_reason"] == "still"
+    bad = client.post("/api/v1/device/heartbeat", json={"last_burst_seconds": "long"}, headers=dh)
+    assert bad.status_code == 422

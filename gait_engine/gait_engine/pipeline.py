@@ -5,7 +5,9 @@ measurements, only when the recording passed them, and returns a GaitResult.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+
+import numpy as np
 
 from . import quality
 from .config import EngineConfig
@@ -73,22 +75,65 @@ def analyse_detailed(open_source, origin: DataOrigin, config: EngineConfig | Non
         metrics = {name: Measurement.unavailable(unit, reason) for name, unit in METRIC_UNITS.items()}
         return AnalysisDetail(GaitResult(origin, check.quality, metrics, 0, versions), check, None)
 
-    m = measure_for_view(check.pose, check.quality.view, config, subject)
+    view = check.quality.view
+    segments = _front_segments(check.pose, view, config)          # computed once, for timing and sway
+    m, segments = _measure(check.pose, view, config, subject, segments)
     from .uncertainty import add_intervals
     m.metrics = add_intervals(m.metrics, m.strides)
     result = GaitResult(origin, check.quality, m.metrics, m.cycles_detected, versions, tuple(m.warnings),
-                        strides=tuple(m.strides))
+                        strides=tuple(m.strides), sway=front_sway(check.pose, view, config, m.strides, segments))
     return AnalysisDetail(result, check, m)
 
 
-def measure_for_view(seq: PoseSequence, view: str | None, config: EngineConfig, subject=None):
-    """Side view (or unknown): myogait's Zeni pipeline. Front view: the experimental detector."""
+def _front_segments(seq: PoseSequence, view: str | None, config: EngineConfig):
+    """The straight front-view walking stretches (frontal.front_stretches); None for other views."""
+    from .frontal import front_stretches
+    from .views import FRONT
+
+    return front_stretches(seq, config.quality, config.gait) if view == FRONT else None
+
+
+def front_sway(seq: PoseSequence, view: str | None, config: EngineConfig, strides, segments=None):
+    """Sideways sway of a front-view walk (experimental, docs/sway-alert-protocol.md); None for other views.
+    `segments`: the walk's front stretches if already computed."""
+    from .schemas import Sway
+    from .stability import peak_sway, sway_ranges
+    from .views import FRONT
+
+    if view != FRONT:
+        return None
+    if segments is None:
+        segments = _front_segments(seq, view, config)
+    ranges = sway_ranges(seq, segments, strides)
+    return Sway(peak_sway(ranges), float(np.median(ranges)) if len(ranges) >= 2 else None, len(ranges))
+
+
+def measure_for_view(seq: PoseSequence, view: str | None, config: EngineConfig, subject=None, segments=None):
+    """Side view (or unknown): myogait's Zeni pipeline. Front view: the experimental detector
+    (`segments`: its front stretches if already computed)."""
+    return _measure(seq, view, config, subject, segments)[0]
+
+
+def _measure(seq: PoseSequence, view: str | None, config: EngineConfig, subject, segments):
+    """`measure_for_view`, also returning the front stretches the measurement used (for sway)."""
     from .gait import measure
     from .views import FRONT
 
     if view == FRONT:
-        from .frontal import front_stretches, measure_front
-        m = measure_front(seq, front_stretches(seq, config.quality, config.gait), config.gait, subject)
+        from .frontal import measure_front
+        if segments is None:
+            segments = _front_segments(seq, view, config)
+        m = measure_front(seq, segments, config.gait, subject)
+        if not m.strides and config.gait.front_min_torso_px > 0:
+            # the farther frames the pixel floor adds can break the cadence cross-check of a walk
+            # the fraction alone measures: then the walk is measured as without the floor
+            strict = replace(config, gait=replace(config.gait, front_min_torso_px=0.0))
+            strict_segments = _front_segments(seq, view, strict)
+            fallback = measure_front(seq, strict_segments, strict.gait, subject)
+            if fallback.strides:
+                fallback.warnings.append("measured without the farther frames (front_min_torso_px): with them "
+                                         "the cadence was not confirmed")
+                m, segments = fallback, strict_segments
     else:
         m = measure(seq, config.gait, subject)
     fps = seq.source.fps
@@ -97,7 +142,7 @@ def measure_for_view(seq: PoseSequence, view: str | None, config: EngineConfig, 
         m.warnings.append(
             f"frame rate {fps:.1f} fps is below the {config.quality.validated_min_fps:g} fps used in the "
             "validation studies (Stenum et al. 2024; Mehdizadeh et al. 2021): event timing is less certain")
-    return m
+    return m, segments
 
 
 def _library_versions() -> dict[str, str]:

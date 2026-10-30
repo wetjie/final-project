@@ -110,3 +110,18 @@ def test_unfinished_sessions_are_recovered_after_restart(client, user, elderly, 
     process(app, rec["id"])
     db.session.expire_all()
     assert db.session.get(MonitoringSession, rec["id"]).status == "done"
+
+
+def test_upload_keeps_when_an_older_video_was_filmed(client, user, elderly, analyzer):
+    from datetime import timedelta
+
+    from app.models import utcnow
+    url = f"/api/v1/elderly/{elderly['id']}/recordings"
+    when = (utcnow() - timedelta(days=2)).replace(microsecond=0)
+    r = client.post(url, data={**video_upload(), "captured_at": when.isoformat() + "Z"}, headers=user["h"])
+    assert r.status_code == 202 and r.get_json()["data"]["captured_at"] == when.isoformat() + ".000Z"
+    for bad in ("2026-10-25T01:22:30", (utcnow() + timedelta(hours=1)).isoformat() + "Z",
+                (utcnow() - timedelta(days=4)).isoformat() + "Z", "yesterday"):
+        r = client.post(url, data={**video_upload(), "captured_at": bad}, headers=user["h"])
+        assert r.status_code == 422 and "captured_at" in r.get_json()["error"]["details"], bad
+    assert analyzer.calls == 1

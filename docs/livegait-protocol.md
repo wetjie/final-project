@@ -67,3 +67,17 @@ LIVE-GaitNeuroKids (Fernández-González et al., *Sci Data* 2026, doi:10.1038/s4
   - The clearer result is question 2: the engine's stance asymmetry does **not follow the IMU** walk by walk, in the front view or in the side view.
   - Few children had a value, so all numbers are uncertain.
 - **What follows (as fixed above)**: the front-view step-time asymmetry alert is dropped. `BASELINE_ASYMMETRY_ALERT` stays off and the home asymmetry test is not run. The cadence baseline and the sudden-sway alert remain.
+
+## Later check: was standing still the cause? (31 Oct 2026)
+
+Asked by the owner after `docs/front-standing-protocol.md`. Scored again from the cached front poses (`training/evaluation/livegait_rescore.py`), same questions and rules. These data had been seen, so this is an explanation check, not a new test.
+
+| | 29 Oct | + pixel floor | + pixel floor + standing fix |
+|---|---:|---:|---:|
+| Children with a value (hemiparetic / TD) | 5 / 16 | 8 / 23 | 9 / 23 |
+| Q1 front AUC (rule ≥ 0.70) | 0.625 | 0.440 | 0.425 |
+| Q2 front ρ (rule ≥ 0.5) | −0.04 (61 walks) | −0.00 (138) | −0.03 (139) |
+| Q3 longer-stance side, hemiparetic walks | 47 % | 54 % | 52 % |
+
+More children got a value, and asymmetry still does not separate the groups or follow the IMU. **Standing still does not explain the failure.** The decision stands: the front-view asymmetry alert stays dropped.
+

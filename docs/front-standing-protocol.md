@@ -34,7 +34,7 @@ No sway walks exist yet, so `docs/sway-alert-protocol.md` (no change after seein
 3. GPJATK test: every pass criterion of `docs/accuracy-protocol.md` still passes; front cadence and stride-time accuracy are at most 0.01 lower per direction.
 4. LIVE test half: coverage falls by at most 5 points per direction.
 
-If all four pass, 1.0 s becomes the default and the engine version rises. Otherwise it stays in the code, off, and the result is reported. Front values keep `FRONT_NOTE` either way.
+If all four pass, the value above becomes the default and the engine version rises. Otherwise it stays in the code, off, and the result is reported. Front values keep `FRONT_NOTE` either way.
 
 ## Steps run
 
@@ -61,8 +61,12 @@ If all four pass, 1.0 s becomes the default and the engine version rises. Otherw
   - Rule 4, LIVE test half: towards 45 of 59 and away 45 of 58, both unchanged. **Holds.**
   - Result: `front_min_still_s = 0.8` is on by default; engine version 0.3.2. The result schema is unchanged (version 7).
 
+- 31 Oct 2026 evening, **the 29 stored sway-test recordings re-analysed with 0.3.2** (`training/evaluation/reanalyse_home.py`; backup `backend/instance/papa_go.before-standing.db`; no alert sent; each day's stored assessment updated):
+  - All 29: walks flagged 8 → 4. The 20 counted walks: flagged 2 → 0.
+  - 29 Oct, day assessment: flagged (0.447) → no flag raised (0.232).
+  - 31 Oct so far (not final, all 14 recordings pooled, the duplicate included): flagged, 0.438 (asymmetry, variability). Fixing standing strides does not remove this.
+
 ## Known limits
 
 - All standing strides seen so far come from one healthy young adult at home.
-- The stored results of walks analysed before this change are not updated by it.
 - Someone walking very slowly and far from the camera could fall under 8 %/s. GPJATK and LIVE would not show this for an older adult with a very slow walk.

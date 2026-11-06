@@ -5,9 +5,11 @@ Reads the dev database (backend/instance) and a log kept by hand, backend/instan
 
     {"profile": "<elderly id>",
      "excluded": {"<session id>": "why, e.g. duplicate recording"},
-     "sway_walks": {"<session id>": "weaving" | "lurch"}}
+     "sway_walks": {"<session id>": "weaving" | "lurch"},
+     "test_days": {"<session id>": "label of a test day other than the calendar date"}}
 
-The log, not the system's output, says which walks are sway walks. Each walk is scored as the system would,
+test_days exists for the owner's decision of 1 Nov 2026 (see the protocol): it changes the test's day count
+only, never the capture time. The log, not the system's output, says which walks are sway walks. Each walk is scored as the system would,
 with the same rule (app.alerts.sway_limit), but against counted NORMAL walks only: sway walks never enter the
 baseline. Writes training/evaluation/results/sway_home_test.json.
 
@@ -75,6 +77,7 @@ def score(log: dict, rows: list[dict]) -> dict:
     out = []
     for r in rows:
         r = dict(r)
+        r["day"] = log.get("test_days", {}).get(r["session"], r["day"])
         if r["session"] in excluded:
             r.update(role="excluded", reason=excluded[r["session"]])
         elif r["busy"]:

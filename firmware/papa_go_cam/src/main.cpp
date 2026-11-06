@@ -3,9 +3,9 @@
 // tuning and PIR pin. Adds PIR-triggered frame bursts, chunked upload to the
 // backend with the device key, heartbeat and frame-rate measurement.
 //
-// Flow (0.8): PIR HIGH for PIR_CONFIRM_MS -> capture JPEG frames into PSRAM as fast
-// as the camera allows -> keep going while the picture moves (80x60 frame difference,
-// ~5 times a second) or the PIR is HIGH; stop when both have been quiet for
+// Flow (0.9): PIR HIGH for PIR_CONFIRM_MS -> capture JPEG frames into PSRAM as fast
+// as the camera allows -> keep going while the picture differs from the empty room (80x60,
+// ~5 times a second; the PIR plays no part in stopping); stop when nobody has been seen for
 // STILL_STOP_MS, or after RECORD_MAX_MS, or when the buffer is full -> upload
 // (POST session, PGB1 chunks, finish). Uploading after capture keeps the frame rate steady.
 //
@@ -13,6 +13,7 @@
 // tested on hardware by the developer tooling.
 
 #include <Arduino.h>
+#include <ArduinoOTA.h>
 #include <HTTPClient.h>
 #include <WiFi.h>
 
@@ -69,9 +70,12 @@ static const char* lastStopReason = "none";
 static bool cameraOk = false;
 
 // ================= Status light =================
-enum Light { OFF, RECORDING, UPLOADING, DONE, WHITE };
+enum Light { OFF, RECORDING, UPLOADING, DONE, WHITE, DETECTING };
 
 static void light(Light l) {
+  static Light shown = OFF;
+  if (l == shown) return;                 // the loop asks for the light about 50 times a second
+  shown = l;
   uint8_t b = STATUS_BRIGHTNESS;
 #if STATUS_RGB_PIN >= 0
   switch (l) {
@@ -79,6 +83,7 @@ static void light(Light l) {
     case UPLOADING: neopixelWrite(STATUS_RGB_PIN, 0, 0, b); break;
     case DONE:      neopixelWrite(STATUS_RGB_PIN, 0, b, 0); break;
     case WHITE:     neopixelWrite(STATUS_RGB_PIN, b, b, b); break;
+    case DETECTING: neopixelWrite(STATUS_RGB_PIN, 0, b, b); break;
     default:        neopixelWrite(STATUS_RGB_PIN, 0, 0, 0); break;
   }
 #endif
@@ -108,7 +113,7 @@ static bool initCamera() {
   config.pin_sccb_scl = SIOC_GPIO_NUM;
   config.pin_pwdn = PWDN_GPIO_NUM;
   config.pin_reset = RESET_GPIO_NUM;
-  config.xclk_freq_hz = 20000000;
+  config.xclk_freq_hz = 24000000;  // 24 MHz: about 12 fps on the owner's board; 20 MHz about 10, 32 MHz no faster
   config.pixel_format = PIXFORMAT_JPEG;
   config.frame_size = CAMERA_FRAME_SIZE;
   config.jpeg_quality = CAMERA_JPEG_QUALITY;
@@ -269,28 +274,38 @@ static bool lumaOf(const camera_fb_t* fb, uint8_t* out) {
   return true;
 }
 
-// Per mille of pixels whose brightness changed by more than MOTION_PIXEL_DELTA since the last
-// check, after removing an overall brightness change (auto-exposure, lights). -1: no reference yet.
+// Per mille of pixels of `a` and `b` whose brightness differs by more than MOTION_PIXEL_DELTA, after
+// removing an overall brightness change (auto-exposure, lights).
+static int changedPermille(const uint8_t* a, const uint8_t* b) {
+  long sumA = 0, sumB = 0;
+  for (int i = 0; i < MOTION_W * MOTION_H; i++) {
+    sumA += a[i];
+    sumB += b[i];
+  }
+  int shift = (int)((sumA - sumB) / (MOTION_W * MOTION_H));
+  int changed = 0;
+  for (int i = 0; i < MOTION_W * MOTION_H; i++) {
+    if (abs((int)a[i] - (int)b[i] - shift) > MOTION_PIXEL_DELTA) changed++;
+  }
+  return changed * 1000 / (MOTION_W * MOTION_H);
+}
+
+// Change since the last check (fills motionCur). -1: frame not decoded or no reference yet;
+// -2: no reference yet, but motionCur holds this frame.
 static int motionPermille(const camera_fb_t* fb) {
   if (motionRgb == nullptr || !lumaOf(fb, motionCur)) return -1;
-  int result = -1;
-  if (motionHavePrev) {
-    long sumCur = 0, sumPrev = 0;
-    for (int i = 0; i < MOTION_W * MOTION_H; i++) {
-      sumCur += motionCur[i];
-      sumPrev += motionPrev[i];
-    }
-    int shift = (int)((sumCur - sumPrev) / (MOTION_W * MOTION_H));
-    int changed = 0;
-    for (int i = 0; i < MOTION_W * MOTION_H; i++) {
-      if (abs((int)motionCur[i] - (int)motionPrev[i] - shift) > MOTION_PIXEL_DELTA) changed++;
-    }
-    result = changed * 1000 / (MOTION_W * MOTION_H);
-  }
+  int result = motionHavePrev ? changedPermille(motionCur, motionPrev) : -2;
   memcpy(motionPrev, motionCur, sizeof(motionPrev));
   motionHavePrev = true;
   return result;
 }
+
+// Empty-room picture: taken from idle frames while nothing moves, so a recording can tell whether
+// someone is still in view, however slowly or far away they walk (frame-to-frame change missed a
+// person walking away 2+ m from the camera, 2 Nov 2026).
+static uint8_t background[MOTION_W * MOTION_H];
+static bool haveBackground = false;
+static volatile int roomDiff = -1;        // last idle frame vs the empty room (shown by /detect)
 
 // ================= Burst capture =================
 static int captureBurst() {
@@ -305,15 +320,14 @@ static int captureBurst() {
   int motionChecks = 0, motionMax = 0;
   uint32_t motionMs = 0;
   uint32_t start = millis();
-  uint32_t lastPirHigh = start, lastMotion = start, lastCheck = 0, lastLog = start;
+  uint32_t lastSeen = start, lastMoving = start, lastCheck = 0, lastLog = start;
   motionHavePrev = false;
-  lastStopReason = "still";
+  lastStopReason = "no_person";
   const int threshold = motionThreshold();
-  Serial.printf("[motion] threshold %d per mille (idle noise %d from %d samples)\n", threshold, noiseFloor(),
-                idleNoiseCount);
+  Serial.printf("[motion] threshold %d per mille (idle noise %d from %d samples), background %s\n", threshold,
+                noiseFloor(), idleNoiseCount, haveBackground ? "yes" : "no");
   while (true) {
     uint32_t now = millis();
-    if (digitalRead(PIR_PIN) == HIGH) lastPirHigh = now;
     if (now - start >= RECORD_MAX_MS) {
       lastStopReason = "max_time";
       break;
@@ -322,7 +336,18 @@ static int captureBurst() {
       lastStopReason = "max_frames";
       break;
     }
-    if (now - start >= RECORD_MIN_MS && now - lastMotion >= STILL_STOP_MS && now - lastPirHigh >= STILL_STOP_MS) break;
+    // The PIR only starts a recording; the camera alone decides when nobody is left in view.
+    if (now - start >= RECORD_MIN_MS && now - lastSeen >= STILL_STOP_MS) break;
+    // Nothing at all moves: whatever still differs from the empty room changed while nobody was
+    // recorded (a door, a moved chair), so the picture is taken as empty.
+    if (now - start >= RECORD_MIN_MS && now - lastMoving >= NO_MOVEMENT_STOP_MS) {
+      lastStopReason = "no_movement";
+      // the still picture now is the room; the old empty-room picture may hold someone who stood still in
+      // view before the PIR fired (2 Nov 2026: the PIR fired only near the camera)
+      memcpy(background, motionCur, sizeof(background));
+      haveBackground = true;
+      break;
+    }
     camera_fb_t* fb = esp_camera_fb_get();
     if (!fb) {
       grabFailures++;
@@ -341,16 +366,20 @@ static int captureBurst() {
       lastCheck = now;
       uint32_t t0 = millis();
       int pm = motionPermille(fb);
+      // someone in view: the picture differs from the empty room, or (no empty-room picture yet) it moves
+      int present = (pm != -1 && haveBackground) ? changedPermille(motionCur, background) : -1;
       motionMs += millis() - t0;
       if (pm >= 0) {
         motionChecks++;
         if (pm > motionMax) motionMax = pm;
-        if (pm >= threshold) lastMotion = now;
+        if (pm > STILL_PERMILLE) lastMoving = now;
       }
-      if (now - lastLog >= 1000) {  // once a second, so the threshold can be tuned from the log
+      if (present >= PRESENCE_MIN_PERMILLE || (!haveBackground && pm >= threshold)) lastSeen = now;
+      if (now - lastLog >= 1000) {  // once a second, so the thresholds can be tuned from the log
         lastLog = now;
-        Serial.printf("[motion] t=%.1fs changed=%d permille (threshold %d, max %d) pir=%d\n",
-                      (now - start) / 1000.0f, pm, threshold, motionMax, digitalRead(PIR_PIN));
+        Serial.printf("[motion] t=%.1fs changed=%d permille (threshold %d, max %d), differs from empty room %d "
+                      "(needs %d) pir=%d\n", (now - start) / 1000.0f, pm, threshold, motionMax, present,
+                      PRESENCE_MIN_PERMILLE, digitalRead(PIR_PIN));
       }
     }
     esp_camera_fb_return(fb);
@@ -427,7 +456,52 @@ static bool uploadBurst(int n) {
   return code == 202;
 }
 
-// ================= Optional live preview (original MJPEG server) =================
+// ================= Camera standby =================
+// The OV5640 gets hot when it runs all the time. It sleeps (software standby, register 0x3008) unless
+// detection is on or someone is watching.
+static volatile int watchers = 0;
+static volatile bool detectionWanted = false;
+static bool cameraAwake = true;
+
+static void cameraPower() {
+  bool wanted = detectionWanted || watchers > 0;
+  if (wanted == cameraAwake || !cameraOk) return;
+  sensor_t* s = esp_camera_sensor_get();
+  if (s == nullptr) return;
+  s->set_reg(s, 0x3008, 0xff, wanted ? 0x02 : 0x42);
+  cameraAwake = wanted;
+  if (wanted) delay(CAMERA_WAKE_MS);
+  Serial.println(wanted ? "[camera] awake" : "[camera] standby");
+}
+
+// ================= Web server: detection switch, optional live preview =================
+static volatile int switchRequest = -1;   // -1 none, 0 off, 1 on; handled in loop(), as the BOOT button is
+
+// GET /detect shows the state; POST /detect?on=1 or ?on=0 sets it. Needs X-Device-Key.
+static esp_err_t detect_handler(httpd_req_t* req) {
+  char key[128] = "";
+  httpd_resp_set_type(req, "application/json");
+  if (httpd_req_get_hdr_value_str(req, "X-Device-Key", key, sizeof(key)) != ESP_OK || strcmp(key, DEVICE_KEY) != 0) {
+    httpd_resp_set_status(req, "401 Unauthorized");
+    return httpd_resp_sendstr(req, "{\"error\":\"bad_key\"}");
+  }
+  if (req->method == HTTP_POST) {
+    char query[16] = "", value[4] = "";
+    if (httpd_req_get_url_query_str(req, query, sizeof(query)) != ESP_OK ||
+        httpd_query_key_value(query, "on", value, sizeof(value)) != ESP_OK || (value[0] != '0' && value[0] != '1')) {
+      httpd_resp_set_status(req, "400 Bad Request");
+      return httpd_resp_sendstr(req, "{\"error\":\"bad_value\"}");
+    }
+    switchRequest = value[0] - '0';
+    detectionWanted = value[0] == '1';
+  }
+  char out[160];
+  snprintf(out, sizeof(out), "{\"on\":%s,\"recording\":%s,\"chip_c\":%.1f,\"empty_room\":%s,\"room_diff\":%d,"
+           "\"last_stop\":\"%s\"}", detectionWanted ? "true" : "false", capturing ? "true" : "false",
+           temperatureRead(), haveBackground ? "true" : "false", roomDiff, lastStopReason);
+  return httpd_resp_sendstr(req, out);
+}
+
 #if ENABLE_PREVIEW
 // One JPEG per request, so no connection stays open and recording is never blocked.
 static esp_err_t jpg_handler(httpd_req_t* req) {
@@ -436,7 +510,10 @@ static esp_err_t jpg_handler(httpd_req_t* req) {
     httpd_resp_set_type(req, "text/plain");
     return httpd_resp_sendstr(req, "recording");
   }
+  watchers = watchers + 1;
+  cameraPower();
   camera_fb_t* fb = esp_camera_fb_get();
+  watchers = watchers - 1;
   if (!fb) {
     httpd_resp_send_500(req);
     return ESP_FAIL;
@@ -446,6 +523,56 @@ static esp_err_t jpg_handler(httpd_req_t* req) {
   esp_err_t res = httpd_resp_send(req, (const char*)fb->buf, fb->len);
   esp_camera_fb_return(fb);
   return res;
+}
+
+// Live MJPEG for the gait viewer, on its own server so /detect stays free. It ends as soon as a
+// recording starts or the viewer leaves, so an abandoned stream can never block a recording
+// (the reason 0.8.3 removed the old stream); the viewer starts it again afterwards.
+static esp_err_t stream_handler(httpd_req_t* req) {
+  static const char* PART = "--frame\r\nContent-Type: image/jpeg\r\nContent-Length: %u\r\n\r\n";
+  httpd_resp_set_type(req, "multipart/x-mixed-replace;boundary=frame");
+  httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+  // ?q= : JPEG quality for this stream only (higher = smaller frames); put back when it ends
+  char query[24] = "", value[5] = "";
+  sensor_t* sensor = esp_camera_sensor_get();
+  int q = 0;
+  if (httpd_req_get_url_query_str(req, query, sizeof(query)) == ESP_OK &&
+      httpd_query_key_value(query, "q", value, sizeof(value)) == ESP_OK) {
+    q = atoi(value);
+  }
+  bool custom = sensor != nullptr && q >= 10 && q <= 50;
+  if (custom) sensor->set_quality(sensor, q);
+  // ?e=N : fixed exposure value for this stream, to see what limits the frame rate
+  int exposure = 0;
+  if (httpd_query_key_value(query, "e", value, sizeof(value)) == ESP_OK) exposure = atoi(value);
+  if (sensor != nullptr && exposure > 0) {
+    sensor->set_exposure_ctrl(sensor, 0);
+    sensor->set_aec_value(sensor, exposure);
+  }
+  watchers = watchers + 1;
+  cameraPower();
+  uint32_t start = millis();
+  esp_err_t done = ESP_OK;
+  while (!capturing && millis() - start < STREAM_MAX_MS) {
+    camera_fb_t* fb = esp_camera_fb_get();
+    if (!fb) {
+      done = ESP_FAIL;
+      break;
+    }
+    char head[80];
+    int n = snprintf(head, sizeof(head), PART, (unsigned)fb->len);
+    esp_err_t res = httpd_resp_send_chunk(req, head, n);
+    if (res == ESP_OK) res = httpd_resp_send_chunk(req, (const char*)fb->buf, fb->len);
+    if (res == ESP_OK) res = httpd_resp_send_chunk(req, "\r\n", 2);
+    esp_camera_fb_return(fb);
+    if (res != ESP_OK) break;                 // the viewer left
+    delay(1);
+  }
+  if (custom) sensor->set_quality(sensor, CAMERA_JPEG_QUALITY);
+  if (sensor != nullptr && exposure > 0) sensor->set_exposure_ctrl(sensor, 1);
+  watchers = watchers - 1;
+  if (done == ESP_OK) httpd_resp_send_chunk(req, nullptr, 0);
+  return done;
 }
 
 static esp_err_t page_handler(httpd_req_t* req) {
@@ -462,19 +589,33 @@ static esp_err_t page_handler(httpd_req_t* req) {
   return httpd_resp_sendstr(req, PAGE);
 }
 
-static void startPreview() {
+#endif
+
+static void startServer() {
   httpd_config_t config = HTTPD_DEFAULT_CONFIG();
   config.lru_purge_enable = true;   // drop idle connections instead of refusing new ones
   httpd_handle_t server = nullptr;
+  if (httpd_start(&server, &config) != ESP_OK) return;
+  httpd_uri_t get = {.uri = "/detect", .method = HTTP_GET, .handler = detect_handler, .user_ctx = nullptr};
+  httpd_uri_t post = {.uri = "/detect", .method = HTTP_POST, .handler = detect_handler, .user_ctx = nullptr};
+  httpd_register_uri_handler(server, &get);
+  httpd_register_uri_handler(server, &post);
+#if ENABLE_PREVIEW
   httpd_uri_t page = {.uri = "/", .method = HTTP_GET, .handler = page_handler, .user_ctx = nullptr};
   httpd_uri_t jpg = {.uri = "/jpg", .method = HTTP_GET, .handler = jpg_handler, .user_ctx = nullptr};
-  if (httpd_start(&server, &config) == ESP_OK) {
-    httpd_register_uri_handler(server, &page);
-    httpd_register_uri_handler(server, &jpg);
-    Serial.printf("[preview] http://%s/\n", WiFi.localIP().toString().c_str());
-  }
-}
+  httpd_register_uri_handler(server, &page);
+  httpd_register_uri_handler(server, &jpg);
+  httpd_config_t live = HTTPD_DEFAULT_CONFIG();
+  live.server_port = 81;
+  live.ctrl_port = 32769;
+  live.send_wait_timeout = 3;
+  live.lru_purge_enable = true;
+  httpd_handle_t streamServer = nullptr;
+  httpd_uri_t stream = {.uri = "/stream", .method = HTTP_GET, .handler = stream_handler, .user_ctx = nullptr};
+  if (httpd_start(&streamServer, &live) == ESP_OK) httpd_register_uri_handler(streamServer, &stream);
 #endif
+  Serial.printf("[web] http://%s/\n", WiFi.localIP().toString().c_str());
+}
 
 // ================= Setup / loop =================
 void setup() {
@@ -491,6 +632,7 @@ void setup() {
   }
   Serial.printf("\n--- Papa Go camera %s ---\n", FIRMWARE_VERSION);
   pinMode(PIR_PIN, INPUT);
+  pinMode(SWITCH_PIN, INPUT_PULLUP);
 
   if (!psramFound()) {
     Serial.println("[fatal] PSRAM not found; bursts need PSRAM");
@@ -519,15 +661,55 @@ void setup() {
   }
   Serial.printf("[psram] after buffers: %u KB free\n", (unsigned)(ESP.getFreePsram() / 1024));
   connectWifi(WIFI_CONNECT_TIMEOUT_MS);
-#if ENABLE_PREVIEW
-  startPreview();
-#endif
+  startServer();
+  // New firmware over Wi-Fi (the board can stay where it is mounted); the device key is the password.
+  ArduinoOTA.setHostname("papa-go-cam");
+  ArduinoOTA.setPassword(DEVICE_KEY);
+  ArduinoOTA.onStart([]() {
+    detectionWanted = false;
+    light(UPLOADING);
+    Serial.println("[ota] receiving new firmware");
+  });
+  ArduinoOTA.begin();
   sendHeartbeat();
   lastHeartbeat = millis();
 }
 
-void loop() {
+// BOOT button or the viewer's switch (/detect) turn detection on or off. True while on and settled.
+static bool detectionOn() {
+  static bool on = false;
+  static bool wasPressed = false;
+  static uint32_t pressedAt = 0;
+  static uint32_t onSince = 0;
   uint32_t now = millis();
+  bool pressed = digitalRead(SWITCH_PIN) == LOW;
+  if (pressed && !wasPressed) pressedAt = now;
+  int wanted = switchRequest;
+  switchRequest = -1;
+  if (pressed && pressedAt != 0 && now - pressedAt >= SWITCH_DEBOUNCE_MS) {
+    pressedAt = 0;                             // one press, one change, however long it is held
+    wanted = on ? 0 : 1;
+  }
+  if (wanted >= 0 && (wanted == 1) != on) {
+    on = wanted == 1;
+    onSince = now;
+    idleNoiseCount = 0;                        // the idle noise and the empty room are measured again
+    haveBackground = false;                    //   after switching on
+    roomDiff = -1;
+    Serial.println(on ? "[switch] detection ON" : "[switch] detection OFF");
+  }
+  detectionWanted = on;
+  cameraPower();
+  wasPressed = pressed;
+  bool settled = on && now - onSince >= ARM_DELAY_MS;
+  light(!on ? OFF : (settled || (now - onSince) % 1000 < 500) ? DETECTING : OFF);
+  return settled;
+}
+
+void loop() {
+  ArduinoOTA.handle();
+  uint32_t now = millis();
+  bool detecting = detectionOn();
 
   if (WiFi.status() != WL_CONNECTED && now - lastWifiAttempt >= WIFI_RETRY_MS) {
     connectWifi(WIFI_CONNECT_TIMEOUT_MS);
@@ -539,12 +721,17 @@ void loop() {
 
   // idle noise: compare two frames IDLE_NOISE_MS apart while nobody is being recorded
   static uint32_t lastIdle = 0;
-  if (cameraOk && now - lastIdle >= IDLE_NOISE_MS && digitalRead(PIR_PIN) == LOW) {
+  if (detecting && cameraOk && now - lastIdle >= IDLE_NOISE_MS && digitalRead(PIR_PIN) == LOW) {
     lastIdle = now;
     camera_fb_t* fb = esp_camera_fb_get();
     if (fb) {
       int pm = motionPermille(fb);
       esp_camera_fb_return(fb);
+      if (pm != -1) roomDiff = haveBackground ? changedPermille(motionCur, background) : -1;
+      if (pm >= 0 && pm < motionThreshold()) {     // nothing moved for IDLE_NOISE_MS: the empty room
+        memcpy(background, motionCur, sizeof(background));
+        haveBackground = true;
+      }
       if (pm >= 0) {
         idleNoise[idleNoiseNext] = pm;
         idleNoiseNext = (idleNoiseNext + 1) % IDLE_NOISE_SAMPLES;
@@ -559,7 +746,7 @@ void loop() {
     }
   }
 
-  bool ready = burstBuf && frameRefs && chunkBuf &&
+  bool ready = detecting && burstBuf && frameRefs && chunkBuf &&
                (lastUploadDone == 0 || now - lastUploadDone >= COOLDOWN_MS);
   // A trigger counts only if the PIR's latest rise was not just after this board
   // transmitted (radio interference); it then stays valid while the PIR is HIGH,
@@ -575,7 +762,7 @@ void loop() {
                     (unsigned long)(now - lastRadioMs), (unsigned long)ignoredPir);
     }
   }
-  if (pir == LOW) validRise = false;
+  if (pir == LOW || !detecting) validRise = false;
   lastPir = pir;
   if (ready && pir == HIGH && validRise) {
     validRise = false;                       // the next burst needs a new rise

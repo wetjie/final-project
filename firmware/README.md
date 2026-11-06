@@ -27,13 +27,22 @@ pio run -t upload       # flash the board (USB)
 pio device monitor      # serial log at 115200
 ```
 
+From 0.9.1 a mounted board can be updated over Wi-Fi (ArduinoOTA, password = the device key; Windows Firewall must let the board connect back to the PC):
+
+```powershell
+$env:PAPA_GO_OTA_KEY = "<DEVICE_KEY from include/secrets.h>"
+pio run -e ota -t upload --upload-port <board IP>
+```
+
 ## What it does
 
 | Step | Behaviour | Setting (`include/config.h`) |
 | --- | --- | --- |
 | Start | Camera init and auto-exposure settling (same as the original); Wi-Fi with a 20 s timeout (never blocks forever); heartbeat | `WIFI_CONNECT_TIMEOUT_MS` |
+| On/off | Detection is off at power-up. The BOOT button, or the gait viewer's switch (`POST /detect` with `X-Device-Key`), turns it on (cyan light blinks for 10 s, then stays on) and off (light off). | `SWITCH_PIN`, `ARM_DELAY_MS` |
+| Live view | `ENABLE_PREVIEW`: MJPEG at `http://<board-ip>:81/stream` for the gait viewer, about 9 fps on the owner's board. It ends when a recording starts. | `STREAM_MAX_MS` |
 | Motion | PIR must stay HIGH for 200 ms (debounce) | `PIR_CONFIRM_MS` |
-| Burst | JPEG frames captured into PSRAM as fast as the camera allows, each with its capture time. Stops when the PIR has been LOW for 1.5 s, after 10 s, or when the 4 MB buffer is full. | `BURST_TAIL_MS`, `BURST_MAX_MS`, `BURST_BUFFER_BYTES` |
+| Burst | JPEG frames captured into PSRAM as fast as the camera allows, each with its capture time. The PIR only starts it (0.9); the camera ends it: when the picture has not differed from the empty room (taken from still idle frames) for 3 s, when nothing at all has moved for 8 s, after 45 s, or when the 6 MB buffer is full. `/detect` shows `empty_room`, `room_diff` and `last_stop`. | `STILL_STOP_MS`, `PRESENCE_MIN_PERMILLE`, `NO_MOVEMENT_STOP_MS`, `RECORD_MAX_MS`, `BURST_BUFFER_BYTES` |
 | Upload | **After** capture, so the frame rate stays steady: open session → chunks of 20 frames (PGB1 format) → finish. Each request is retried up to 3 times (1 / 2 / 4 s). If an upload fails, the burst is dropped and the server marks the session `upload_incomplete`. | `CHUNK_FRAMES`, `HTTP_RETRIES` |
 | Cooldown | No new burst for 20 s | `COOLDOWN_MS` |
 | Heartbeat | Every 60 s and after each burst: firmware version, uptime, Wi-Fi RSSI, free heap/PSRAM, chip temperature, last burst frames and **measured fps**. The server shows the device `offline` after 180 s without contact. | `HEARTBEAT_MS` |

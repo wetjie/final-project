@@ -59,6 +59,11 @@ class PoseSettings:
     detector_model_path: Path = Path(__file__).resolve().parents[1] / "models" / "efficientdet_lite0.tflite"
     detector_min_score: float = 0.3            # [engineering]
     detector_max_people: int = 2
+    # thirteenth change: DeepLab-V3 segmentation (person class) on the three tiles; the pose runs on a crop around
+    # the largest person region; off until it passes (model file git-ignored, test only)
+    retry_segmenter: bool = False
+    segmenter_model_path: Path = Path(__file__).resolve().parents[1] / "models" / "deeplab_v3.tflite"
+    segmenter_min_region_px: int = 150         # [engineering] smaller "person" regions are noise (a fan)
 
 
 @dataclass(frozen=True)
@@ -183,6 +188,8 @@ class GaitSettings:
     front_min_still_s: float = 0.8
     front_still_size_rate: float = 0.08     # below this size change per second (the view decision's limit)
     front_still_sideways: float = 0.5       # and below this many torso lengths per second sideways
+    front_edge_min_still_s: float = 0.0     # fourteenth change (docs/placement-protocol.md): standing cut by the start
+                                            #   or end of the poses counts from this long in view; 0 = off until it passes
     # docs/front-speed-protocol.md: fit the speed on each one-direction piece of a stretch (a stretch that
     # holds a turn gave ~0 m/s): "sign" (every change of direction; failed the test split), "turns"
     # (only at detected turns; [test set] 2 Nov 2026, home speed CV 41.6 -> 5.0 %, GPJATK unchanged), "off"
@@ -220,6 +227,8 @@ class EngineConfig:
             pose = replace(pose, model_path=Path(env["GAIT_POSE_MODEL_PATH"]))
         if env.get("GAIT_POSE_RETRY_TILES"):            # for experiments (docs/placement-protocol.md)
             pose = replace(pose, retry_tiles=env["GAIT_POSE_RETRY_TILES"].strip().lower() in {"1", "true", "yes"})
+        if env.get("GAIT_POSE_RETRY_SEGMENTER"):        # for experiments (docs/placement-protocol.md, thirteenth)
+            pose = replace(pose, retry_segmenter=env["GAIT_POSE_RETRY_SEGMENTER"].strip().lower() in {"1", "true", "yes"})
         return cls(
             limits=_override(cfg.limits, env, "GAIT_LIMIT_"),
             pose=pose,

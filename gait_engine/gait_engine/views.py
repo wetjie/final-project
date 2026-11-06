@@ -119,8 +119,11 @@ def turning_mask(seq: PoseSequence, t: QualityThresholds) -> np.ndarray:
     return out
 
 
-def standing_mask(seq: PoseSequence, min_still_s: float, size_rate: float, sideways: float) -> np.ndarray:
-    """Frames in a stretch of at least `min_still_s` where the body neither changes size nor moves sideways."""
+def standing_mask(seq: PoseSequence, min_still_s: float, size_rate: float, sideways: float,
+                  edge_min_still_s: float = 0.0) -> np.ndarray:
+    """Frames in a stretch of at least `min_still_s` where the body neither changes size nor moves sideways.
+    `edge_min_still_s` > 0: a still stretch that holds the first or last frame with a pose (standing cut by the
+    start or end of what the camera saw) counts from this many seconds in view (docs/placement-protocol.md)."""
     out = np.zeros(len(seq.frames), bool)
     fps = seq.source.fps
     w, h = seq.source.width or 1, seq.source.height or 1
@@ -134,9 +137,15 @@ def standing_mask(seq: PoseSequence, min_still_s: float, size_rate: float, sidew
     size = filtfilt(b, a, np.interp(t, t[ok], np.log(torso[ok])))
     across = filtfilt(b, a, np.interp(t, t[ok], hip[ok] / torso[ok]))
     still = (np.abs(np.gradient(size, t)) < size_rate) & (np.abs(np.gradient(across, t)) < sideways)
+    seen = np.flatnonzero(ok)
+    first, last = int(seen[0]), int(seen[-1])
     for s, e in runs(still):
         if (e - s) / fps >= min_still_s:
             out[s:e] = True
+        elif edge_min_still_s > 0 and (s <= first < e or s <= last < e):
+            in_view = (min(e, last + 1) - max(s, first)) / fps      # frames before / after the pose are interpolated
+            if in_view >= edge_min_still_s:
+                out[s:e] = True
     return out
 
 

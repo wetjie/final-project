@@ -80,9 +80,14 @@ def analyse_detailed(open_source, origin: DataOrigin, config: EngineConfig | Non
     m, segments = _measure(check.pose, view, config, subject, segments)
     from .uncertainty import add_intervals
     m.metrics = add_intervals(m.metrics, m.strides)
+    sway_windows = ()
+    from .views import FRONT
+    if view == FRONT:                                            # docs/sway-anomaly-protocol.md (experimental)
+        from .sway_anomaly import windows
+        sway_windows = tuple(windows(check.pose, config))
     result = GaitResult(origin, check.quality, m.metrics, m.cycles_detected, versions, tuple(m.warnings),
                         strides=tuple(m.strides), sway=front_sway(check.pose, view, config, m.strides, segments),
-                        steady_strides=tuple(m.steady))
+                        steady_strides=tuple(m.steady), sway_windows=sway_windows)
     return AnalysisDetail(result, check, m)
 
 

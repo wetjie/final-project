@@ -87,7 +87,8 @@ def front_stretches(seq: PoseSequence, t: QualityThresholds, s: GaitSettings) ->
     if s.front_reversal_margin_s > 0:
         usable &= ~_near_reversals(seq, torso, s.front_reversal_margin_s, s.front_reversal_min_pass_s)
     if s.front_min_still_s > 0:
-        usable &= ~standing_mask(seq, s.front_min_still_s, s.front_still_size_rate, s.front_still_sideways)
+        usable &= ~standing_mask(seq, s.front_min_still_s, s.front_still_size_rate, s.front_still_sideways,
+                                 s.front_edge_min_still_s)
     out = []
     for a, b in runs(usable):
         if (b - a) / fps < t.front_min_segment_s:
@@ -282,6 +283,9 @@ def measure_front(seq: PoseSequence, segments: list[WalkSegment], s: GaitSetting
     """
     metrics = {name: Measurement.unavailable(METRIC_UNITS[name], NO_METRES)
                for name in ("stride_length", "step_width", "walking_speed")}
+    if s.front_min_step_s != s.min_step_s:
+        # the front view merges strikes with its own limit (docs/placement-protocol.md, fifteenth change)
+        s = replace(s, min_step_s=s.front_min_step_s)
     fps = seq.source.fps
     if not fps or not segments:
         return _no_timing(metrics, 0, ["no usable front-view walking found"])

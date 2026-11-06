@@ -47,6 +47,7 @@ FRONT_FRAME_LANDMARKS = (11, 12, 23, 24, 27, 28)
 
 X, Y, Z, VIS = range(4)
 TILES = ((0.0, 0.6), (0.2, 0.8), (0.4, 1.0))   # x ranges (fractions of the width) for retry_tiles
+SEG_PERSON = 15                                  # DeepLab-V3 (Pascal VOC) class "person", for retry_segmenter
 
 
 class ModelNotFoundError(FileNotFoundError):
@@ -166,6 +167,14 @@ class PoseEstimator:
                 score_threshold=settings.detector_min_score, category_allowlist=["person"]))
             if self._retry is None:
                 raise ValueError("retry_detector needs retry_missed_with_crop (its IMAGE-mode landmarker)")
+        self._segmenter = None
+        if settings.retry_segmenter:
+            from mediapipe.tasks.python.vision import ImageSegmenter, ImageSegmenterOptions
+            self._segmenter = ImageSegmenter.create_from_options(ImageSegmenterOptions(
+                base_options=BaseOptions(model_asset_buffer=Path(settings.segmenter_model_path).read_bytes()),
+                running_mode=RunningMode.IMAGE, output_category_mask=True))
+            if self._retry is None:
+                raise ValueError("retry_segmenter needs retry_missed_with_crop (its IMAGE-mode landmarker)")
         self._tiles = None
         if settings.retry_tiles:
             self._tiles = PoseLandmarker.create_from_options(PoseLandmarkerOptions(
@@ -196,6 +205,9 @@ class PoseEstimator:
         if self._detector is not None:
             self._detector.close()
             self._detector = None
+        if self._segmenter is not None:
+            self._segmenter.close()
+            self._segmenter = None
 
     def run(self, source: FrameSource) -> PoseSequence:
         seq = PoseSequence(source.info, model=self.model_name)
@@ -217,6 +229,8 @@ class PoseEstimator:
             if not any(is_plausible_person(p, w / h, self.settings) for p in poses):
                 if self._detector is not None:
                     poses = poses + self._detect_people(rgb)
+                elif self._segmenter is not None:
+                    poses = poses + self._segment_people(rgb)
                 elif self._tiles is not None:
                     poses = poses + self._detect_on_tiles(rgb)
             main, people = select_people(poses, prev, w / h, self.settings)
@@ -263,6 +277,27 @@ class PoseEstimator:
                 if is_plausible_person(p, w / h, self.settings):
                     out.append(p)
         return out
+
+    def _segment_people(self, rgb: np.ndarray) -> list[np.ndarray]:
+        """Plausible poses on a crop around the largest "person" region that DeepLab-V3 finds on the three tiles
+        (docs/placement-protocol.md, thirteenth change); on the whole frame a far person is too small for it."""
+        h, w = rgb.shape[:2]
+        best = None                                   # (area, x0, y0, x1, y1) in pixels
+        for t0, t1 in TILES:
+            a0, a1 = int(t0 * w), int(t1 * w)
+            image = self._mp.Image(image_format=self._mp.ImageFormat.SRGB, data=np.ascontiguousarray(rgb[:, a0:a1]))
+            mask = self._segmenter.segment(image).category_mask.numpy_view()
+            sx, sy = (a1 - a0) / mask.shape[1], h / mask.shape[0]
+            n, _, stats, _ = cv2.connectedComponentsWithStats((mask == SEG_PERSON).astype(np.uint8))
+            for i in range(1, n):
+                x, y, bw, bh, area = stats[i]
+                area = area * sx * sy
+                if area >= self.settings.segmenter_min_region_px and (best is None or area > best[0]):
+                    best = (area, a0 + x * sx, y * sy, a0 + (x + bw) * sx, (y + bh) * sy)
+        if best is None:
+            return []
+        box = np.array([[best[1] / w, best[2] / h, 0, 1], [best[3] / w, best[4] / h, 0, 1]], np.float32)
+        return [p for p in self._retry_on_crop(rgb, box) if is_plausible_person(p, w / h, self.settings)]
 
     def _detect_on_tiles(self, rgb: np.ndarray) -> list[np.ndarray]:
         """Plausible poses found on overlapping enlarged tiles (a far person the whole frame misses,

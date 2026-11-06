@@ -87,6 +87,9 @@ def spec() -> dict:
             "patch": _op("Rename a camera or set its vertical field of view", body=_ref("DeviceUpdate"),
                          errors=("401", "404", "422")),
             "delete": _op("Remove a device")},
+        "/elderly/{elderly_id}/devices/{device_id}/moved": {
+            "post": _op("The camera was moved: per-walk baselines (sway) start again from now",
+                        errors=("401", "404"))},
         "/elderly/{elderly_id}/recordings": {
             "get": _op("Recordings, newest first", params=page + [_q("status", {"type": "string",
                        "enum": ["receiving", "queued", "processing", "done", "failed"]})]),
@@ -97,7 +100,11 @@ def spec() -> dict:
                             "origin": {"type": "string", "enum": ["local_video", "simulated"], "default": "local_video"},
                             "camera_vfov_deg": {"type": "number", "minimum": 10, "maximum": 170,
                                                 "description": "optional: vertical field of view of the video, "
-                                                               "for front-view speed / stride length estimates"}}})},
+                                                               "for front-view speed / stride length estimates"},
+                            "captured_at": {"type": "string", "format": "date-time",
+                                            "description": "optional: when the video was filmed (UTC, ending in Z; "
+                                                           "not in the future, at most 3 days ago, the days the sweep "
+                                                           "still assesses); default: upload time"}}})},
         "/recordings/{session_id}": {
             "get": _op("Recording with quality report, metrics (measured / estimated / unavailable) and assessment"),
             "delete": _op("Delete a recording and its results", errors=("401", "404", "409"))},

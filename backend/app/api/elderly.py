@@ -134,6 +134,20 @@ def update_device(elderly_id, device_id):
     return ok(device.to_dict(current_app.config["DEVICE_OFFLINE_AFTER_S"]))
 
 
+@api_v1.post("/elderly/<elderly_id>/devices/<device_id>/moved")
+@require_auth
+def device_moved(elderly_id, device_id):
+    """The camera was moved: its per-walk baselines (sway) start again from now (docs/sway-anomaly-protocol.md)."""
+    elderly = elderly_for_current_user(elderly_id)
+    device = db.session.get(Device, device_id)
+    if device is None or device.elderly_id != elderly.id:
+        raise NotFound("Device not found.")
+    from ..models import utcnow
+    device.placed_at = utcnow()
+    db.session.commit()
+    return ok(device.to_dict(current_app.config["DEVICE_OFFLINE_AFTER_S"]))
+
+
 @api_v1.delete("/elderly/<elderly_id>/devices/<device_id>")
 @require_auth
 def delete_device(elderly_id, device_id):

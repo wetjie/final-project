@@ -39,11 +39,17 @@ INFO_METRICS = {"stride_time": "high", "stance_time_symmetry_ratio": "high", "sw
                 "step_time_symmetry_ratio": "high", "stride_time_variability": "high"}
 # docs/home-baseline-protocol.md: the one asymmetry metric the front-view pilot could see change; experimental
 ASYMMETRY_METRIC = "step_time_symmetry_ratio"
+# docs/sway-anomaly-protocol.md drives sway_change now (sway_anomaly); the older peak rule below failed its real test
+# (3/10) and is kept for the record and training/evaluation/sway_home_score.py.
 # docs/sway-alert-protocol.md: a walk's peak sway must pass the person's own mean + 3 SD over their recent walks
 # AND the healthy floor: the 99th percentile on GPJATK development front walks (17 walks with a value,
 # training/evaluation/results/sway_peak_reference_dev.json, frozen 28 Oct 2026)
 SWAY_FLOOR = 0.2177
-SWAY_BASELINE_WALKS = (20, 60)      # at least, at most
+SWAY_BASELINE_WALKS = (20, 60)      # at least, at most (peak rule)
+# docs/sway-anomaly-protocol.md, baseline version 2: the size of the real test's baselines (each held-out day was
+# scored against the other five days, 41-50 walks)
+SWAY_ANOMALY_WALKS = (40, 60)       # at least, at most
+SWAY_BASELINE_DAYS = 5
 MAX_PUSH_ATTEMPTS = 3
 LATE_UPLOAD = timedelta(hours=1)    # filmed this long before the upload: no per-walk alert
 SWEEP_LOOKBACK_H = 24
@@ -130,6 +136,53 @@ def sway_baseline(session: MonitoringSession) -> dict:
     return sway_limit(a.sway_peak, values)
 
 
+def sway_anomaly(session: MonitoringSession) -> dict:
+    """This walk's sway anomaly score against the person's own earlier front-view walks (docs/sway-anomaly-protocol.md):
+    the frozen detector's robust z-scores on 1 s windows; threshold = the highest score among the baseline walks.
+    Baseline: walks on EARLIER local days (an unsteady day does not raise its own threshold), real and simulated
+    apart, excluded walks left out, the most recent SWAY_ANOMALY_WALKS[1], at least SWAY_ANOMALY_WALKS[0] walks
+    from SWAY_BASELINE_DAYS days (the validated baselines' size), and one camera placement (version 2)."""
+    from .analysis import load_engine
+    from .models import GaitAnalysis
+    load_engine()
+    from gait_engine.sway_anomaly import fit, threshold, walk_score
+    a = session.analysis
+    simulated = session.origin == SIMULATED
+    day = local_date(session.captured_at)
+    from .day_assessment import _utc_range
+    day_start, _ = _utc_range(day)
+    q = (db.session.query(GaitAnalysis.sway_windows, MonitoringSession.captured_at)
+         .join(MonitoringSession, GaitAnalysis.session_id == MonitoringSession.id)
+         .filter(MonitoringSession.elderly_id == session.elderly_id, MonitoringSession.status == "done",
+                 MonitoringSession.captured_at < day_start, MonitoringSession.excluded_reason.is_(None),
+                 GaitAnalysis.view == "front", GaitAnalysis.quality_passed.is_(True),
+                 GaitAnalysis.sway_windows.isnot(None)))
+    q = q.filter(MonitoringSession.origin == SIMULATED) if simulated else q.filter(MonitoringSession.origin != SIMULATED)
+    # baseline version 2: one camera placement (same device, after its latest move)
+    q = q.filter(MonitoringSession.device_id == session.device_id) if session.device_id else \
+        q.filter(MonitoringSession.device_id.is_(None))
+    device = db.session.get(Device, session.device_id) if session.device_id else None
+    placed = device.placed_at if device is not None else None
+    if placed is not None:
+        q = q.filter(MonitoringSession.captured_at >= placed)
+    rows = q.order_by(MonitoringSession.captured_at.desc()).limit(SWAY_ANOMALY_WALKS[1]).all()
+    base = [w for w, _ in rows if w]                      # walks with at least one usable window
+    days = len({local_date(t) for w, t in rows if w})
+    out = {"walks": len(base), "needed_walks": SWAY_ANOMALY_WALKS[0], "days": days,
+           "needed_days": SWAY_BASELINE_DAYS, "score": None, "at_s": None, "limit": None, "changed": False,
+           "windows": len(a.sway_windows or [])}
+    if not a.sway_windows or len(base) < SWAY_ANOMALY_WALKS[0] or days < SWAY_BASELINE_DAYS:
+        return out
+    try:
+        limit = threshold(base)
+    except ValueError:                                    # no baseline walk had enough consecutive windows
+        return out
+    score, at = walk_score(a.sway_windows, fit(base))
+    out.update(score=None if score is None else round(score, 2), at_s=at, limit=round(limit, 2),
+               changed=score is not None and score > limit)
+    return out
+
+
 def sway_limit(value: float | None, earlier: list[float]) -> dict:
     """The rule itself: `value` against `earlier` peak sways, most recent first (also used by the home test's
     scoring, training/evaluation/sway_home_score.py)."""
@@ -169,15 +222,17 @@ def check_session(session: MonitoringSession) -> list[Notification]:
                     "days). A sudden change can have many causes, such as tiredness, illness, pain or a new medicine. "
                     f"Consider checking in with {name}. {NOT_DIAGNOSIS} {FAST_ADVICE}"),
                     {"baseline": b}, f"gait_change:{session.elderly_id}:{a.view}:{day.isoformat()}", session, simulated)
-        if _cfg("SWAY_ALERT") and a.view == "front" and a.sway_peak is not None:
-            b = sway_baseline(session)
+        if _cfg("SWAY_ALERT") and a.view == "front" and a.sway_windows:
+            b = sway_anomaly(session)                 # docs/sway-anomaly-protocol.md (the peak rule failed its test)
             if b["changed"]:
                 created += _notify(session.elderly, "sway_change", (
-                    f"{name} swayed sideways much more than usual on a walk at {_local_time(session.captured_at)} "
-                    f"(experimental measure: {b['value']:.2f} against their usual {b['mean']:.2f} ± {b['sd']:.2f} "
-                    f"torso lengths over {b['walks']} walks). Consider checking in with {name} now. "
+                    f"On a walk at {_local_time(session.captured_at)}, {name} moved from side to side much more than "
+                    f"in their own usual walks (experimental measure: score {b['score']:.1f}, their usual walks "
+                    f"reach up to {b['limit']:.1f}, over {b['walks']} earlier walks). Many things can cause this, such "
+                    f"as tiredness, dizziness, pain or carrying something. Consider checking in with {name} now. "
                     f"{NOT_DIAGNOSIS} {FAST_ADVICE}"),
-                    {"sway": b}, f"sway_change:{session.elderly_id}:{a.view}:{day.isoformat()}", session, simulated)
+                    {"sway_anomaly": b}, f"sway_change:{session.elderly_id}:{a.view}:{day.isoformat()}", session,
+                    simulated)
     session.alerts_checked_at = utcnow()
     db.session.commit()
     return created

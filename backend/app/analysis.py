@@ -212,6 +212,8 @@ def store_result(session: MonitoringSession, result, info: dict) -> None:
         analysis.sway_peak, analysis.sway_median, analysis.sway_strides = sway.peak, sway.median, sway.strides
     if q.passed and q.view == "front" and hasattr(result, "steady_strides"):
         analysis.steady_strides = [round(d, 4) for d in result.steady_strides]
+    if q.passed and q.view == "front" and hasattr(result, "sway_windows"):
+        analysis.sway_windows = [dict(w) for w in result.sway_windows]   # exact values: scores must match the test
     db.session.add(analysis)       # before any lazy load below can autoflush
     for name, m in result.metrics.items():
         iv = getattr(m, "interval", None)

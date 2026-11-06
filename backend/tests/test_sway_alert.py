@@ -48,17 +48,13 @@ def test_off_by_default(app, user, elderly):
     assert sway_notes() == []
 
 
-def test_large_sudden_sway_alerts_at_once(app, user, elderly):
+def test_peak_rule_no_longer_alerts(app, user, elderly):
+    """The peak rule failed its real test (3/10); sway_change now comes from the personal sway anomaly score
+    (docs/sway-anomaly-protocol.md, tests/test_sway_anomaly.py). The rule itself still computes, for the record."""
     app.config["SWAY_ALERT"] = True
     baseline_walks(elderly["id"])
-    s = front_walk(elderly["id"], 0.40, 1)
-    n = sway_notes()
-    assert len(n) == 1 and n[0].session_id == s.id and n[0].details["sway"]["walks"] == 20
-    assert "not a diagnosis" in n[0].message and "999" in n[0].message and "experimental" in n[0].message
-    assert "normal" not in n[0].message.lower()
-    check_session(s)                                                  # repeated check: deduplicated
-    front_walk(elderly["id"], 0.45, 0)                                # same day: one alert per day
-    assert len(sway_notes()) == 1
+    s = front_walk(elderly["id"], 0.40, 1)                           # far above the peak rule's limit, no windows
+    assert sway_notes() == [] and sway_baseline(s)["changed"]
 
 
 def test_usual_sway_does_not_alert(app, user, elderly):

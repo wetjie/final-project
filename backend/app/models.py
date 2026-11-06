@@ -135,6 +135,9 @@ class Device(db.Model):
     last_heartbeat = db.Column(db.JSON)          # what the device last reported (rssi, uptime, fps ...)
     camera_vfov_deg = db.Column(db.Float)        # vertical field of view of the sent frames, entered by the owner
     created_at = db.Column(db.DateTime, nullable=False, default=utcnow)
+    # when the family last said the camera was moved; per-walk baselines (sway) start again from here
+    # (docs/sway-anomaly-protocol.md, baseline version 2). None = not moved since it was registered.
+    placed_at = db.Column(db.DateTime)
     elderly = db.relationship("ElderlyUser", back_populates="devices")
 
     def status(self, offline_after_s: int) -> str:
@@ -147,7 +150,8 @@ class Device(db.Model):
         return {"id": self.id, "elderly_id": self.elderly_id, "name": self.name, "is_simulated": self.is_simulated,
                 "status": self.status(offline_after_s), "last_seen_at": iso(self.last_seen_at),
                 "firmware_version": self.firmware_version, "last_heartbeat": self.last_heartbeat,
-                "camera_vfov_deg": self.camera_vfov_deg, "created_at": iso(self.created_at)}
+                "camera_vfov_deg": self.camera_vfov_deg, "created_at": iso(self.created_at),
+                "placed_at": iso(self.placed_at)}
 
 
 class MonitoringSession(db.Model):
@@ -237,6 +241,9 @@ class GaitAnalysis(db.Model):
     sway_strides = db.Column(db.Integer)
     # front view only: steady stride durations (s), pooled per day for variability (docs/front-older-protocol.md)
     steady_strides = db.Column(db.JSON)
+    # front view only, experimental (docs/sway-anomaly-protocol.md): 1 s feature windows for the personal sway
+    # anomaly score; None before engine schema 9
+    sway_windows = db.Column(db.JSON)
     session = db.relationship("MonitoringSession", back_populates="analysis")
     metrics = db.relationship("GaitMetric", back_populates="analysis", cascade="all, delete-orphan",
                               order_by="GaitMetric.name")
@@ -254,6 +261,7 @@ class GaitAnalysis(db.Model):
             "metrics": {m.name: m.to_dict() for m in self.metrics},
             "strides": [s.to_dict() for s in self.strides],
             "steady_strides": None if self.steady_strides is None else len(self.steady_strides),
+            "sway_windows": None if self.sway_windows is None else len(self.sway_windows),
             "sway": None if self.sway_strides is None else {
                 "peak": self.sway_peak, "median": self.sway_median, "strides": self.sway_strides,
                 "unit": "torso lengths",

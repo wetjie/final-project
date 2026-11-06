@@ -77,6 +77,8 @@ class RecordingSummary {
       finishedAt = _time(j['finished_at']),
       qualityPassed = j['quality_passed'] as bool?,
       view = j['view'] as String?,
+      cycles = j['cycles_detected'] as int?,
+      swayPeak = _num(j['sway_peak']),
       outcome = j['assessment_outcome'] as String?;
 
   final String id;
@@ -90,6 +92,8 @@ class RecordingSummary {
   final DateTime? finishedAt;
   final bool? qualityPassed;
   final String? view;
+  final int? cycles;
+  final double? swayPeak;
 
   /// flagged | no_flag_raised | not_assessed (null until analysed)
   final String? outcome;
@@ -146,6 +150,7 @@ class Analysis {
         for (final i in (j['quality'] as Json)['issues'] as List? ?? const []) QualityIssue.fromJson(i as Json),
       ],
       cyclesDetected = j['cycles_detected'] as int? ?? 0,
+      swayPeak = _num((j['sway'] as Json?)?['peak']),
       metrics = [for (final e in (j['metrics'] as Json? ?? const {}).entries) Metric.fromJson(e.key, e.value as Json)],
       warnings = [for (final w in j['warnings'] as List? ?? const []) w.toString()],
       assessment = j['assessment'] == null ? null : Assessment.fromJson(j['assessment'] as Json);
@@ -156,6 +161,7 @@ class Analysis {
   final double? durationS;
   final List<QualityIssue> issues;
   final int cyclesDetected;
+  final double? swayPeak;
   final List<Metric> metrics;
   final List<String> warnings;
   final Assessment? assessment;

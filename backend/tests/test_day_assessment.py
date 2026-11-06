@@ -18,6 +18,11 @@ from conftest import auth, fake_result, register
 MODELS = Path(__file__).resolve().parents[2] / "training" / "models"
 
 
+@pytest.fixture(autouse=True)
+def model_flag_alerts_on(app):
+    app.config["MODEL_FLAG_ALERTS"] = "on"       # these tests are about the alert itself; the default is off
+
+
 def short_walk(eid, day, n_strides=4, view="side", origin="local_video", step=0.55, minute=0, status="done"):
     """One short walk on a local day: alternating heel strikes, stride 2 x step, stance 60 %."""
     start, _ = _utc_range(day)

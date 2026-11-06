@@ -115,8 +115,9 @@ def load_config(instance_path: str | os.PathLike, overrides: dict | None = None)
         # docs/sway-alert-protocol.md: per-walk sudden-sway alert, experimental, off until its home test passes
         "SWAY_ALERT": _bool("SWAY_ALERT", False),
         # gait model day flags: on (alert), off (information only), with_baseline_change (alert only when the same
-        # day also has a personal-baseline change); owner and supervisor decide (docs/home-baseline-protocol.md item 4)
-        "MODEL_FLAG_ALERTS": os.environ.get("MODEL_FLAG_ALERTS", "").strip().lower() or "on",
+        # day also has a personal-baseline change). off since 1 Nov 2026 (owner): repeated false flags on a healthy
+        # adult's home front-view walks. Supervisor still to confirm (docs/home-baseline-protocol.md item 4)
+        "MODEL_FLAG_ALERTS": os.environ.get("MODEL_FLAG_ALERTS", "").strip().lower() or "off",
         "ALERT_SWEEP_S": _int("ALERT_SWEEP_S", 300, minimum=30),
         # none = in-app inbox only (no push service is configured yet); log = write pushes to the log (demo)
         "PUSH_PROVIDER": os.environ.get("PUSH_PROVIDER", "none").strip().lower(),

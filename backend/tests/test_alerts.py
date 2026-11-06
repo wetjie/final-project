@@ -16,6 +16,11 @@ from conftest import auth, fake_result, register, video_upload
 BASE = [100, 101, 99, 100, 102, 98, 100]        # 7 days: mean 100, SD 1.29 -> limit 100 - max(3.87, 2.6)
 
 
+@pytest.fixture(autouse=True)
+def model_flag_alerts_on(app):
+    app.config["MODEL_FLAG_ALERTS"] = "on"       # these tests are about the alert itself; the default is off
+
+
 def walk(elderly_id, days_ago=0, cadence=100.0, cycles=12, view="side", flagged=False, origin="local_video",
          check=True, minutes_ago=0):
     t = utcnow() - timedelta(days=days_ago, minutes=minutes_ago)
@@ -145,6 +150,21 @@ def test_baseline_needs_seven_reliable_days(client, user, elderly):
     baseline_days(elderly["id"], BASE[:6])
     walk(elderly["id"], cadence=70.0)
     assert notes("gait_change") == []
+
+
+def test_excluded_walks_leave_the_baseline_and_never_alert(client, user, elderly):
+    baseline_days(elderly["id"], BASE[:6])
+    acted = walk(elderly["id"], days_ago=7, cadence=140.0, check=False)       # an acted test walk, 7th day
+    acted.excluded_reason = "sway test: acted weaving walk"
+    db.session.commit()
+    s = walk(elderly["id"], cadence=60.0, check=False)
+    s.excluded_reason = "sway test: acted lurch walk"
+    db.session.commit()
+    check_session(s)
+    assert notes("gait_change") == []                                         # 6 counted days: still building
+    from app.alerts import ALERT_METRIC, baseline
+    b = baseline(elderly["id"], ALERT_METRIC, "side", False, local_date(utcnow()))
+    assert b["baseline_days"] == 6 and b["status"] == "building_baseline"
 
 
 def test_views_and_simulated_data_are_kept_apart(client, user, elderly):

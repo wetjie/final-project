@@ -174,9 +174,10 @@ class LabellingTests(unittest.TestCase):
         for name in FRONT_METRICS:
             self.assertNotIn(FRONT_UNVALIDATED, m.metrics[name].note)
         for name in ("stance_pct_left", "stance_pct_right", "swing_time_symmetry_ratio",
-                     "stance_time_symmetry_ratio", "stride_time_variability"):
+                     "stance_time_symmetry_ratio"):
             self.assertIs(m.metrics[name].status, MeasurementStatus.MEASURED, name)
             self.assertIn(FRONT_UNVALIDATED, m.metrics[name].note)
+        self.assertIn("per day", m.metrics["stride_time_variability"].note)
         self.assertAlmostEqual(value(m, "stance_pct_left"), 60, delta=5)          # truth 60 %
         self.assertAlmostEqual(value(m, "swing_time_symmetry_ratio"), 1.0, delta=0.06)
 
@@ -277,7 +278,7 @@ class CrossCheckTests(unittest.TestCase):
     def test_pixel_floor_falls_back_when_its_walk_is_not_confirmed(self):
         import gait_engine.frontal as frontal
         seq = front_walk_sequence()
-        cfg = replace(CFG, gait=replace(CFG.gait, front_min_torso_px=43.2))
+        cfg = replace(CFG, gait=replace(CFG.gait, front_min_torso_px=43.2, front_cv_turn_margin_s=0.0))
         real = frontal.measure_front
         good = real(seq, frontal.front_stretches(seq, CFG.quality, FRACTION_ONLY.gait), FRACTION_ONLY.gait)
         failed = replace(good, strides=[], warnings=["not confirmed"])
@@ -353,6 +354,20 @@ class StrikeCleaningTests(unittest.TestCase):
         frames_on = sum(g.end - g.start for g in front_stretches(seq, CFG.quality, on))
         frames_off = sum(g.end - g.start for g in front_stretches(seq, CFG.quality, CFG.gait))
         self.assertLess(frames_on, frames_off)
+
+    def test_peak_dip_peak_near_the_camera_is_one_turn(self):
+        # the torso is cut off during a turn near the camera: one turn at 8 s shows as peak, dip, peak
+        import numpy as np
+        from types import SimpleNamespace
+        from gait_engine.frontal import reversal_times
+        t = np.arange(0, 16, 0.05)
+        log_size = -np.abs(t - 8) * 0.25 - 2 * np.exp(-((t - 8) / 1.2) ** 2)
+        frames = [SimpleNamespace(timestamp_ms=x * 1000) for x in t]
+        seq = SimpleNamespace(frames=frames, source=SimpleNamespace(fps=20.0))
+        found = reversal_times(seq, np.exp(log_size), 3.0)
+        self.assertEqual(len(found), 1)
+        self.assertAlmostEqual(found[0], 8.0, delta=0.2)
+        self.assertEqual(len(reversal_times(seq, np.exp(log_size), 0.1)), 3)
 
 
 def towards_end_m():

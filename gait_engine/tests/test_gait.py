@@ -61,8 +61,9 @@ class RegressionTests(unittest.TestCase):
         from gait_engine.schemas import SubjectInfo
         m = measure(load_pose_fixture(), GaitSettings(), SubjectInfo(height_m=1.70))
         self.assertIs(m.metrics["stride_length"].status, MeasurementStatus.ESTIMATED)
-        self.assertAlmostEqual(m.metrics["stride_length"].value, 0.701, places=3)      # locked, myogait 0.9.1
-        self.assertAlmostEqual(m.metrics["walking_speed"].value, 0.441, places=3)
+        # locked, myogait 0.9.1, engine 0.3.9 (largest ankle gap near each strike; 0.701 / 0.441 before)
+        self.assertAlmostEqual(m.metrics["stride_length"].value, 0.738, places=3)
+        self.assertAlmostEqual(m.metrics["walking_speed"].value, 0.464, places=3)
         # consistency: speed ~ stride length / stride time
         self.assertAlmostEqual(m.metrics["walking_speed"].value,
                                m.metrics["stride_length"].value / m.metrics["stride_time"].value, delta=0.02)

@@ -49,6 +49,7 @@ class GaitMeasurement:
     warnings: list[str] = field(default_factory=list)
     events: dict | None = None   # events for viewers / regression tests
     strides: list[StrideRecord] = field(default_factory=list)   # only when metrics were published
+    steady: list[float] = field(default_factory=list)   # front view: steady stride durations for the day's CV
 
 
 def cycles(hs: dict, to: dict, s: GaitSettings, own_to=None) -> EventCycles:
@@ -175,12 +176,64 @@ def measure(seq: PoseSequence, settings: GaitSettings = GaitSettings(), subject=
             warnings += [str(w) for w in report.get("warnings", [])]
         except (ValueError, KeyError, IndexError) as exc:
             log.info("myogait distance scaling failed: %s", exc)
-    metrics.update(side_distances(report, height, low))
+    if report and settings.side_step_window_s > 0:
+        stride = _peak_gap_stride(data, c.strikes, settings.side_step_window_s, height)
+        if stride is not None:
+            report["step_length"] = {**(report.get("step_length") or {}), "stride_length_left": stride,
+                                     "stride_length_right": stride, "calibrated": True, "unit": "m"}
+    metrics.update(side_distances(report, height, low, _side_scale_factor(data, height, settings.side_scale),
+                                  metrics["stride_time"].value if settings.side_speed_from_stride else None))
     return GaitMeasurement(metrics, n_cycles, warnings, events, stride_records(c, settings))
 
 
-def side_distances(report: dict, height_m: float | None, low_note: str | None) -> dict:
-    """Stride length and walking speed ESTIMATED from the person's height (myogait's femur scaling)."""
+def _peak_gap_stride(data: dict, strikes, window_s: float, height_m: float) -> float | None:
+    """Stride length (m) = 2 x the mean of the largest ankle gap within `window_s` of each foot strike,
+    with myogait's thigh scale (docs/side-distance-protocol.md, second change)."""
+    from myogait.analysis import _estimate_pixel_to_meter_scale
+    w, h = float(data["meta"].get("width") or 1.0), float(data["meta"].get("height") or 1.0)
+    scale = _estimate_pixel_to_meter_scale(data["frames"], height_m=height_m, width=w, height=h)
+    times = np.array([f.get("time_s", np.nan) for f in data["frames"]], dtype=float)
+    gaps = np.full(len(times), np.nan)
+    for i, f in enumerate(data["frames"]):
+        lm = f.get("landmarks", {})
+        la, ra = lm.get("LEFT_ANKLE"), lm.get("RIGHT_ANKLE")
+        if la and ra and la.get("x") is not None and ra.get("x") is not None:
+            gaps[i] = abs(la["x"] - ra["x"]) * w * scale
+    steps = []
+    for t, _ in strikes:
+        near = gaps[np.abs(times - t) <= window_s]
+        if np.isfinite(near).any():
+            steps.append(float(np.nanmax(near)))
+    return 2 * float(np.mean(steps)) if steps and scale != 1.0 else None
+
+
+def _side_scale_factor(data: dict, height_m: float | None, how: str) -> float:
+    """Ratio of the chosen pixel-to-metre scale to myogait's thigh scale (docs/side-distance-protocol.md)."""
+    if how == "femur" or height_m is None:
+        return 1.0
+    from myogait.analysis import _estimate_pixel_to_meter_scale
+
+    from .frontal import TORSO_HEIGHT_RATIO
+    w, h = float(data["meta"].get("width") or 1.0), float(data["meta"].get("height") or 1.0)
+    femur = _estimate_pixel_to_meter_scale(data["frames"], height_m=height_m, width=w, height=h)
+    torso_px = []
+    for f in data["frames"]:
+        lm = f.get("landmarks", {})
+        pts = [lm.get(n) for n in ("LEFT_SHOULDER", "RIGHT_SHOULDER", "LEFT_HIP", "RIGHT_HIP")]
+        if all(p and p.get("x") is not None for p in pts):
+            sx = (pts[0]["x"] + pts[1]["x"]) / 2 - (pts[2]["x"] + pts[3]["x"]) / 2
+            sy = (pts[0]["y"] + pts[1]["y"]) / 2 - (pts[2]["y"] + pts[3]["y"]) / 2
+            torso_px.append(float(np.hypot(sx * w, sy * h)))
+    if not torso_px or femur == 1.0:
+        return 1.0
+    torso = TORSO_HEIGHT_RATIO * height_m / float(np.median(torso_px))
+    return torso / femur if how == "torso" else (torso + femur) / 2 / femur
+
+
+def side_distances(report: dict, height_m: float | None, low_note: str | None, factor: float = 1.0,
+                   stride_time: float | None = None) -> dict:
+    """Stride length and walking speed ESTIMATED from the person's height (myogait's femur scaling, times
+    `factor` for another scale); with `stride_time`, speed = stride length / stride time."""
     out = {"step_width": Measurement.unavailable("m", SIDE_NO_WIDTH)}
     if height_m is None:
         out["stride_length"] = Measurement.unavailable("m", NEED_HEIGHT)
@@ -190,11 +243,16 @@ def side_distances(report: dict, height_m: float | None, low_note: str | None) -
     note = SIDE_DISTANCE_NOTE if not low_note else f"{SIDE_DISTANCE_NOTE}; {low_note}"
     strides = [v for v in (sl.get("stride_length_left"), sl.get("stride_length_right")) if v is not None]
     if sl.get("calibrated") and sl.get("unit") == "m" and strides and sl.get("valid_for_progression", True):
-        out["stride_length"] = Measurement(round(float(np.mean(strides)), 3), "m", MeasurementStatus.ESTIMATED, note)
+        out["stride_length"] = Measurement(round(float(np.mean(strides)) * factor, 3), "m",
+                                           MeasurementStatus.ESTIMATED, note)
     else:
         out["stride_length"] = Measurement.unavailable("m", "myogait could not scale the stride length")
-    if ws.get("unit") == "m/s" and ws.get("speed_mean") is not None and ws.get("valid_for_progression", True):
-        out["walking_speed"] = Measurement(round(float(ws["speed_mean"]), 3), "m/s", MeasurementStatus.ESTIMATED, note)
+    if stride_time and out["stride_length"].value is not None:
+        out["walking_speed"] = Measurement(round(out["stride_length"].value / stride_time, 3), "m/s",
+                                           MeasurementStatus.ESTIMATED, note)
+    elif ws.get("unit") == "m/s" and ws.get("speed_mean") is not None and ws.get("valid_for_progression", True):
+        out["walking_speed"] = Measurement(round(float(ws["speed_mean"]) * factor, 3), "m/s",
+                                           MeasurementStatus.ESTIMATED, note)
     else:
         out["walking_speed"] = Measurement.unavailable("m/s", "myogait could not scale the walking speed")
     return out

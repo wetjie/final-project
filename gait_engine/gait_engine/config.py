@@ -47,6 +47,18 @@ class PoseSettings:
     retry_missed_with_crop: bool = True
     retry_crop_expand: float = 0.5            # crop side = larger body-box side x (1 + this)
     retry_max_gap_s: float = 0.35             # only while the person was seen this recently
+    # docs/placement-protocol.md (chair, 4 Nov 2026): a frame with no plausible person is tried again on three
+    # overlapping tiles of the width (a far person the whole frame misses); off until it passes
+    retry_tiles: bool = False
+    # ninth change: the MediaPipe object detector (EfficientDet-Lite0, Apache-2.0) finds "person" boxes in such a
+    # frame, and the pose runs on an enlarged crop of each; off until it passes
+    retry_detector: bool = False
+    never_switch_to_non_person: bool = False  # a frame without a plausible pose gets none if a person was followed
+                                              # within retry_max_gap_s and the pose is > 0.5 torso lengths from them
+                                              # (eleventh change; the eighth, without the distance, failed)
+    detector_model_path: Path = Path(__file__).resolve().parents[1] / "models" / "efficientdet_lite0.tflite"
+    detector_min_score: float = 0.3            # [engineering]
+    detector_max_people: int = 2
 
 
 @dataclass(frozen=True)
@@ -79,6 +91,12 @@ class QualityThresholds:
     # still use only frames that have a pose. (A median filter on the size was tried as well; it cut
     # GPJATK dev walks that were exactly 1 s long and was not needed, so it is not used.)
     front_bridge_gap_s: float = 0.3             # [engineering] shorter than one step (~0.5 s)
+    # docs/placement-protocol.md: the view decision also needs the nose in the picture; off = only
+    # the landmarks the front measurement uses (close to the camera the head leaves the picture first)
+    front_view_needs_head: bool = True
+    # [test set] 2 Nov 2026: only when the rule above finds no view, try it without the head (living room,
+    # close to the camera: 19 pilots 14 -> 18 passed; GPJATK and LIVE test unchanged)
+    front_view_head_fallback: bool = True
     # Turns: the body is side-on, so shoulder width / torso length drops (owner's corridor
     # videos: ~0.63 walking straight, 0.03-0.27 in turns). [engineering]
     front_turn_ratio_fraction: float = 0.6      # below 60 % of the median ratio = turning
@@ -100,7 +118,10 @@ class GaitSettings:
                                          #   labelled low reliability below min_cycles_for_variability
     min_cycles_per_side_for_symmetry: int = 2  # [engineering] cycles per side for a symmetry ratio
     # Front-view detector (experimental): a planted foot stands still in the image.
-    front_foot_filter_hz: float = 6.0    # [library] myogait's event filter cutoff; not confirmed for video
+    # [test set] 2 Nov 2026 (docs/front-older-protocol.md): "median" of the strides, "mean" or "consensus"
+    front_cadence_source: str = "median"
+    front_stance_foot: str = "all"       # still foot from "all" (ankle, heel, toe) or "heel" (docs/front-older-protocol.md)
+    front_foot_filter_hz: float = 6.0   # [library] myogait's event filter cutoff; not confirmed for video
     front_stance_speed_fraction: float = 0.5  # [dev set] was 0.3; same idea as the Taati lab's 35 % of peak
                                          #   ankle vertical velocity (Sabo et al. 2022); our value
     front_min_stance_s: float = 0.15     # [engineering] shorter still periods are noise
@@ -128,6 +149,17 @@ class GaitSettings:
     front_strike_alternation: bool = False   # True: extrema must alternate max/min, >= front_min_step_s apart
     front_reversal_margin_s: float = 0.0     # > 0: frames this close to a towards/away reversal (a turn) are
                                              #   left out of the front-view stretches
+    front_reversal_min_pass_s: float = 3.0   # [engineering, home walks] size extrema closer than this are one turn
+    # [home walks] 1 Nov 2026 (docs/sway-alert-protocol.md): these strides leave the sway measure only, not
+    # timing. Chosen on the owner's 40 normal walks, before any sway walk; not independently tested.
+    front_sway_turn_margin_s: float = 1.0    # strides this close to a reversal
+    front_sway_skip_end_strides: int = 1     # strides at each end of the recording
+    # [Toronto, development] 1 Nov 2026 (docs/front-older-protocol.md): stride-time variability only, from a
+    # second, stricter measurement, pooled per day (owner's decision, 2 Nov 2026); cadence, stride time and
+    # coverage do not change. 0 margin turns it off.
+    front_cv_turn_margin_s: float = 1.0      # strides near a reversal leave
+    front_cv_ankle_filter_hz: float = 3.0    # smoother ankle signal, with alternating extrema
+    front_cv_skip_end_strides: int = 1       # strides at each end of a stretch
     # Cycles from events, both views (events.cycles_from_events). Chosen on the GPJATK
     # development set only (docs/accuracy-protocol.md); the test set was not used.
     min_step_s: float = 0.3              # [engineering] closer strikes are one contact (cadence <= 200)
@@ -151,6 +183,24 @@ class GaitSettings:
     front_min_still_s: float = 0.8
     front_still_size_rate: float = 0.08     # below this size change per second (the view decision's limit)
     front_still_sideways: float = 0.5       # and below this many torso lengths per second sideways
+    # docs/front-speed-protocol.md: fit the speed on each one-direction piece of a stretch (a stretch that
+    # holds a turn gave ~0 m/s): "sign" (every change of direction; failed the test split), "turns"
+    # (only at detected turns; [test set] 2 Nov 2026, home speed CV 41.6 -> 5.0 %, GPJATK unchanged), "off"
+    front_speed_split: str = "turns"
+    # docs/side-distance-protocol.md (off / "femur" until they pass): side speed = stride length / stride
+    # time; the side pixel-to-metre scale from "femur" (myogait), "torso" (0.288 x height) or their "mean"
+    side_speed_from_stride: bool = True     # [test set] 2 Nov 2026: GPJATK side speed 0.823 -> 0.901
+    side_scale: str = "femur"
+    # [dev set, test set] 2 Nov 2026: step = largest ankle gap this close to each strike; 0 = myogait's gap
+    # at its own strike frame. GPJATK test side stride length 0.854 -> 0.914 (docs/side-distance-protocol.md)
+    side_step_window_s: float = 0.08
+    # docs/livingroom-freewalk-protocol.md change 1: in a front-view recording, stretches walked across the picture are
+    # measured with the side method and their strides joined; off until it passes
+    mixed_view_strides: bool = False
+    # [owner's counts, 6 Nov 2026] docs/placement-protocol.md, twelfth change: when a front recording's cadence is not
+    # confirmed, keep only the walking stretches whose cadence is confirmed alone. Passed on 110 recordings (none lose
+    # strides, 6 rescued and checked against the owner's counts), GPJATK dev unchanged
+    front_per_stretch_check: bool = True
 
 
 @dataclass(frozen=True)
@@ -168,6 +218,8 @@ class EngineConfig:
         pose = cfg.pose
         if env.get("GAIT_POSE_MODEL_PATH"):
             pose = replace(pose, model_path=Path(env["GAIT_POSE_MODEL_PATH"]))
+        if env.get("GAIT_POSE_RETRY_TILES"):            # for experiments (docs/placement-protocol.md)
+            pose = replace(pose, retry_tiles=env["GAIT_POSE_RETRY_TILES"].strip().lower() in {"1", "true", "yes"})
         return cls(
             limits=_override(cfg.limits, env, "GAIT_LIMIT_"),
             pose=pose,

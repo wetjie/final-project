@@ -38,12 +38,15 @@ def hip_sway_signal(seq: PoseSequence, seg: WalkSegment) -> np.ndarray | None:
     return filtfilt(b, a, hip_x) / torso
 
 
-def sway_ranges(seq: PoseSequence, segments: list[WalkSegment], strides) -> list[float]:
-    """Per-stride peak-to-peak sideways hip sway in torso lengths (front view).
+def sway_ranges(seq: PoseSequence, segments: list[WalkSegment], strides, turns=(), turn_margin_s: float = 0.0,
+                skip_end_strides: int = 0) -> list[float]:
+    """Per-stride peak-to-peak sideways hip sway in torso lengths (front view), in time order.
 
-    `strides`: StrideRecord-like objects with start_s and duration_s (from the front-view measurement)."""
+    `strides`: StrideRecord-like objects with start_s and duration_s (from the front-view measurement).
+    `skip_end_strides`: left out at each end of the recording (starting and stopping are not sway).
+    `turns`: reversal times; a stride within `turn_margin_s` of one is left out (the body swings sideways there)."""
     times = np.array([f.timestamp_ms / 1000 for f in seq.frames])
-    ranges = []
+    found = []
     for seg in segments:
         sig = hip_sway_signal(seq, seg)
         if sig is None:
@@ -52,8 +55,12 @@ def sway_ranges(seq: PoseSequence, segments: list[WalkSegment], strides) -> list
         for st in strides:
             inside = (t >= st.start_s) & (t <= st.start_s + st.duration_s)
             if st.start_s >= t[0] and st.start_s + st.duration_s <= t[-1] and inside.sum() >= 3:
-                ranges.append(float(np.ptp(sig[inside])))
-    return ranges
+                found.append((st, float(np.ptp(sig[inside]))))
+    found.sort(key=lambda x: x[0].start_s)
+    if skip_end_strides:
+        found = found[skip_end_strides:len(found) - skip_end_strides]
+    return [r for st, r in found
+            if not any(st.start_s - turn_margin_s <= x <= st.start_s + st.duration_s + turn_margin_s for x in turns)]
 
 
 def trunk_sway(seq: PoseSequence, segments: list[WalkSegment], strides) -> tuple[float | None, int]:

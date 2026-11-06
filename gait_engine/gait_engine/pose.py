@@ -46,6 +46,7 @@ FRAME_CHECK_LANDMARKS = (0, 11, 12, 23, 24, 27, 28)
 FRONT_FRAME_LANDMARKS = (11, 12, 23, 24, 27, 28)
 
 X, Y, Z, VIS = range(4)
+TILES = ((0.0, 0.6), (0.2, 0.8), (0.4, 1.0))   # x ranges (fractions of the width) for retry_tiles
 
 
 class ModelNotFoundError(FileNotFoundError):
@@ -156,6 +157,25 @@ class PoseEstimator:
                 min_pose_presence_confidence=settings.min_pose_presence_confidence,
                 output_segmentation_masks=False,
             ))
+        self._detector = None
+        if settings.retry_detector:
+            from mediapipe.tasks.python.vision import ObjectDetector, ObjectDetectorOptions
+            self._detector = ObjectDetector.create_from_options(ObjectDetectorOptions(
+                base_options=BaseOptions(model_asset_buffer=Path(settings.detector_model_path).read_bytes()),
+                running_mode=RunningMode.IMAGE, max_results=settings.detector_max_people,
+                score_threshold=settings.detector_min_score, category_allowlist=["person"]))
+            if self._retry is None:
+                raise ValueError("retry_detector needs retry_missed_with_crop (its IMAGE-mode landmarker)")
+        self._tiles = None
+        if settings.retry_tiles:
+            self._tiles = PoseLandmarker.create_from_options(PoseLandmarkerOptions(
+                base_options=BaseOptions(model_asset_buffer=model_path.read_bytes()),
+                running_mode=RunningMode.IMAGE,
+                num_poses=settings.num_poses,
+                min_pose_detection_confidence=settings.min_pose_detection_confidence,
+                min_pose_presence_confidence=settings.min_pose_presence_confidence,
+                output_segmentation_masks=False,
+            ))
 
     def __enter__(self):
         return self
@@ -170,6 +190,12 @@ class PoseEstimator:
         if self._retry is not None:
             self._retry.close()
             self._retry = None
+        if self._tiles is not None:
+            self._tiles.close()
+            self._tiles = None
+        if self._detector is not None:
+            self._detector.close()
+            self._detector = None
 
     def run(self, source: FrameSource) -> PoseSequence:
         seq = PoseSequence(source.info, model=self.model_name)
@@ -188,7 +214,15 @@ class PoseEstimator:
             recent = prev is not None and frame.timestamp_ms - prev_ms <= self.settings.retry_max_gap_s * 1000
             if not poses and recent and self._retry is not None:
                 poses = self._retry_on_crop(rgb, prev)
+            if not any(is_plausible_person(p, w / h, self.settings) for p in poses):
+                if self._detector is not None:
+                    poses = poses + self._detect_people(rgb)
+                elif self._tiles is not None:
+                    poses = poses + self._detect_on_tiles(rgb)
             main, people = select_people(poses, prev, w / h, self.settings)
+            if (self.settings.never_switch_to_non_person and main is not None and people == 0 and recent
+                    and is_plausible_person(prev, w / h, self.settings) and _jumped(main, prev, w, h)):
+                main = None                  # never switch from a person to a non-person (docs/placement-protocol.md)
             if main is not None:
                 prev, prev_ms = main, frame.timestamp_ms
             seq.frames.append(PoseFrame(frame.index, frame.timestamp_ms, True, luma, people, main))
@@ -214,12 +248,50 @@ class PoseEstimator:
             out.append(p)
         return out
 
+    def _detect_people(self, rgb: np.ndarray) -> list[np.ndarray]:
+        """Plausible poses on enlarged crops around the object detector's "person" boxes (docs/placement-protocol.md,
+        ninth change): the detector sees a whole body, so it finds people too far away for the face-based pose
+        detector."""
+        h, w = rgb.shape[:2]
+        image = self._mp.Image(image_format=self._mp.ImageFormat.SRGB, data=np.ascontiguousarray(rgb))
+        out = []
+        for det in self._detector.detect(image).detections:
+            b = det.bounding_box
+            box = np.array([[b.origin_x / w, b.origin_y / h, 0, 1], [(b.origin_x + b.width) / w,
+                                                                    (b.origin_y + b.height) / h, 0, 1]], np.float32)
+            for p in self._retry_on_crop(rgb, box):
+                if is_plausible_person(p, w / h, self.settings):
+                    out.append(p)
+        return out
+
+    def _detect_on_tiles(self, rgb: np.ndarray) -> list[np.ndarray]:
+        """Plausible poses found on overlapping enlarged tiles (a far person the whole frame misses,
+        docs/placement-protocol.md); landmarks back in full-image coordinates."""
+        h, w = rgb.shape[:2]
+        out = []
+        for x0, x1 in TILES:
+            a0, a1 = int(x0 * w), int(x1 * w)
+            crop = self._mp.Image(image_format=self._mp.ImageFormat.SRGB, data=np.ascontiguousarray(rgb[:, a0:a1]))
+            for pose in self._tiles.detect(crop).pose_landmarks:
+                p = _array(pose)
+                p[:, X] = (p[:, X] * (a1 - a0) + a0) / w
+                if is_plausible_person(p, w / h, self.settings):
+                    out.append(p)
+        return out
+
     def _fit(self, rgb: np.ndarray) -> np.ndarray:
         h, w = rgb.shape[:2]
         if max(h, w) <= self.settings.max_dimension:
             return rgb
         scale = self.settings.max_dimension / max(h, w)
         return cv2.resize(rgb, (int(w * scale), int(h * scale)), interpolation=cv2.INTER_AREA)
+
+
+def _jumped(pose: np.ndarray, prev: np.ndarray, w: int, h: int, limit: float = 0.5) -> bool:
+    """The hip midpoint moved more than `limit` torso lengths: another object, not the same body."""
+    px, pp = pose[:, :2] * [w, h], prev[:, :2] * [w, h]
+    torso = np.linalg.norm(pp[[11, 12]].mean(0) - pp[[23, 24]].mean(0))
+    return bool(np.linalg.norm(px[[23, 24]].mean(0) - pp[[23, 24]].mean(0)) > limit * max(torso, 1.0))
 
 
 def _array(pose) -> np.ndarray:

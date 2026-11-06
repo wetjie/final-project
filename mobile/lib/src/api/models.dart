@@ -51,6 +51,7 @@ class Device {
       firmwareVersion = j['firmware_version'] as String?,
       lastHeartbeat = j['last_heartbeat'] as Json?,
       cameraVfovDeg = _num(j['camera_vfov_deg']),
+      placedAt = _time(j['placed_at']),
       deviceKey = j['device_key'] as String?;
 
   final String id;
@@ -63,6 +64,9 @@ class Device {
   final String? firmwareVersion;
   final Json? lastHeartbeat;
   final double? cameraVfovDeg;
+
+  /// When the family last said the camera was moved; null = not moved since it was registered.
+  final DateTime? placedAt;
 
   /// Only present in the response that registered the camera.
   final String? deviceKey;

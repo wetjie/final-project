@@ -376,6 +376,27 @@ class _CamerasScreenState extends State<CamerasScreen> {
     ),
   );
 
+  Future<void> _moved(Device d) async {
+    if (!await confirm(
+      context,
+      title: 'Did you move ${d.name}?',
+      body: 'Walks are compared with the person\'s own earlier walks. A camera in a new place sees walking '
+          'differently, so the sway check starts learning again: it needs at least 5 days and 40 walks from the '
+          'new place before it can judge. Walks already recorded are kept.',
+      action: 'Camera was moved',
+    )) {
+      return;
+    }
+    if (!mounted) return;
+    try {
+      await SessionScope.read(context).api.deviceMoved(widget.elderly.id, d.id);
+      setState(() => _rev++);
+      if (mounted) showMessage(context, 'Noted. The sway check starts learning again for this camera.');
+    } on ApiException catch (e) {
+      if (mounted) showMessage(context, e.message);
+    }
+  }
+
   Future<void> _remove(Device d) async {
     if (!await confirm(
       context,
@@ -414,6 +435,14 @@ class _CamerasScreenState extends State<CamerasScreen> {
                     DeviceRow(device: d),
                     if (d.firmwareVersion != null || d.lastHeartbeat != null)
                       ListRow(title: 'Last report', subtitle: _heartbeat(d), chevron: false),
+                    ListRow(
+                      title: 'I moved this camera',
+                      subtitle: d.placedAt == null
+                          ? 'Tell the app after moving it, so its checks start learning again'
+                          : 'Last moved ${formatDay(d.placedAt!.toLocal())}, ${formatTime(d.placedAt!.toLocal())}',
+                      chevron: false,
+                      onTap: () => _moved(d),
+                    ),
                     ListRow(title: 'Remove camera', destructive: true, chevron: false, onTap: () => _remove(d)),
                   ],
                 ),

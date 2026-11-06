@@ -25,16 +25,21 @@ PAPA_GO_DEVICE_KEY (the key of a camera registered on the backend) and optionall
 from __future__ import annotations
 
 import atexit
+import ipaddress
+import json
 import os
+import re
 import shutil
 import sys
 import tempfile
 import threading
+import urllib.error
+import urllib.request
 import uuid
 from pathlib import Path
 
 import numpy as np
-from flask import Flask, abort, jsonify, request, send_file, send_from_directory
+from flask import Flask, Response, abort, jsonify, request, send_file, send_from_directory
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "gait_engine"))
@@ -66,6 +71,69 @@ _busy = threading.Lock()   # one analysis at a time: the pose model is CPU-heavy
 @app.get("/")
 def index():
     return send_from_directory(Path(__file__).parent, "index.html")
+
+
+def _board_key() -> str:
+    """The board's device key: PAPA_GO_BOARD_KEY, else firmware/papa_go_cam/include/secrets.h (git-ignored)."""
+    key = os.environ.get("PAPA_GO_BOARD_KEY", "").strip()
+    if key:
+        return key
+    secrets = ROOT / "firmware" / "papa_go_cam" / "include" / "secrets.h"
+    found = re.search(r'#define\s+DEVICE_KEY\s+"([^"]+)"', secrets.read_text(encoding="utf-8")) if secrets.is_file() else None
+    return found.group(1) if found else ""
+
+
+def _board_ip():
+    """(address, None) of a LAN board from ?ip=, or (None, error response)."""
+    try:
+        ip = ipaddress.ip_address(request.args.get("ip", "").strip())
+    except ValueError:
+        return None, _error("bad_ip", "板子地址不对，例如 192.168.1.20", 400)
+    if not ip.is_private or ip.is_loopback:
+        return None, _error("bad_ip", "只能连接局域网里的板子", 400)
+    return ip, None
+
+
+@app.get("/api/board/frame")
+def api_board_frame():
+    """One live JPEG from the board's preview (ENABLE_PREVIEW), through this server."""
+    ip, error = _board_ip()
+    if error:
+        return error
+    try:
+        with urllib.request.urlopen(f"http://{ip}/jpg", timeout=4) as r:
+            return Response(r.read(), mimetype="image/jpeg", headers={"Cache-Control": "no-store"})
+    except urllib.error.HTTPError as e:
+        if e.code == 503:
+            return _error("recording", "板子正在录制", 503)
+        return _error("board_refused", f"板子没有画面（{e.code}），确认固件开了预览", 502)
+    except OSError:
+        return _error("board_unreachable", "连不上板子，检查地址和 Wi-Fi", 502)
+
+
+@app.route("/api/board/detect", methods=["GET", "POST"])
+def api_board_detect():
+    """The ESP32's detection switch, through this server (the board sends no CORS headers). LAN boards only."""
+    ip, error = _board_ip()
+    if error:
+        return error
+    key = _board_key()
+    if not key:
+        return _error("no_key", "找不到板子的设备密钥（firmware/papa_go_cam/include/secrets.h）", 400)
+    url = f"http://{ip}/detect"
+    if request.method == "POST":
+        if request.args.get("on") not in ("0", "1"):
+            return _error("bad_value", "on 必须是 0 或 1", 400)
+        url += f"?on={request.args['on']}"
+    req = urllib.request.Request(url, method=request.method, data=b"" if request.method == "POST" else None,
+                                 headers={"X-Device-Key": key})
+    try:
+        with urllib.request.urlopen(req, timeout=4) as r:
+            return jsonify(json.loads(r.read()))
+    except urllib.error.HTTPError as e:
+        return _error("board_refused", f"板子拒绝了请求（{e.code}）", 502)
+    except OSError:
+        return _error("board_unreachable", "连不上板子，检查地址和 Wi-Fi", 502)
 
 
 @app.post("/api/analyse")

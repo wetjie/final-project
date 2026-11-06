@@ -4,6 +4,7 @@ import io
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 import cv2
@@ -154,6 +155,19 @@ class WebcamTests(unittest.TestCase):
         self.assertAlmostEqual(d["device"]["fps"], 30.3, delta=0.2)
         self.assertEqual(d["result"]["origin"], "local_video")
         self.assertEqual(d["pose"]["frames"][0]["t"], 0.0)          # times start at 0
+
+    def test_board_switch_only_reaches_lan_addresses(self):
+        for ip, code in (("8.8.8.8", 400), ("127.0.0.1", 400), ("nonsense", 400)):
+            r = self.client.post(f"/api/board/detect?ip={ip}&on=1")
+            self.assertEqual(r.status_code, code)
+            self.assertEqual(r.get_json()["error"]["code"], "bad_ip")
+            self.assertEqual(self.client.get(f"/api/board/frame?ip={ip}").status_code, code)
+
+    def test_board_frame_passes_the_jpeg_through(self):
+        with mock.patch("urllib.request.urlopen") as urlopen:
+            urlopen.return_value.__enter__.return_value = io.BytesIO(b"\xff\xd8jpeg")
+            r = self.client.get("/api/board/frame?ip=192.168.1.20")
+        self.assertEqual((r.status_code, r.mimetype, r.data), (200, "image/jpeg", b"\xff\xd8jpeg"))
 
     def test_bad_body_is_rejected(self):
         r = self.client.post("/api/webcam", data=b"nope", content_type="application/octet-stream")

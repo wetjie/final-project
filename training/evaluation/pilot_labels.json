@@ -1,0 +1,15 @@
+{
+ "about": "Living-room pilot recordings of 28 Oct 2026 (backend/instance/kept_videos/viewer_2026-10-28_*, local files, never uploaded, in no baseline). Walks the owner acted on purpose, as the owner reported on 6 Nov 2026. Pilots not listed here were not reported as acted.",
+ "acted": {
+  "webcam_0f3dc72e051a": "limp",
+  "webcam_7a4e6381d356": "limp",
+  "webcam_8eea677d44c4": "limp",
+  "webcam_283b820bae6b": "limp",
+  "webcam_9578e00f7437": "limp",
+  "webcam_a73d030f5e62": "limp",
+  "webcam_bfcc3e0281a9": "limp",
+  "webcam_db4da2574699": "limp",
+  "webcam_dfc077cde4b8": "limp",
+  "webcam_ec402b3a94aa": "limp"
+ }
+}

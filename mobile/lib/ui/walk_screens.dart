@@ -1,0 +1,508 @@
+import 'package:flutter/material.dart';
+
+import 'alert_screens.dart';
+import 'home_screen.dart';
+import 'sample_data.dart';
+import 'tokens.dart';
+import 'widgets.dart';
+
+(String, Color, Color) walkTag(WalkTag t) => switch (t) {
+  WalkTag.asUsual => ('Analysed', C.greenInk, C.greenTint),
+  WalkTag.tooShort => ('Too short', C.muted, C.divider),
+  WalkTag.bigSway => ('Big sway', C.redInk, C.redTint),
+};
+
+void openWalk(BuildContext context, Walk w, {String? date}) {
+  final on = date ?? demo.todayLabel;
+  go(context, w.alert != null ? AlertDetailScreen(demo.alert(w.alert!)) : WalkDetailScreen(w, date: on));
+}
+
+class WalksScreen extends StatelessWidget {
+  const WalksScreen({super.key, this.date = ''});
+  final String date;
+
+  @override
+  Widget build(BuildContext context) {
+    final date = this.date.isEmpty ? demo.todayLabel : this.date;
+    final walks = demo.walksOn(date);
+    return SubPage(
+      title: 'Walks',
+      children: [
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            DateButton(date: date, onTap: () => showPastDays(context, replace: true)),
+            Pill('${walks.length} walks', color: const Color(0xFF44474E), bg: C.greyChip),
+          ],
+        ),
+        if (walks.isEmpty)
+          CardBox(child: Text('No walks on this day.', style: body(14, color: C.inkSoft)))
+        else
+          RowsCard(rows: [for (final w in walks) _WalkRow(w, date)]),
+      ],
+    );
+  }
+}
+
+class _WalkRow extends StatelessWidget {
+  const _WalkRow(this.w, this.date);
+  final Walk w;
+  final String date;
+
+  @override
+  Widget build(BuildContext context) {
+    final (tag, ink, tint) = walkTag(w.tag);
+    final bg = switch (w.tag) {
+      WalkTag.bigSway => C.redTint,
+      WalkTag.tooShort => C.divider,
+      _ => w.towards ? C.tealTint : C.skyTint,
+    };
+    final fg = switch (w.tag) {
+      WalkTag.bigSway => C.redInk,
+      WalkTag.tooShort => C.muted,
+      _ => w.towards ? C.teal : C.link,
+    };
+    return InkWell(
+      onTap: () => openWalk(context, w, date: date),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        child: Row(
+          children: [
+            IconBox(
+              w.towards ? Icons.south_rounded : Icons.north_rounded,
+              bg: bg,
+              color: fg,
+              size: 38,
+              round: true,
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(w.time, style: head(16)),
+                  Text(w.direction, style: body(13, color: C.muted)),
+                ],
+              ),
+            ),
+            Pill(tag, color: ink, bg: tint),
+            const Icon(Icons.chevron_right_rounded, size: 20, color: C.grey),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// The connected app reads one walk's values from the server first.
+class WalkDetailScreen extends StatelessWidget {
+  const WalkDetailScreen(this.walk, {super.key, this.date = ''});
+  final Walk walk;
+  final String date;
+
+  @override
+  Widget build(BuildContext context) {
+    if (walk.id == null || demo.loadWalk == null) return _build(context, null);
+    return FutureBuilder<Map<String, String>>(
+      future: demo.loadWalk!(walk.id!),
+      builder: (context, snap) => _build(context, snap.data ?? const {}),
+    );
+  }
+
+  Widget _build(BuildContext context, Map<String, String>? values) {
+    final (tag, ink, tint) = walkTag(walk.tag);
+    return SubPage(
+      title: '${walk.time} walk',
+      children: [
+        CardBox(
+          child: Row(
+            children: [
+              IconBox(
+                walk.towards ? Icons.south_rounded : Icons.north_rounded,
+                bg: walk.towards ? C.tealTint : C.skyTint,
+                color: walk.towards ? C.teal : C.link,
+                size: 44,
+                round: true,
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(walk.direction, style: body(15, weight: FontWeight.w600)),
+                    Text('$date, ${walk.strides} strides', style: body(13, color: C.muted)),
+                  ],
+                ),
+              ),
+              Pill(tag, color: ink, bg: tint),
+            ],
+          ),
+        ),
+        if (walk.tag == WalkTag.tooShort)
+          CardBox(child: Text('Too short to measure.', style: body(14, color: C.inkSoft)))
+        else
+          CardBox(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('This walk', style: head(17, weight: FontWeight.w700)),
+                const SizedBox(height: 10),
+                GridView(
+                  gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                    crossAxisCount: 2,
+                    mainAxisSpacing: 10,
+                    crossAxisSpacing: 10,
+                    mainAxisExtent: MediaQuery.textScalerOf(context).scale(78),
+                  ),
+                  shrinkWrap: true,
+                  physics: const NeverScrollableScrollPhysics(),
+                  padding: EdgeInsets.zero,
+                  children: [for (final m in walkMetrics) _WalkTile(m, values == null ? m.walk : values![m.name] ?? '–')],
+                ),
+              ],
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+class _WalkTile extends StatelessWidget {
+  const _WalkTile(this.m, this.value);
+  final Metric m;
+  final String value;
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      button: true,
+      label: '${m.name}: what this means',
+      child: Tap(
+        onTap: () {
+          if (value != '–') go(context, MetricScreen(m, value: value));
+        },
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+          decoration: BoxDecoration(color: C.tile, borderRadius: BorderRadius.circular(14)),
+          child: Stack(
+            children: [
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text(m.name, style: body(12, weight: FontWeight.w600, color: C.muted)),
+                  FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text.rich(
+                      TextSpan(
+                        text: '${m.prefix}$value',
+                        style: head(20),
+                        children: [if (m.unit.isNotEmpty) TextSpan(text: ' ${m.unit}', style: body(12, color: C.muted))],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              Positioned(
+                right: 0,
+                top: 0,
+                child: Container(
+                  width: 20,
+                  height: 20,
+                  alignment: Alignment.center,
+                  decoration: const BoxDecoration(color: C.lilac, shape: BoxShape.circle),
+                  child: Text('?', style: body(12, weight: FontWeight.w700, color: C.violetLink)),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class MetricScreen extends StatelessWidget {
+  const MetricScreen(this.m, {super.key, required this.value, this.flag = Flag.none});
+  final Metric m;
+  final String value;
+  final Flag flag;
+
+  @override
+  Widget build(BuildContext context) {
+    final inline = m.kind == MetricKind.estimate || m.kind == MetricKind.notAccurate;
+    final (chip, ink, tint) = switch (m.kind) {
+      _ when flag == Flag.low => ('Lower than usual', C.yellowInk, C.yellowTint),
+      _ when flag == Flag.high => ('Higher than usual', C.yellowInk, C.yellowTint),
+      MetricKind.estimate => ('Estimate', C.link, C.skyTint),
+      MetricKind.notAccurate => ('Not accurate', const Color(0xFF6B5A1E), const Color(0xFFF6EED6)),
+      MetricKind.leftRight => ('Close to even', C.greenInk, C.greenTint),
+      _ => ('Usual range', C.greenInk, C.greenTint),
+    };
+    return SubPage(
+      title: m.name,
+      children: [
+        CardBox(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Flexible(
+                    child: Text.rich(
+                      TextSpan(
+                        text: '${m.prefix}$value',
+                        style: head(34),
+                        children: [
+                          if (m.longUnit.isNotEmpty) TextSpan(text: ' ${m.longUnit}', style: body(14, color: C.muted)),
+                        ],
+                      ),
+                    ),
+                  ),
+                  Pill(chip, color: ink, bg: tint),
+                ],
+              ),
+              const SizedBox(height: 12),
+              switch (m.kind) {
+                MetricKind.band => _Band(m, flag),
+                MetricKind.stance => _Stance(double.parse(value).round()),
+                MetricKind.leftRight => _LeftRight(double.parse(value)),
+                _ => _Week(m),
+              },
+              const SizedBox(height: 12),
+              Text(
+                say(switch (flag) {
+                  Flag.low => 'Below his usual range',
+                  Flag.high => 'Above his usual range',
+                  Flag.none => m.note,
+                }),
+                style: body(13, color: C.muted),
+              ),
+            ],
+          ),
+        ),
+        if (!inline)
+          CardBox(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('Last 7 days', style: head(17, weight: FontWeight.w700)),
+                const SizedBox(height: 10),
+                _Week(m),
+              ],
+            ),
+          ),
+        CardBox(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              _Fact('What it means', say(m.meaning)),
+              const SizedBox(height: 12),
+              _Fact(say('His usual'), say(m.usual)),
+              const SizedBox(height: 12),
+              _Fact('How it is measured', say(m.how)),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _Fact extends StatelessWidget {
+  const _Fact(this.title, this.text);
+  final String title;
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(title, style: body(13, weight: FontWeight.w700)),
+        const SizedBox(height: 3),
+        Text(text, style: body(14, color: C.inkSoft)),
+      ],
+    );
+  }
+}
+
+class _Band extends StatelessWidget {
+  const _Band(this.m, this.flag);
+  final Metric m;
+  final Flag flag;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      children: [
+        LayoutBuilder(
+          builder: (context, box) {
+            final w = box.maxWidth;
+            return SizedBox(
+              height: 22,
+              child: Stack(
+                alignment: Alignment.centerLeft,
+                children: [
+                  Container(
+                    height: 12,
+                    decoration: BoxDecoration(color: const Color(0xFFE3ECEF), borderRadius: BorderRadius.circular(6)),
+                  ),
+                  Positioned(
+                    left: w * m.bandStart,
+                    width: w * m.bandWidth,
+                    height: 12,
+                    child: Container(
+                      decoration: BoxDecoration(color: const Color(0xFFA9E0D6), borderRadius: BorderRadius.circular(6)),
+                    ),
+                  ),
+                  Positioned(
+                    left: w * switch (flag) {
+                      Flag.none => m.bandStart + m.bandWidth / 2,
+                      Flag.low => m.bandStart * 0.4,
+                      Flag.high => m.bandStart + m.bandWidth + (1 - m.bandStart - m.bandWidth) * 0.6,
+                    } - 2.5,
+                    width: 5,
+                    height: 22,
+                    child: Container(
+                      decoration: BoxDecoration(color: C.violet, borderRadius: BorderRadius.circular(3)),
+                    ),
+                  ),
+                ],
+              ),
+            );
+          },
+        ),
+        const SizedBox(height: 6),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [Text(m.lowWord, style: body(12, color: C.muted)), Text(m.highWord, style: body(12, color: C.muted))],
+        ),
+      ],
+    );
+  }
+}
+
+class _Stance extends StatelessWidget {
+  const _Stance(this.down);
+  final int down;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      children: [
+        ClipRRect(
+          borderRadius: BorderRadius.circular(6),
+          child: Row(
+            children: [
+              Expanded(flex: down, child: const SizedBox(height: 12, child: ColoredBox(color: Color(0xFFA9E0D6)))),
+              Expanded(flex: 100 - down, child: const SizedBox(height: 12, child: ColoredBox(color: Color(0xFFE3ECEF)))),
+            ],
+          ),
+        ),
+        const SizedBox(height: 6),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Text('Foot down $down%', style: body(12, color: C.muted)),
+            Text('Foot in the air ${100 - down}%', style: body(12, color: C.muted)),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+class _LeftRight extends StatelessWidget {
+  const _LeftRight(this.ratio);
+  final double ratio;
+
+  @override
+  Widget build(BuildContext context) {
+    Widget side(String name, String value, double fill) => Row(
+      children: [
+        SizedBox(width: 40, child: Text(name, style: body(12, color: C.muted))),
+        Expanded(
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(6),
+            child: LinearProgressIndicator(
+              value: fill,
+              minHeight: 12,
+              backgroundColor: const Color(0xFFE3ECEF),
+              color: const Color(0xFFA9E0D6),
+            ),
+          ),
+        ),
+        const SizedBox(width: 10),
+        Text(value, style: body(12, weight: FontWeight.w600)),
+      ],
+    );
+    const left = 0.58;
+    final right = left / ratio;
+    return Column(
+      children: [
+        side('Left', '${left.toStringAsFixed(2)} s', 0.8),
+        const SizedBox(height: 8),
+        side('Right', '${right.toStringAsFixed(2)} s', 0.8 * right / left),
+      ],
+    );
+  }
+}
+
+class _Week extends StatelessWidget {
+  const _Week(this.m);
+  final Metric m;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      children: [
+        SizedBox(
+          height: 56,
+          width: double.infinity,
+          child: CustomPaint(painter: Sparkline(m.week)),
+        ),
+        const SizedBox(height: 6),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            for (final d in const ['Sat', 'Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Today'])
+              Text(d, style: body(11, color: C.muted)),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+/// y values are in the canvas's 56 px chart space, top down.
+class Sparkline extends CustomPainter {
+  const Sparkline(this.ys, {this.color = const Color(0xFF0E7C70), this.space = 56});
+  final List<double> ys;
+  final Color color;
+  final double space;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final path = Path();
+    for (var i = 0; i < ys.length; i++) {
+      final x = 6 + (size.width - 12) * i / (ys.length - 1);
+      final y = ys[i] / space * size.height;
+      i == 0 ? path.moveTo(x, y) : path.lineTo(x, y);
+    }
+    canvas.drawPath(
+      path,
+      Paint()
+        ..color = color
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 3
+        ..strokeCap = StrokeCap.round
+        ..strokeJoin = StrokeJoin.round,
+    );
+  }
+
+  @override
+  bool shouldRepaint(Sparkline old) => old.ys != ys;
+}

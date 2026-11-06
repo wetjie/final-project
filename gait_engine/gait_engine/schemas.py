@@ -15,9 +15,10 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass, field
 from enum import Enum
 
-ENGINE_SCHEMA_VERSION = "7"   # 2: QualityReport.view; 3: symmetry ratios; 4: distances may be ESTIMATED;
+ENGINE_SCHEMA_VERSION = "8"   # 2: QualityReport.view; 3: symmetry ratios; 4: distances may be ESTIMATED;
                               # 5: GaitResult.strides (per-stride records) and Measurement.interval;
-                              # 6: step_time_symmetry_ratio; 7: GaitResult.sway (front view, experimental)
+                              # 6: step_time_symmetry_ratio; 7: GaitResult.sway (front view, experimental);
+                              # 8: GaitResult.steady_strides (front view, for the day's variability)
 
 DISCLAIMER = (
     "Prototype for abnormal-gait awareness only. It does not diagnose, predict "
@@ -182,6 +183,7 @@ class GaitResult:
     schema_version: str = ENGINE_SCHEMA_VERSION
     strides: tuple[StrideRecord, ...] = ()
     sway: Sway | None = None
+    steady_strides: tuple[float, ...] = ()   # front view: durations (s) of steady strides, pooled per day
 
     def __post_init__(self):
         unknown = set(self.metrics) - set(METRIC_UNITS)

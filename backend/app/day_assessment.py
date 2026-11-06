@@ -15,7 +15,7 @@ from zoneinfo import ZoneInfo
 from flask import current_app
 from sqlalchemy.exc import IntegrityError
 
-from .daily import SIMULATED, local_date
+from .daily import SIMULATED, local_date, steady_variability
 from .extensions import db
 from .models import DayAssessment, ElderlyUser, GaitAnalysis, GaitStride, MonitoringSession, utcnow
 
@@ -41,7 +41,8 @@ def _sessions(elderly_id: str, day: date, view: str | None = None, simulated: bo
                                        MonitoringSession.captured_at >= start, MonitoringSession.captured_at < end)
     if passed:
         q = (q.join(GaitAnalysis, GaitAnalysis.session_id == MonitoringSession.id)
-             .filter(MonitoringSession.status == "done", GaitAnalysis.quality_passed.is_(True)))
+             .filter(MonitoringSession.status == "done", GaitAnalysis.quality_passed.is_(True),
+                     MonitoringSession.excluded_reason.is_(None)))
         if view is not None:
             q = q.filter(GaitAnalysis.view == view)
     if simulated is True:
@@ -75,6 +76,9 @@ def assess_day(elderly: ElderlyUser, day: date, view: str, simulated: bool) -> d
         walks.append([StrideRecord(r.side, r.start_s, r.duration_s, r.stance_pct) for r in rows])
     feats = pooled_features(walks) or {}
     strides = int(feats.get("n_strides", sum(len(w) for w in walks)))
+    steady = steady_variability([s.analysis for s in sessions]) if view == "front" else None
+    if steady is not None and feats:                       # docs/front-older-protocol.md
+        feats["stride_time_variability"] = steady["value"]
     values = {**feats, "age": None if elderly.age is None else float(elderly.age)}
     a = assess_values(values, strides, current_app.config.get("GAIT_MODEL_PATHS"), elderly.age, unit="day")
     return {"date": day.isoformat(), "view": view, "simulated": simulated, "walks": len(sessions),

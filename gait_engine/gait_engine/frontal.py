@@ -47,7 +47,7 @@ from .periodicity import stride_period
 from .pose import X, Y, PoseSequence
 from .schemas import METRIC_UNITS, Measurement, MeasurementStatus
 from .pose import FRONT_FRAME_LANDMARKS
-from .views import WalkSegment, in_frame_mask, runs, torso_lengths, turning_mask
+from .views import WalkSegment, in_frame_mask, runs, standing_mask, torso_lengths, turning_mask
 
 FRONT_NOTE = "front view: experimental event detector, not yet validated"
 FRONT_METRICS = ("cadence", "stride_time", "step_time")   # the ones published studies support (Stenum 2024)
@@ -85,7 +85,9 @@ def front_stretches(seq: PoseSequence, t: QualityThresholds, s: GaitSettings) ->
         min_torso = min(min_torso, s.front_min_torso_px)
     usable = in_frame_mask(seq, FRONT_FRAME_LANDMARKS) & ~turning_mask(seq, t) & (np.nan_to_num(torso) >= min_torso)
     if s.front_reversal_margin_s > 0:
-        usable &= ~_near_reversals(seq, torso, s.front_reversal_margin_s)
+        usable &= ~_near_reversals(seq, torso, s.front_reversal_margin_s, s.front_reversal_min_pass_s)
+    if s.front_min_still_s > 0:
+        usable &= ~standing_mask(seq, s.front_min_still_s, s.front_still_size_rate, s.front_still_sideways)
     out = []
     for a, b in runs(usable):
         if (b - a) / fps < t.front_min_segment_s:
@@ -96,22 +98,36 @@ def front_stretches(seq: PoseSequence, t: QualityThresholds, s: GaitSettings) ->
     return out
 
 
-def _near_reversals(seq: PoseSequence, torso: np.ndarray, margin_s: float) -> np.ndarray:
-    """Frames within `margin_s` of a reversal between walking towards and away from the camera
-    (a clear peak or dip of the slowly varying body size): the person is turning there, with short
-    pivoting steps that are not walking steps. The shoulder-width turn test misses turns made close
-    to the camera, where the shoulders are cut off or foreshortened (Toronto older adults)."""
+def reversal_times(seq: PoseSequence, torso: np.ndarray, min_pass_s: float) -> list[float]:
+    """Times of the reversals between walking towards and away from the camera: clear peaks or dips of
+    the slowly varying body size. Close to the camera the torso is cut off during a turn, so one turn can
+    give a peak, a dip and a peak: extrema less than `min_pass_s` apart are one turn, at their middle."""
     t = np.array([f.timestamp_ms / 1000 for f in seq.frames])
     ok = ~np.isnan(torso) & (np.nan_to_num(torso) > 0)
-    out = np.zeros(len(t), bool)
     fps = seq.source.fps
     if ok.sum() < 3 * fps:
-        return out
+        return []
     x = np.interp(t, t[ok], np.log(torso[ok]))
     b, a = butter(2, min(0.3 / (fps / 2), 0.99))
     xs = filtfilt(b, a, x)
-    for k in np.concatenate([find_peaks(xs, prominence=0.3)[0], find_peaks(-xs, prominence=0.3)[0]]):
-        out |= np.abs(t - t[k]) <= margin_s
+    found = sorted(float(t[k]) for sign in (1, -1) for k in find_peaks(sign * xs, prominence=0.3)[0])
+    groups: list[list[float]] = []
+    for time in found:
+        if groups and time - groups[-1][-1] < min_pass_s:
+            groups[-1].append(time)
+        else:
+            groups.append([time])
+    return [(g[0] + g[-1]) / 2 for g in groups]
+
+
+def _near_reversals(seq: PoseSequence, torso: np.ndarray, margin_s: float, min_pass_s: float) -> np.ndarray:
+    """Frames within `margin_s` of a reversal: the person is turning there, with short pivoting steps
+    that are not walking steps. The shoulder-width turn test misses turns made close to the camera,
+    where the shoulders are cut off or foreshortened (Toronto older adults), and some at home."""
+    t = np.array([f.timestamp_ms / 1000 for f in seq.frames])
+    out = np.zeros(len(t), bool)
+    for time in reversal_times(seq, torso, min_pass_s):
+        out |= np.abs(t - time) <= margin_s
     return out
 
 
@@ -132,7 +148,8 @@ def detect_stances(seq: PoseSequence, segments: list[WalkSegment], s: GaitSettin
         # make far and near steps look different
         scale = np.exp(filtfilt(b_size, a_size, np.log(torso[seg.start:seg.end])))
         t = times[seg.start:seg.end]
-        feet = {side: lm[:, list(idx)][:, :, [X, Y]].mean(axis=1) * [w, h] for side, idx in FOOT.items()}
+        points = {side: (idx[1],) if s.front_stance_foot == "heel" else idx for side, idx in FOOT.items()}
+        feet = {side: lm[:, list(idx)][:, :, [X, Y]].mean(axis=1) * [w, h] for side, idx in points.items()}
         for side, foot in feet.items():
             foot = np.stack([filtfilt(b, a, foot[:, c]) for c in range(2)], axis=1)
             speed = np.linalg.norm(np.gradient(foot, t, axis=0), axis=1) / scale
@@ -315,10 +332,16 @@ def measure_front(seq: PoseSequence, segments: list[WalkSegment], s: GaitSetting
         note = f"{note}; {low}"
         warnings.append(low)
     metrics.update(timing_metrics(c, s, note, FRONT_UNVALIDATED))
+    if s.front_cadence_source != "mean":
+        metrics.update(_robust_timing(metrics, [x[1] for x in c.strides], others, s))
     stride = float(np.mean([x[1] for x in c.strides]))
     metrics.update(_stance_from_durations(stances, stride, s, f"{note}; {FRONT_UNVALIDATED}"))
     metrics["step_time_symmetry_ratio"] = _step_ratio_from_onsets(stances, s, f"{note}; {FRONT_UNVALIDATED}")
-    metrics.update(front_distances(seq, used, stances, metrics["stride_time"].value, note, subject))
+    turns = None
+    if s.front_speed_split == "turns":
+        turns = reversal_times(seq, torso_lengths(seq), s.front_reversal_min_pass_s)
+    metrics.update(front_distances(seq, used, stances, metrics["stride_time"].value, note, subject,
+                                   s.front_speed_split == "sign", turns=turns))
     return GaitMeasurement(metrics, len(c.strides), warnings, events, stride_records(_with_stance(c, stances, s), s))
 
 
@@ -396,7 +419,8 @@ def _stance_from_durations(stances: list[Stance], stride_s: float, s: GaitSettin
     return out
 
 
-def front_distances(seq: PoseSequence, segs, stances, stride_s: float, note: str, subject) -> dict:
+def front_distances(seq: PoseSequence, segs, stances, stride_s: float, note: str, subject,
+                    split_reversals: bool = False, min_piece_s: float = 1.0, turns=None) -> dict:
     """Walking speed, stride length and step width ESTIMATED with a pinhole camera model.
 
     Distance to the camera Z = f * torso_m / torso_px, where f (pixels) comes from
@@ -404,6 +428,9 @@ def front_distances(seq: PoseSequence, segs, stances, stride_s: float, note: str
     each straight stretch; stride length = speed x stride time (both need the
     field of view). Step width = the sideways gap between the ankles at heel
     strikes, in metres via torso_m / torso_px (needs only the height).
+    `split_reversals`: fit each piece of at least `min_piece_s` where Z only falls or only rises
+    (docs/front-speed-protocol.md: a stretch holding a turn fits ~0 m/s); `turns`: times (s) to split
+    at instead, from `reversal_times`.
     """
     height = getattr(subject, "height_m", None)
     fov = getattr(subject, "camera_vfov_deg", None)
@@ -423,8 +450,19 @@ def front_distances(seq: PoseSequence, segs, stances, stride_s: float, note: str
         tt = np.array([seq.frames[i].timestamp_ms / 1000 for i in range(g.start, g.end)])
         size = np.exp(filtfilt(bs, as_, np.log(torso_px[g.start:g.end])))
         if f_px is not None:                       # distance to the camera, Z = f * torso_m / torso_px
-            speeds.append(abs(float(np.polyfit(tt, f_px * torso_m / size, 1)[0])))
-            weights.append(tt[-1] - tt[0])
+            z = f_px * torso_m / size
+            if split_reversals:
+                pieces = runs(np.gradient(z, tt) > 0) + runs(np.gradient(z, tt) <= 0)
+            elif turns is not None:
+                cuts = [int(np.searchsorted(tt, x)) for x in turns if tt[0] < x < tt[-1]]
+                pieces = list(zip([0, *cuts], [*cuts, len(tt)]))
+            else:
+                pieces = [(0, len(tt))]
+            split = split_reversals or turns is not None
+            for a, b in pieces:
+                if b - a >= 2 and (not split or tt[b - 1] - tt[a] >= min_piece_s):
+                    speeds.append(abs(float(np.polyfit(tt[a:b], z[a:b], 1)[0])))
+                    weights.append(tt[b - 1] - tt[a])
         for st in stances:                         # sideways metres = pixels * torso_m / torso_px (f cancels)
             if st.segment == k and not st.cut_start:
                 lm = seq.frames[st.start].landmarks
@@ -447,6 +485,17 @@ def front_distances(seq: PoseSequence, segs, stances, stride_s: float, note: str
         out["walking_speed"] = Measurement(round(speed, 3), "m/s", MeasurementStatus.ESTIMATED, dist_note)
         out["stride_length"] = Measurement(round(speed * stride_s, 3), "m", MeasurementStatus.ESTIMATED, dist_note)
     return out
+
+
+def _robust_timing(metrics: dict, strides: list[float], others: dict[str, float], s: GaitSettings) -> dict:
+    """Cadence, stride and step time from the median stride, or also from the independent estimates:
+    one false stride moves a mean, as slow walkers show (docs/front-older-protocol.md)."""
+    cadence = 120.0 / float(np.median(strides))
+    if s.front_cadence_source == "consensus":
+        cadence = float(np.median([cadence, *others.values()]))
+    return {"cadence": replace(metrics["cadence"], value=round(cadence, 3)),
+            "stride_time": replace(metrics["stride_time"], value=round(120.0 / cadence, 3)),
+            "step_time": replace(metrics["step_time"], value=round(60.0 / cadence, 3))}
 
 
 def _no_timing(metrics, n_cycles, warnings, events=None) -> GaitMeasurement:

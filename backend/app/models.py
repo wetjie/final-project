@@ -168,6 +168,9 @@ class MonitoringSession(db.Model):
     created_at = db.Column(db.DateTime, nullable=False, default=utcnow, index=True)
     finished_at = db.Column(db.DateTime)
     alerts_checked_at = db.Column(db.DateTime)                 # M8: set once the alert rules ran on this walk
+    # why this walk is left out of the day values, day results and personal baselines (e.g. an acted sway walk
+    # of a test, a duplicate recording); the walk and its analysis are kept. None = counted as usual.
+    excluded_reason = db.Column(db.String(200))
     elderly = db.relationship("ElderlyUser", back_populates="sessions")
     video = db.relationship("GaitVideo", back_populates="session", uselist=False, cascade="all, delete-orphan")
     analysis = db.relationship("GaitAnalysis", back_populates="session", uselist=False, cascade="all, delete-orphan")
@@ -178,8 +181,11 @@ class MonitoringSession(db.Model):
             "id": self.id, "elderly_id": self.elderly_id, "origin": self.origin, "status": self.status,
             "captured_at": iso(self.captured_at), "created_at": iso(self.created_at),
             "finished_at": iso(self.finished_at), "camera_vfov_deg": self.camera_vfov_deg,
+            "excluded_reason": self.excluded_reason,
             "quality_passed": None if a is None else a.quality_passed,
             "view": None if a is None else a.view,
+            "cycles_detected": None if a is None else a.cycles_detected,
+            "sway_peak": None if a is None else a.sway_peak,
             "assessment_outcome": None if a is None or a.assessment is None else a.assessment.outcome,
         }
 
@@ -229,6 +235,8 @@ class GaitAnalysis(db.Model):
     sway_peak = db.Column(db.Float)
     sway_median = db.Column(db.Float)
     sway_strides = db.Column(db.Integer)
+    # front view only: steady stride durations (s), pooled per day for variability (docs/front-older-protocol.md)
+    steady_strides = db.Column(db.JSON)
     session = db.relationship("MonitoringSession", back_populates="analysis")
     metrics = db.relationship("GaitMetric", back_populates="analysis", cascade="all, delete-orphan",
                               order_by="GaitMetric.name")
@@ -245,6 +253,7 @@ class GaitAnalysis(db.Model):
             "cycles_detected": self.cycles_detected,
             "metrics": {m.name: m.to_dict() for m in self.metrics},
             "strides": [s.to_dict() for s in self.strides],
+            "steady_strides": None if self.steady_strides is None else len(self.steady_strides),
             "sway": None if self.sway_strides is None else {
                 "peak": self.sway_peak, "median": self.sway_median, "strides": self.sway_strides,
                 "unit": "torso lengths",

@@ -60,6 +60,16 @@ def steady_strides(walk: Sequence[StrideRecord], trim_ends: bool = False,
     return good
 
 
+def steady_cv(durations: Sequence[float], mad_k: float = 3.0) -> tuple[float, int] | None:
+    """(stride-time CV in %, strides used) of a day's steady strides, after median +- k MAD (Leys et al. 2013)."""
+    d = np.asarray(durations, float)
+    if len(d) == 0:
+        return None
+    med = np.median(d)
+    d = d[np.abs(d - med) <= mad_k * 1.4826 * np.median(np.abs(d - med))]
+    return (float(d.std() / d.mean() * 100), len(d)) if len(d) else None
+
+
 def pooled_features(walks: Iterable[Sequence[StrideRecord]], trim_ends: bool = False,
                     band: float | None = None) -> dict[str, float] | None:
     """Model features (without age) from the strides of several walks; None when they cannot be computed.

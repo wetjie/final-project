@@ -124,7 +124,7 @@ def sway_baseline(session: MonitoringSession) -> dict:
          .join(MonitoringSession, GaitAnalysis.session_id == MonitoringSession.id)
          .filter(MonitoringSession.elderly_id == session.elderly_id, MonitoringSession.id != session.id,
                  MonitoringSession.status == "done", MonitoringSession.captured_at < session.captured_at,
-                 GaitAnalysis.view == "front", GaitAnalysis.quality_passed.is_(True), GaitAnalysis.sway_peak.isnot(None)))
+                 MonitoringSession.excluded_reason.is_(None), GaitAnalysis.view == "front", GaitAnalysis.quality_passed.is_(True), GaitAnalysis.sway_peak.isnot(None)))
     q = q.filter(MonitoringSession.origin == SIMULATED) if simulated else q.filter(MonitoringSession.origin != SIMULATED)
     values = [v for (v,) in q.order_by(MonitoringSession.captured_at.desc()).limit(SWAY_BASELINE_WALKS[1]).all()]
     return sway_limit(a.sway_peak, values)

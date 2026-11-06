@@ -2,7 +2,16 @@
 // the installed camera yet); change them here, not in main.cpp.
 #pragma once
 
-#define FIRMWARE_VERSION      "0.8.3"
+#define FIRMWARE_VERSION      "0.9.1"
+
+// ---- On/off switch ----
+// The board starts with detection OFF, so plugging it in records nothing. The BOOT button turns
+// detection on and off, as does the gait viewer's switch (POST /detect with X-Device-Key).
+// Preview and heartbeat keep running while it is off.
+#define SWITCH_PIN            0        // BOOT button, LOW when pressed; not used by the camera
+#define CAMERA_WAKE_MS        300      // after standby, before the first frame is used
+#define SWITCH_DEBOUNCE_MS    50
+#define ARM_DELAY_MS          10000    // after switching on: time to leave, or the press itself is recorded
 
 // ---- PIR (HC-SR501) ----
 #define PIR_PIN               1        // as in the owner's original wiring
@@ -14,13 +23,21 @@
 #define PIR_IGNORE_AFTER_TX_MS 3000
 
 // ---- Recording ----
-// The PIR starts a recording; the camera then keeps it going while something moves in the picture
-// (in a corridor that is the walker) or the PIR is HIGH, and stops a while after both are quiet.
+// The PIR starts a recording; the camera alone then keeps it going while the picture differs from
+// the empty room (taken from still idle frames), and stops a while after nobody is seen. Until the
+// first empty-room picture exists, movement in the picture keeps it going instead.
 // Recording into PSRAM first and uploading afterwards keeps the frame rate steady: on the owner's
 // board VGA frames were ~9 KB at ~11 fps (22 Oct 2026), so 6 MB holds about 45-60 s.
 #define RECORD_MAX_MS         45000    // longest recording
 #define RECORD_MIN_MS         4000     // always record this long (the HC-SR501 pulse can be ~1 s)
-#define STILL_STOP_MS         3000     // stop when there was no motion AND the PIR was LOW this long
+#define STILL_STOP_MS         3000     // stop when nobody was seen in the picture this long
+#define PRESENCE_MIN_PERMILLE 8        // someone in view: more than this per mille differs from the empty room.
+                                       //   Living room, 2 Nov 2026: empty 0 for 30 s (auto-exposure changing),
+                                       //   a person 68-165, the owner walking away 2+ m from the camera 12-23
+#define STILL_PERMILLE        1        // ...but stop as well when no check changed more than this for
+#define NO_MOVEMENT_STOP_MS   8000     //   this long: something that changed after the empty-room picture kept a
+                                       //   recording going to buffer_full (2 Nov 2026). A still room changes 0;
+                                       //   the owner standing at the far end of the room also 0, for up to 3.2 s.
 #define MOTION_CHECK_MS       200      // motion test ~5 times a second on an 80x60 decode of the frame
 #define MOTION_PIXEL_DELTA    30       // luma change (0-255) a pixel needs to count as changed. 0.8.0 used 18:
                                        //   on the owner's board 37-50 per mille changed with nobody moving
@@ -47,8 +64,8 @@
 // ---- Status light (so you can see when it records) ----
 // ESP32-S3-CAM boards (Freenove pin map) usually have an RGB LED on GPIO 48 and
 // some a plain LED on GPIO 2; neither pin is used by the camera. -1 = not fitted.
-// Colours: red = recording, blue = uploading, green flash = uploaded,
-// 3 white flashes at boot (to check the LED works).
+// Colours: red = recording, blue = uploading, green flash = uploaded, cyan = detection on
+// (blinking during ARM_DELAY_MS), off = detection off, 3 white flashes at boot (to check the LED works).
 #define STATUS_RGB_PIN        48
 #define STATUS_LED_PIN        2
 #define STATUS_BRIGHTNESS     40       // 0-255, the RGB LED is very bright
@@ -65,6 +82,8 @@
 // 1 = preview at http://<board-ip>/ for aiming the camera: a page that fetches one snapshot
 // (/jpg) twice a second. 0.8.3 replaced the original MJPEG stream: a browser that left without
 // closing the stream kept the board "watched" and blocked every recording.
+// The gait viewer uses the live stream at http://<board-ip>:81/stream; it stops for any recording.
+#define STREAM_MAX_MS         600000   // one stream lasts at most 10 min; the viewer reconnects
 #ifndef ENABLE_PREVIEW
 #define ENABLE_PREVIEW        0
 #endif

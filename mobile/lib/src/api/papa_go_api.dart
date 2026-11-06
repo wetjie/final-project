@@ -127,6 +127,9 @@ class PapaGoApi {
     return Device.fromJson(r.data as Json);
   }
 
+  Future<void> updateDevice(String elderlyId, String deviceId, {required double vfovDeg}) =>
+      client.patch('/elderly/$elderlyId/devices/$deviceId', {'camera_vfov_deg': vfovDeg});
+
   Future<void> deleteDevice(String elderlyId, String deviceId) =>
       client.delete('/elderly/$elderlyId/devices/$deviceId');
 

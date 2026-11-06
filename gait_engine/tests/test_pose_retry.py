@@ -52,6 +52,7 @@ def estimator(video, image, **settings):
     est = PoseEstimator.__new__(PoseEstimator)
     est.settings = PoseSettings(**settings)
     est._mp, est.model_name, est._landmarker, est._retry = mp, "fake", video, image
+    est._detector = est._tiles = None      # tile / detector retries (docs/placement-protocol.md) are off here
     return est
 
 

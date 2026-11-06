@@ -59,10 +59,44 @@ class SwayTests(unittest.TestCase):
         from gait_engine.pipeline import front_sway
         seq = with_sway(front_walk_sequence(duration_s=6.0), 0.2)
         m = measure_for_view(seq, "front", CFG)
-        sw = front_sway(seq, "front", CFG, m.strides)
+        all_strides = replace(CFG, gait=replace(CFG.gait, front_sway_skip_end_strides=0))   # a short simulated walk
+        sw = front_sway(seq, "front", all_strides, m.strides)
         self.assertGreaterEqual(sw.strides, 4)
         self.assertAlmostEqual(sw.peak, 0.4, delta=0.1)
         self.assertIsNone(front_sway(seq, "side", CFG, m.strides))
+
+    def test_recording_ends_and_turns_leave_sway(self):
+        from types import SimpleNamespace as S
+        from unittest import mock
+
+        from gait_engine.stability import sway_ranges
+        seq = S(frames=[S(timestamp_ms=i * 100) for i in range(100)])
+        seg = S(start=0, end=100)
+        strides = [S(start_s=float(a), duration_s=1.0) for a in (0, 2, 4, 6, 8)]
+        signal = np.arange(100) / 10.0
+        with mock.patch("gait_engine.stability.hip_sway_signal", return_value=signal):
+            self.assertEqual(len(sway_ranges(seq, [seg], strides)), 5)
+            self.assertEqual(len(sway_ranges(seq, [seg], strides, skip_end_strides=1)), 3)
+            self.assertEqual(len(sway_ranges(seq, [seg], strides, turns=[4.5])), 4)
+            self.assertEqual(len(sway_ranges(seq, [seg], strides, turns=[4.5], turn_margin_s=1.5)), 2)
+            self.assertEqual(len(sway_ranges(seq, [seg], strides, turns=[4.5], turn_margin_s=1.5, skip_end_strides=1)), 0)
+
+
+class SteadyVariabilityTests(unittest.TestCase):
+    def test_front_variability_is_per_day_and_timing_stays(self):
+        seq = front_walk_sequence(duration_s=6.0)
+        off = replace(CFG, gait=replace(CFG.gait, front_cv_turn_margin_s=0.0))
+        a, b = measure_for_view(seq, "front", CFG), measure_for_view(seq, "front", off)
+        self.assertEqual(a.metrics["cadence"].value, b.metrics["cadence"].value)
+        self.assertEqual(len(a.strides), len(b.strides))
+        self.assertIsNone(a.metrics["stride_time_variability"].value)
+        self.assertIn("per day", a.metrics["stride_time_variability"].note)
+
+    def test_steady_cv_drops_outliers(self):
+        from gait_engine.pooled import steady_cv
+        cv, n = steady_cv([1.0, 1.02, 0.98, 1.01, 0.99, 3.0])
+        self.assertEqual(n, 5)
+        self.assertLess(cv, 2.0)
 
 
 def standing_then(fall: str | None, fps=30.0, seconds=4.0, at=2.0):

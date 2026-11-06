@@ -121,6 +121,17 @@
         <button id="deviceLatest" type="button">看最新一次录像</button>
         <label class="inline"><input id="deviceAuto" type="checkbox"> 自动显示新录像（每 5 秒检查）</label>
         <span id="deviceInfo"></span>
+        <div style="margin-top:6px">
+          板子地址 <input id="boardIp" placeholder="例如 192.168.1.20" style="width:12em">
+          <button id="boardOn" type="button">开启检测</button>
+          <button id="boardOff" type="button">关闭检测</button>
+          <button id="boardLive" type="button">看实时画面</button>
+          <span id="boardInfo">未连接</span>
+          <div id="boardView" style="display:none;margin-top:6px">
+            <img id="boardFrame" alt="板子实时画面" style="display:block;max-width:100%;max-height:420px;background:#000">
+            <div id="boardFrameInfo" style="margin-top:4px"></div>
+          </div>
+        </div>
       </div>
       <div id="status" class="status"></div>
     </form>
@@ -314,6 +325,56 @@ async function loadDevice(onlyNew) {
   }
 }
 $("deviceLatest").addEventListener("click", () => loadDevice(false));
+
+// ---------- ESP32 detection switch ----------
+const boardIp = $("boardIp");
+try { boardIp.value = localStorage.getItem("boardIp") || ""; } catch { /* no storage: the field starts empty */ }
+function showBoard(d) {
+  $("boardInfo").textContent = d.on ? (d.recording ? "检测中，正在录制" : "检测已开启（10 秒后开始）") : "检测已关闭";
+}
+async function board(on) {
+  const ip = boardIp.value.trim();
+  if (!ip) { $("boardInfo").textContent = "请先填板子地址"; return; }
+  try { localStorage.setItem("boardIp", ip); } catch { /* stays for this page only */ }
+  $("boardInfo").textContent = "连接中…";
+  const url = `/api/board/detect?ip=${encodeURIComponent(ip)}` + (on === undefined ? "" : `&on=${on ? 1 : 0}`);
+  try {
+    const r = await fetch(url, { method: on === undefined ? "GET" : "POST" });
+    const d = await r.json();
+    if (r.ok) showBoard(d); else $("boardInfo").textContent = d.error?.message || "失败";
+  } catch { $("boardInfo").textContent = "连不上查看器"; }
+}
+let boardLive = false;
+let boardWasRecording = false;
+function boardStream() {        // the browser reads the board directly: the stream is not sent through this server
+  $("boardFrame").src = `http://${boardIp.value.trim()}:81/stream?t=${Date.now()}`;
+  $("boardFrameInfo").textContent = "实时画面";
+}
+async function boardWatch() {   // a recording ends the stream; it starts again afterwards
+  if (!boardLive) return;
+  try {
+    const r = await fetch(`/api/board/detect?ip=${encodeURIComponent(boardIp.value.trim())}`);
+    const d = await r.json();
+    if (r.ok) {
+      showBoard(d);
+      if (d.recording) $("boardFrameInfo").textContent = "板子正在录制，画面暂停";
+      else if (boardWasRecording) boardStream();
+      boardWasRecording = d.recording;
+    }
+  } catch { /* the next check tries again */ }
+  setTimeout(boardWatch, 2000);
+}
+$("boardLive").addEventListener("click", () => {
+  if (!boardLive && !boardIp.value.trim()) { $("boardInfo").textContent = "请先填板子地址"; return; }
+  boardLive = !boardLive;
+  $("boardLive").textContent = boardLive ? "停止实时画面" : "看实时画面";
+  $("boardView").style.display = boardLive ? "block" : "none";
+  if (boardLive) { boardStream(); boardWatch(); } else $("boardFrame").removeAttribute("src");
+});
+$("boardOn").addEventListener("click", () => board(true));
+$("boardOff").addEventListener("click", () => board(false));
+boardIp.addEventListener("change", () => board());
+if (boardIp.value) board();
 setInterval(() => { if ($("deviceAuto").checked) loadDevice(true); }, 5000);
 
 // ---------- computer camera ----------

@@ -8,7 +8,8 @@ Walks of one LOCAL day (LOCAL_TIMEZONE) are pooled:
   values. CV is `reliable` from 20 strides (Kroneberg et al. 2019); a symmetry
   ratio needs 2 strides per side and is `reliable` from 10 strides. A pooled CV
   also contains the differences between walks (e.g. walking speed), so it can
-  be higher than the CV within one long walk.
+  be higher than the CV within one long walk. Front view from engine schema 8:
+  CV from the day's steady strides only, at least 15 (docs/front-older-protocol.md).
 """
 from __future__ import annotations
 
@@ -28,6 +29,7 @@ POINT_ONLY = ("swing_time_symmetry_ratio", "stance_time_symmetry_ratio", "step_t
 MIN_RELIABLE_CYCLES = 10
 MIN_RELIABLE_CV_STRIDES = 20      # Kroneberg et al. 2019; Commandeur et al. 2024
 MIN_CV_STRIDES = 4                # gait_engine GaitSettings.min_cycles_variability_any (owner's decision)
+MIN_STEADY_CV_STRIDES = 15        # Kroneberg et al. 2019; below it a front-view day has no variability value
 MIN_SYMMETRY_PER_SIDE = 2         # gait_engine GaitSettings.min_cycles_per_side_for_symmetry
 SIMULATED = "simulated"
 
@@ -40,7 +42,8 @@ def local_date(dt: datetime) -> date:
 
 def _filters(q, elderly_id, since, until, view, simulated):
     q = q.filter(MonitoringSession.elderly_id == elderly_id, MonitoringSession.status == "done",
-                 MonitoringSession.captured_at >= since, GaitAnalysis.quality_passed.is_(True))
+                 MonitoringSession.captured_at >= since, GaitAnalysis.quality_passed.is_(True),
+                 MonitoringSession.excluded_reason.is_(None))
     if until is not None:
         q = q.filter(MonitoringSession.captured_at < until)
     if view is not None:
@@ -83,14 +86,31 @@ def daily_values(elderly_id, metric, since, *, until=None, view=None, simulated=
     return _pooled_from_strides(elderly_id, metric, since, until, view, simulated)
 
 
+def steady_variability(analyses) -> dict | None:
+    """Stride-time CV of a day's front-view walks from their steady strides; None when they predate engine
+    schema 8. {"value": None} when fewer than MIN_STEADY_CV_STRIDES remain."""
+    stored = [a.steady_strides for a in analyses if a.steady_strides is not None]
+    if not stored:
+        return None
+    from .analysis import load_engine
+    load_engine()
+    from gait_engine.pooled import steady_cv
+    cv = steady_cv([d for walk in stored for d in walk])
+    if cv is None or cv[1] < MIN_STEADY_CV_STRIDES:
+        return {"value": None, "strides": 0 if cv is None else cv[1]}
+    return {"value": round(cv[0], 3), "strides": cv[1]}
+
+
 def _pooled_from_strides(elderly_id, metric, since, until, view, simulated) -> list[dict]:
-    q = (db.session.query(MonitoringSession, GaitStride)
+    q = (db.session.query(MonitoringSession, GaitStride, GaitAnalysis)
          .join(GaitAnalysis, GaitAnalysis.session_id == MonitoringSession.id)
          .join(GaitStride, GaitStride.analysis_id == GaitAnalysis.id))
     rows = _filters(q, elderly_id, since, until, view, simulated).order_by(MonitoringSession.captured_at).all()
     by_day = defaultdict(list)
-    for s, st in rows:
+    analyses = defaultdict(dict)
+    for s, st, a in rows:
         by_day[local_date(s.captured_at)].append((s.id, st))
+        analyses[local_date(s.captured_at)][a.id] = a
     out = []
     for day in sorted(by_day):
         strides = [st for _, st in by_day[day]]
@@ -98,7 +118,12 @@ def _pooled_from_strides(elderly_id, metric, since, until, view, simulated) -> l
         value, reliable = None, False
         if metric == "stride_time_variability":
             d = [st.duration_s for st in strides]
-            if len(d) >= MIN_CV_STRIDES:
+            front = [a for a in analyses[day].values() if a.view == "front"]
+            steady = steady_variability(front) if len(front) == len(analyses[day]) else None
+            if steady is not None:
+                value = steady["value"]
+                reliable = value is not None and steady["strides"] >= MIN_RELIABLE_CV_STRIDES
+            elif len(d) >= MIN_CV_STRIDES:
                 mean = sum(d) / len(d)
                 sd = (sum((x - mean) ** 2 for x in d) / len(d)) ** 0.5       # population SD, as the engine
                 value, reliable = round(sd / mean * 100, 3), len(d) >= MIN_RELIABLE_CV_STRIDES

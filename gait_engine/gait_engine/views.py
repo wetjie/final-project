@@ -17,7 +17,7 @@ into pieces.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 import numpy as np
 from scipy.signal import butter, filtfilt
@@ -119,11 +119,33 @@ def turning_mask(seq: PoseSequence, t: QualityThresholds) -> np.ndarray:
     return out
 
 
+def standing_mask(seq: PoseSequence, min_still_s: float, size_rate: float, sideways: float) -> np.ndarray:
+    """Frames in a stretch of at least `min_still_s` where the body neither changes size nor moves sideways."""
+    out = np.zeros(len(seq.frames), bool)
+    fps = seq.source.fps
+    w, h = seq.source.width or 1, seq.source.height or 1
+    torso = torso_lengths(seq)
+    ok = ~np.isnan(torso) & (np.nan_to_num(torso) > 0)
+    b, a = butter(2, min(1.0 / ((fps or 1.0) / 2), 0.99))
+    if not fps or ok.sum() <= 3 * max(len(a), len(b)):
+        return out
+    t = np.array([f.timestamp_ms / 1000 for f in seq.frames])
+    hip = np.array([(f.landmarks[[23, 24], X].mean() * w if f.landmarks is not None else np.nan) for f in seq.frames])
+    size = filtfilt(b, a, np.interp(t, t[ok], np.log(torso[ok])))
+    across = filtfilt(b, a, np.interp(t, t[ok], hip[ok] / torso[ok]))
+    still = (np.abs(np.gradient(size, t)) < size_rate) & (np.abs(np.gradient(across, t)) < sideways)
+    for s, e in runs(still):
+        if (e - s) / fps >= min_still_s:
+            out[s:e] = True
+    return out
+
+
 def front_segments(seq: PoseSequence, t: QualityThresholds) -> list[WalkSegment]:
     fps = seq.source.fps
     if not fps:
         return []
-    usable = in_frame_mask(seq) & ~turning_mask(seq, t)        # view decision: whole body; measurement relaxes this
+    body = FRAME_CHECK_LANDMARKS if t.front_view_needs_head else FRONT_FRAME_LANDMARKS
+    usable = in_frame_mask(seq, body) & ~turning_mask(seq, t)  # view decision: whole body; measurement relaxes this
     torso = torso_lengths(seq)
     usable &= np.nan_to_num(torso) > 0
     log_torso = np.log(np.where(usable, torso, 1.0))
@@ -148,6 +170,49 @@ def front_segments(seq: PoseSequence, t: QualityThresholds) -> list[WalkSegment]
     return segments
 
 
+def side_stretches(seq: PoseSequence, t: QualityThresholds, min_speed_bh: float = 0.25) -> list[tuple[int, int]]:
+    """[start, end) frame ranges walked ACROSS the picture inside a recording (docs/livingroom-freewalk-protocol.md,
+    change 1): whole body in view, hips side-on (hip width / femur within the side view's deviation limit), hip
+    moving sideways at >= `min_speed_bh` body heights/s (1 Hz low-pass), travelling >= the side view's minimum."""
+    fps = seq.source.fps
+    if not fps:
+        return []
+    w, h = seq.source.width or 1, seq.source.height or 1
+    n = len(seq.frames)
+    hip_x, body_h, ratio = np.full(n, np.nan), np.full(n, np.nan), np.full(n, np.nan)
+    inframe = in_frame_mask(seq)
+    for i, f in enumerate(seq.frames):
+        if f.landmarks is None or not inframe[i]:
+            continue
+        px = f.landmarks[:, [X, Y]] * [w, h]
+        hip_x[i] = px[[23, 24], 0].mean()
+        body_h[i] = max(px[[27, 28], 1].max() - px[0, 1], 1.0)
+        femur = (np.linalg.norm(px[23] - px[25]) + np.linalg.norm(px[24] - px[26])) / 2
+        ratio[i] = np.linalg.norm(px[23] - px[24]) / femur if femur > 0 else np.nan
+    ok = ~np.isnan(hip_x)
+    if ok.sum() <= 12:
+        return []
+    tt = np.array([f.timestamp_ms / 1000 for f in seq.frames])
+    b, a = butter(2, min(1.0 / (fps / 2), 0.99))
+    out = []
+    for s, e in runs(ok):
+        if e - s <= 3 * max(len(a), len(b)):
+            continue
+        hx = filtfilt(b, a, hip_x[s:e])
+        bh = float(np.median(body_h[s:e]))
+        vx = np.gradient(hx, tt[s:e]) / bh
+        side_on = np.nan_to_num(ratio[s:e], nan=9.0) <= np.sin(np.radians(t.max_side_view_deviation_deg))
+        sign = np.sign(vx)
+        moving = (np.abs(vx) >= min_speed_bh) & side_on
+        for s2, e2 in runs(moving):
+            # one direction only (a reversal ends a stretch)
+            for s3, e3 in runs(sign[s2:e2] > 0) + runs(sign[s2:e2] < 0):
+                a3, e3_ = s + s2 + s3, s + s2 + e3
+                if abs(hx[e3_ - 1 - s] - hx[a3 - s]) / bh >= t.min_walk_travel_body_heights:
+                    out.append((a3, e3_))
+    return sorted(out)
+
+
 def assess_view(seq: PoseSequence, stacked: np.ndarray, t: QualityThresholds) -> ViewAssessment:
     deviation, travel = side_view_measures(seq, stacked)
     segments = front_segments(seq, t)
@@ -159,6 +224,9 @@ def assess_view(seq: PoseSequence, stacked: np.ndarray, t: QualityThresholds) ->
         view = FRONT
     else:
         view = None
+    if view is None and t.front_view_head_fallback and t.front_view_needs_head:
+        # close to the camera the head leaves the picture first (docs/placement-protocol.md)
+        return assess_view(seq, stacked, replace(t, front_view_needs_head=False))
     return ViewAssessment(view, deviation, travel, front_s, segments if view == FRONT else [])
 
 

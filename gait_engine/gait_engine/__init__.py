@@ -23,7 +23,12 @@ from .schemas import (  # noqa: F401
     SubjectInfo,
 )
 
-__version__ = "0.3.1"   # 0.3.1: front-view pixel floor for far frames (docs/front-coverage-protocol.md)
+__version__ = "0.3.10"  # 0.3.7: front view decision falls back to no head (docs/placement-protocol.md);
+                        # front speed split at turns (docs/front-speed-protocol.md)
+                        # 0.3.8: side speed = stride length / stride time (docs/side-distance-protocol.md)
+                        # 0.3.9: side step = largest ankle gap near each strike (same doc)
+                        # 0.3.10: front cadence not confirmed -> keep the stretches confirmed alone
+                        #         (docs/placement-protocol.md, twelfth change)
 
 
 def check_recording(*args, **kwargs):

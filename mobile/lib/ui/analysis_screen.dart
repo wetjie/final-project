@@ -1,0 +1,341 @@
+import 'package:flutter/material.dart';
+
+import 'home_screen.dart';
+import 'sample_data.dart';
+import 'tokens.dart';
+import 'walk_screens.dart';
+import 'widgets.dart';
+
+class AnalysisScreen extends StatefulWidget {
+  const AnalysisScreen({super.key});
+
+  @override
+  State<AnalysisScreen> createState() => _AnalysisScreenState();
+}
+
+class _AnalysisScreenState extends State<AnalysisScreen> {
+  String _name = sampleCadence.name;
+  int _range = 0;
+
+  @override
+  Widget build(BuildContext context) {
+    return AppPage(
+      children: [
+        Text('Analysis', style: head(26, color: C.violet)),
+        _trend(),
+        _month(),
+        _recent(),
+      ],
+    );
+  }
+
+  Widget _trend() {
+    // read each time: the values arrive after this page is built
+    final m = trendMetrics.firstWhere((x) => x.name == _name, orElse: () => cadence);
+    // the sample build uses a different cut of the same placeholder line per range
+    final points =
+        m.ranges?[_range].$1 ??
+        (_range == 0 ? m.week : [...m.week, ...m.week.reversed].sublist(0, _range == 1 ? 10 : 12));
+    final average = m.ranges?[_range].$2 ?? m.average;
+    return CardBox(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text('Trend', style: head(17, weight: FontWeight.w700)),
+              Tap(
+                onTap: _pick,
+                child: Container(
+                  height: 32,
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  decoration: BoxDecoration(gradient: navGradient, borderRadius: BorderRadius.circular(999)),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text('${m.prefix}${m.name}', style: body(13, weight: FontWeight.w600, color: C.violetText)),
+                      const SizedBox(width: 4),
+                      const Icon(Icons.keyboard_arrow_down_rounded, size: 16, color: C.violetText),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Container(
+            height: 38,
+            padding: const EdgeInsets.all(3),
+            decoration: BoxDecoration(color: const Color(0xFFEEEAF9), borderRadius: BorderRadius.circular(12)),
+            child: Stack(
+              children: [
+                // the white pill slides between the three choices
+                AnimatedAlign(
+                  alignment: Alignment(-1.0 + _range, 0),
+                  duration: const Duration(milliseconds: 240),
+                  curve: Curves.easeOutCubic,
+                  child: FractionallySizedBox(
+                    widthFactor: 1 / 3,
+                    heightFactor: 1,
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(9)),
+                    ),
+                  ),
+                ),
+                Row(
+                  children: [
+                    for (final (i, r) in const ['Week', 'Month', 'Year'].indexed)
+                      Expanded(
+                        child: GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onTap: () => setState(() => _range = i),
+                          child: Center(
+                            child: Text(
+                              r,
+                              style: body(
+                                13,
+                                weight: i == _range ? FontWeight.w700 : FontWeight.w500,
+                                color: i == _range ? C.violetText : C.muted,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              Expanded(
+                child: Text.rich(
+                  TextSpan(
+                    text: '${m.prefix}$average ',
+                    style: head(28),
+                    children: [
+                      TextSpan(
+                        text: '${m.pickerUnit.split(',').first}, average',
+                        style: body(13, color: C.muted),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              if (m.kind != MetricKind.notAccurate)
+                Pill(
+                  m.usual.startsWith('Still') ? 'Still learning' : 'Usual range',
+                  color: C.greenInk,
+                  bg: C.greenTint,
+                )
+              else
+                const Pill('Not accurate', color: Color(0xFF6B5A1E), bg: Color(0xFFF6EED6)),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Tap(
+            onTap: () {
+              if (m.today != '–') go(context, MetricScreen(m, value: m.today));
+            },
+            child: SizedBox(
+              height: 120,
+              width: double.infinity,
+              child: AnimatedSwitcher(
+                duration: const Duration(milliseconds: 280),
+                child: CustomPaint(
+                  key: ValueKey('${m.name} $_range'),
+                  size: Size.infinite,
+                  painter: Sparkline(points, color: const Color(0xFF8E7BE6)),
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(height: 6),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              for (final t in const [
+                ['Sat', 'Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Today'],
+                ['4 wk ago', '3 wk', '2 wk', 'This wk'],
+                ['Jan', 'Apr', 'Jul', 'Oct'],
+              ][_range])
+                Text(t, style: body(11, color: C.muted)),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _pick() {
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: Colors.white,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(18))),
+      builder: (context) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.all(8),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              for (final m in trendMetrics)
+                InkWell(
+                  borderRadius: BorderRadius.circular(10),
+                  onTap: () {
+                    setState(() => _name = m.name);
+                    Navigator.pop(context);
+                  },
+                  child: Container(
+                    height: 42,
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                    decoration: BoxDecoration(
+                      color: m.name == _name ? const Color(0xFFF0ECFC) : null,
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            '${m.prefix}${m.name}',
+                            style: body(14, weight: m.name == _name ? FontWeight.w700 : FontWeight.w500),
+                          ),
+                        ),
+                        Text(m.pickerUnit, style: body(12, color: C.muted)),
+                      ],
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _month() {
+    return CardBox(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text('Last 30 days', style: head(17, weight: FontWeight.w700)),
+          const SizedBox(height: 10),
+          Semantics(
+            image: true,
+            label: say('23 days nothing flagged, 2 days to look at, 1 day to check on him, 4 days too few walks'),
+            child: const SizedBox(
+              height: 14,
+              child: Row(
+                children: [
+                  Expanded(flex: 23, child: _Seg(C.green, left: true)),
+                  SizedBox(width: 3),
+                  Expanded(flex: 2, child: _Seg(C.yellow)),
+                  SizedBox(width: 3),
+                  Expanded(flex: 1, child: _Seg(C.red)),
+                  SizedBox(width: 3),
+                  Expanded(flex: 4, child: _Seg(C.grey, right: true)),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 12,
+            runSpacing: 4,
+            children: [
+              _key(C.green, '23', 'nothing flagged'),
+              _key(C.yellow, '2', 'take a look'),
+              _key(C.red, '1', say('check on him')),
+              _key(C.grey, '4', 'too few'),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _key(Color c, String n, String text) => Row(
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      Container(width: 9, height: 9, decoration: BoxDecoration(color: c, shape: BoxShape.circle)),
+      const SizedBox(width: 5),
+      Text.rich(
+        TextSpan(
+          text: n,
+          style: body(12, weight: FontWeight.w700),
+          children: [TextSpan(text: ' $text', style: body(12, color: C.muted))],
+        ),
+      ),
+    ],
+  );
+
+  Widget _recent() {
+    return CardBox(
+      padding: const EdgeInsets.fromLTRB(4, 14, 4, 6),
+      child: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 0, 12, 6),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Text('Recent days', style: head(17, weight: FontWeight.w700)),
+                ChipBtn('See all', onTap: () => go(context, const _AllDays())),
+              ],
+            ),
+          ),
+          for (final d in demo.days.skip(1).take(4))
+            DayTile(d, summary: say(d.summary), onTap: () => go(context, WalksScreen(date: d.date))),
+        ],
+      ),
+    );
+  }
+}
+
+class _Seg extends StatelessWidget {
+  const _Seg(this.color, {this.left = false, this.right = false});
+  final Color color;
+  final bool left;
+  final bool right;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      decoration: BoxDecoration(
+        color: color,
+        borderRadius: BorderRadius.horizontal(
+          left: Radius.circular(left ? 7 : 2),
+          right: Radius.circular(right ? 7 : 2),
+        ),
+      ),
+    );
+  }
+}
+
+class _AllDays extends StatelessWidget {
+  const _AllDays();
+
+  @override
+  Widget build(BuildContext context) {
+    return SubPage(
+      title: 'Days',
+      children: [
+        CardBox(
+          padding: const EdgeInsets.all(4),
+          child: Column(
+            children: [
+              for (final d in demo.days)
+                DayTile(
+                  d,
+                  summary: say(d.summary),
+                  onTap: () => go(context, WalksScreen(date: d.date.replaceFirst('Today, ', ''))),
+                ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}

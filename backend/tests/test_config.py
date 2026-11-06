@@ -44,6 +44,8 @@ def test_demo_mode_off_by_default_in_production(tmp_path, monkeypatch):
 
 
 def test_model_flag_alerts_ignores_case(tmp_path, monkeypatch):
+    monkeypatch.delenv("MODEL_FLAG_ALERTS", raising=False)
+    assert load_config(tmp_path, {"APP_ENV": "test"})["MODEL_FLAG_ALERTS"] == "off"
     monkeypatch.setenv("MODEL_FLAG_ALERTS", "Off")
     assert load_config(tmp_path, {"APP_ENV": "test"})["MODEL_FLAG_ALERTS"] == "off"
     monkeypatch.setenv("MODEL_FLAG_ALERTS", "sometimes")

@@ -81,7 +81,8 @@ def analyse_detailed(open_source, origin: DataOrigin, config: EngineConfig | Non
     from .uncertainty import add_intervals
     m.metrics = add_intervals(m.metrics, m.strides)
     result = GaitResult(origin, check.quality, m.metrics, m.cycles_detected, versions, tuple(m.warnings),
-                        strides=tuple(m.strides), sway=front_sway(check.pose, view, config, m.strides, segments))
+                        strides=tuple(m.strides), sway=front_sway(check.pose, view, config, m.strides, segments),
+                        steady_strides=tuple(m.steady))
     return AnalysisDetail(result, check, m)
 
 
@@ -97,14 +98,17 @@ def front_sway(seq: PoseSequence, view: str | None, config: EngineConfig, stride
     """Sideways sway of a front-view walk (experimental, docs/sway-alert-protocol.md); None for other views.
     `segments`: the walk's front stretches if already computed."""
     from .schemas import Sway
+    from .frontal import reversal_times
     from .stability import peak_sway, sway_ranges
-    from .views import FRONT
+    from .views import FRONT, torso_lengths
 
     if view != FRONT:
         return None
     if segments is None:
         segments = _front_segments(seq, view, config)
-    ranges = sway_ranges(seq, segments, strides)
+    margin = config.gait.front_sway_turn_margin_s
+    turns = reversal_times(seq, torso_lengths(seq), config.gait.front_reversal_min_pass_s) if margin > 0 else ()
+    ranges = sway_ranges(seq, segments, strides, turns, margin, config.gait.front_sway_skip_end_strides)
     return Sway(peak_sway(ranges), float(np.median(ranges)) if len(ranges) >= 2 else None, len(ranges))
 
 
@@ -134,6 +138,22 @@ def _measure(seq: PoseSequence, view: str | None, config: EngineConfig, subject,
                 fallback.warnings.append("measured without the farther frames (front_min_torso_px): with them "
                                          "the cadence was not confirmed")
                 m, segments = fallback, strict_segments
+        if not m.strides and config.gait.front_per_stretch_check and len(segments) > 1:
+            # one stretch with doubtful strikes should not withhold the others (docs/placement-protocol.md)
+            kept = [g for g in segments if measure_front(seq, [g], config.gait, subject).strides]
+            if 0 < len(kept) < len(segments):
+                alone = measure_front(seq, kept, config.gait, subject)
+                if alone.strides:
+                    alone.warnings.append(f"measured on {len(kept)} of {len(segments)} walking stretches: with all "
+                                          "of them the cadence was not confirmed")
+                    m, segments = alone, kept
+        if config.gait.mixed_view_strides:
+            m = _with_side_stretches(seq, m, config, subject)
+        if m.strides and config.gait.front_cv_turn_margin_s > 0 and "stride_time_variability" in m.metrics:
+            from .schemas import Measurement
+            m.steady = _steady_durations(seq, view, config, subject)
+            m.metrics["stride_time_variability"] = Measurement.unavailable(
+                "%", "front view: computed per day from steady strides, not per walk")
     else:
         m = measure(seq, config.gait, subject)
     fps = seq.source.fps
@@ -143,6 +163,59 @@ def _measure(seq: PoseSequence, view: str | None, config: EngineConfig, subject,
             f"frame rate {fps:.1f} fps is below the {config.quality.validated_min_fps:g} fps used in the "
             "validation studies (Stenum et al. 2024; Mehdizadeh et al. 2021): event timing is less certain")
     return m, segments
+
+
+def _with_side_stretches(seq: PoseSequence, m, config: EngineConfig, subject):
+    """docs/livingroom-freewalk-protocol.md, change 1: strides from stretches walked across the picture (side method)
+    join a front-view walk's strides; cadence, stride and step time then come from the median of all of them."""
+    from .gait import measure
+    from .pose import PoseSequence as Seq
+    from .views import side_stretches
+    side = []
+    best = None
+    for s, e in side_stretches(seq, config.quality):
+        sm = measure(Seq(seq.source, seq.frames[s:e], seq.model), config.gait, subject)
+        side += sm.strides
+        if sm.strides and (best is None or len(sm.strides) > len(best.strides)):
+            best = sm
+    if not side:
+        return m
+    if not m.strides:
+        if len(side) < config.gait.min_cycles:
+            return m
+        m = best
+    strides = sorted(list(m.strides) + [x for x in side if x not in m.strides], key=lambda x: x.start_s)
+    stride = float(np.median([x.duration_s for x in strides]))
+    note = f"includes {len(side)} side-view strides from stretches walked across the picture"
+    for name, value in (("cadence", 120.0 / stride), ("stride_time", stride), ("step_time", stride / 2)):
+        if m.metrics.get(name) is not None and m.metrics[name].value is not None:
+            mm = m.metrics[name]
+            m.metrics[name] = replace(mm, value=round(value, 3), note=f"{mm.note}; {note}" if mm.note else note)
+    m.strides = strides
+    m.cycles_detected = len(strides)
+    m.warnings.append(note)
+    return m
+
+
+def _steady_durations(seq: PoseSequence, view: str | None, config: EngineConfig, subject) -> list[float]:
+    """Durations of a front-view walk's steady strides, from a stricter second measurement: turns and
+    stretch ends leave (docs/front-older-protocol.md: all strides gave about 3 times the Xsens variability
+    on older adults; turns inflate this metric, Kroneberg et al. 2019). Pooled per day, as one short walk
+    has too few for a variability value."""
+    from .frontal import measure_front
+
+    g = config.gait
+    strict = replace(config, gait=replace(g, front_ankle_filter_hz=g.front_cv_ankle_filter_hz, front_strike_alternation=True,
+                                          front_reversal_margin_s=g.front_cv_turn_margin_s))
+    segments = _front_segments(seq, view, strict)
+    strides = measure_front(seq, segments, strict.gait, subject).strides
+    kept = []
+    for seg in segments:
+        a, b = seq.frames[seg.start].timestamp_ms / 1000, seq.frames[seg.end - 1].timestamp_ms / 1000
+        inside = sorted((s.start_s, s.duration_s) for s in strides if a <= s.start_s and s.start_s + s.duration_s <= b)
+        skip = g.front_cv_skip_end_strides
+        kept += [d for _, d in (inside[skip:len(inside) - skip] if skip else inside)]
+    return kept
 
 
 def _library_versions() -> dict[str, str]:

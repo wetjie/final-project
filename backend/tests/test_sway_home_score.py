@@ -47,6 +47,14 @@ def test_daily_limit(app):
     assert rep["normal"]["counted"] == 10 and len(by_role(rep, "normal, over the daily limit, not used")) == 2
 
 
+def test_test_days_split_one_date_for_the_day_count_only(app):
+    rows = [row(i, 0.13, day="2026-11-01") for i in range(20)]
+    log = {"profile": "p", "test_days": {f"s{i:03d}": "2026-11-01 evening" for i in range(10, 20)}}
+    rep = shs.score(log, rows)
+    assert rep["normal"]["counted"] == 20 and rep["normal"]["days"] == 2
+    assert [r["local"] for r in rep["rows"]] == [r["local"] for r in rows]      # capture times untouched
+
+
 def test_excluded_walks_are_not_used(app):
     rows = normal(21)
     rep = shs.score({"profile": "p", "excluded": {"s000": "duplicate"}}, rows)

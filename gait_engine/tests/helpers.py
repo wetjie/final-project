@@ -121,7 +121,7 @@ def landmarks(visibility=0.9, leg_visibility=None, offset=0.0) -> np.ndarray:
 
 
 def sequence(n=100, fps=20.0, luma=120.0, pose_every=1, people=1, leg_visibility=None, decoded=True,
-             head_cut_every=None, travel=0.4, hip_width=None) -> PoseSequence:
+             head_cut_every=None, travel=0.4, hip_width=None, feet_cut_every=None) -> PoseSequence:
     """A PoseSequence built directly, to test the quality rules without the model.
 
     The body drifts `travel` of the frame width to the right over the sequence
@@ -138,6 +138,8 @@ def sequence(n=100, fps=20.0, luma=120.0, pose_every=1, people=1, leg_visibility
             lm[23, 0], lm[24, 0] = lm[23, 0] - hip_width / 2, lm[23, 0] + hip_width / 2
         if lm is not None and head_cut_every and i % head_cut_every == 0:
             lm[0, 1] = -0.05
+        if lm is not None and feet_cut_every and i % feet_cut_every == 0:
+            lm[[27, 28], 1] = 1.05                      # ankles below the picture
         frames.append(PoseFrame(
             i, round(i * 1000 / fps) if fps else i, decoded,
             luma if decoded else None,

@@ -102,6 +102,10 @@ class QualityThresholds:
     # [test set] 2 Nov 2026: only when the rule above finds no view, try it without the head (living room,
     # close to the camera: 19 pilots 14 -> 18 passed; GPJATK and LIVE test unchanged)
     front_view_head_fallback: bool = True
+    # [owner's counts, 8 Nov 2026] docs/placement-protocol.md, sixteenth change: a side view whose only cut-off part is
+    # the head is judged without it (the side measurement uses feet and hips). Passed: GPJATK dev identical, 10/26 side
+    # walks unchanged, the owner's counts on the rescued home side walks within 1 per stretch
+    side_view_head_fallback: bool = True
     # Turns: the body is side-on, so shoulder width / torso length drops (owner's corridor
     # videos: ~0.63 walking straight, 0.03-0.27 in turns). [engineering]
     front_turn_ratio_fraction: float = 0.6      # below 60 % of the median ratio = turning

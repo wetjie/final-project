@@ -61,6 +61,28 @@ def groups(elderly_id: str, day: date) -> list[tuple[str, bool]]:
     return sorted(out)
 
 
+STANCE_MIN_PER_SIDE = 20     # docs/home-baseline-protocol.md, seventeenth change
+
+
+def window_stance(strides) -> dict:
+    """Stance-based features from many days' strides: median per side, only with STANCE_MIN_PER_SIDE stances on each
+    side ({} otherwise, and the day's own values stay). Per-day stances at home are few and their left/right
+    difference changed side from day to day (docs/home-baseline-protocol.md)."""
+    import statistics
+    side = {"left": [], "right": []}
+    for s in strides:
+        if s.stance_pct is not None and s.side in side:
+            side[s.side].append((s.stance_pct, s.duration_s))
+    if min(len(v) for v in side.values()) < STANCE_MIN_PER_SIDE:
+        return {}
+    pct = {k: statistics.median(p for p, _ in v) for k, v in side.items()}
+    st = {k: statistics.median(p / 100 * d for p, d in v) for k, v in side.items()}
+    sw = {k: statistics.median((1 - p / 100) * d for p, d in v) for k, v in side.items()}
+    return {"stance_pct_high": max(pct.values()), "stance_pct_low": min(pct.values()),
+            "stance_time_symmetry_ratio": max(st.values()) / min(st.values()),
+            "swing_time_symmetry_ratio": max(sw.values()) / min(sw.values())}
+
+
 def assess_day(elderly: ElderlyUser, day: date, view: str, simulated: bool) -> dict:
     """The pooled assessment of one day, view and real/simulated (not stored)."""
     from .analysis import load_engine
@@ -79,6 +101,13 @@ def assess_day(elderly: ElderlyUser, day: date, view: str, simulated: bool) -> d
     steady = steady_variability([s.analysis for s in sessions]) if view == "front" else None
     if steady is not None and feats:                       # docs/front-older-protocol.md
         feats["stride_time_variability"] = steady["value"]
+    window = current_app.config.get("DAY_STANCE_WINDOW_DAYS", 0)
+    if window and feats:                                   # docs/home-baseline-protocol.md, seventeenth change
+        pooled = []
+        for back in range(window):
+            for s in _sessions(elderly.id, day - timedelta(days=back), view, simulated).all():
+                pooled += GaitStride.query.filter_by(analysis_id=s.analysis.id).all()
+        feats.update(window_stance(pooled))
     values = {**feats, "age": None if elderly.age is None else float(elderly.age)}
     a = assess_values(values, strides, current_app.config.get("GAIT_MODEL_PATHS"), elderly.age, unit="day")
     return {"date": day.isoformat(), "view": view, "simulated": simulated, "walks": len(sessions),

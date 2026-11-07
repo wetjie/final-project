@@ -167,3 +167,45 @@ def test_real_model_on_a_pooled_day(app, client, user, elderly):
     (r,) = today_so_far(elderly_row(elderly))
     assert r["method"] == "random_forest" and r["outcome"] in ("flagged", "no_flag_raised")
     assert r["model_version"].startswith("gait_rf_v2") and 0 <= r["model_score"] <= 1
+
+
+# docs/home-baseline-protocol.md, seventeenth change: stance inputs from the last N days (off by default)
+
+def _stance_walk(eid, day, left, right, minute=0):
+    """A walk whose strides carry the given stance % per side (one stride per value)."""
+    s = short_walk(eid, day, n_strides=0, minute=minute)
+    for i, p in enumerate(left):
+        s.analysis.strides.append(GaitStride(side="left", start_s=1.0 + i, duration_s=1.2, stance_pct=p))
+    for i, p in enumerate(right):
+        s.analysis.strides.append(GaitStride(side="right", start_s=1.5 + i, duration_s=1.2, stance_pct=p))
+    db.session.commit()
+    return s
+
+
+def test_window_stance_needs_twenty_per_side_and_uses_medians():
+    from app.day_assessment import window_stance
+    from types import SimpleNamespace as S
+    few = [S(side="left", stance_pct=60.0, duration_s=1.2)] * 19 + [S(side="right", stance_pct=60.0, duration_s=1.2)] * 30
+    assert window_stance(few) == {}
+    many = ([S(side="left", stance_pct=p, duration_s=1.2) for p in [60.0] * 19 + [99.0]]
+            + [S(side="right", stance_pct=64.0, duration_s=1.2)] * 20)
+    f = window_stance(many)
+    assert f["stance_pct_high"] == 64.0 and f["stance_pct_low"] == 60.0          # median: the 99 % outlier ignored
+    assert abs(f["stance_time_symmetry_ratio"] - 64.0 / 60.0) < 1e-9
+
+
+def test_day_stance_from_the_last_days_only_when_switched_on(app, client, user, elderly, fake_model):
+    today = local_date(utcnow())
+    for back in range(1, 4):                       # three earlier days: left 60 %, right 64 %, 8 stances per side each
+        _stance_walk(elderly["id"], today - timedelta(days=back), [60.0] * 8, [64.0] * 8)
+    _stance_walk(elderly["id"], today, [75.0] * 6, [62.0] * 6)                     # today alone: left 75 %
+    short_walk(elderly["id"], today, n_strides=12, minute=1)
+    today_so_far(elderly_row(elderly))
+    assert fake_model[-1][0]["stance_pct_high"] == 67.5                           # off: today's own (6 x 75 + 6 x 60) / 12
+    app.config["DAY_STANCE_WINDOW_DAYS"] = 7
+    try:
+        today_so_far(elderly_row(elderly))
+        v = fake_model[-1][0]
+        assert v["stance_pct_high"] == 64.0 and v["stance_pct_low"] == 60.0       # 4 days, 36 stances per side, medians
+    finally:
+        app.config["DAY_STANCE_WINDOW_DAYS"] = 0

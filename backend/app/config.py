@@ -114,6 +114,9 @@ def load_config(instance_path: str | os.PathLike, overrides: dict | None = None)
         "BASELINE_ASYMMETRY_ALERT": _bool("BASELINE_ASYMMETRY_ALERT", False),
         # docs/sway-alert-protocol.md: per-walk sudden-sway alert, experimental, off until its home test passes
         "SWAY_ALERT": _bool("SWAY_ALERT", False),
+        # docs/home-baseline-protocol.md, seventeenth change: the day's stance-based model inputs from the stances of
+        # the last N local days (median per side, >= 20 per side); 0 = off (the day's own stances) until it passes
+        "DAY_STANCE_WINDOW_DAYS": _int("DAY_STANCE_WINDOW_DAYS", 0, minimum=0),
         # gait model day flags: on (alert), off (information only), with_baseline_change (alert only when the same
         # day also has a personal-baseline change). off since 1 Nov 2026 (owner): repeated false flags on a healthy
         # adult's home front-view walks. Supervisor still to confirm (docs/home-baseline-protocol.md item 4)

@@ -1,0 +1,156 @@
+{
+ "v2 lab": {
+  "auc": 0.892,
+  "sensitivity": 0.688,
+  "specificity": 0.953,
+  "balanced_accuracy": 0.82
+ },
+ "v2 home-like": {
+  "auc": 0.888,
+  "sensitivity": 0.725,
+  "specificity": 0.947,
+  "balanced_accuracy": 0.836
+ },
+ "masked lab": {
+  "auc": 0.897,
+  "sensitivity": 0.674,
+  "specificity": 0.953,
+  "balanced_accuracy": 0.813
+ },
+ "masked home-like": {
+  "auc": 0.889,
+  "sensitivity": 0.707,
+  "specificity": 0.939,
+  "balanced_accuracy": 0.823
+ },
+ "home_days": [
+  {
+   "profile": "Sway home test (owner, from 29 Oct)",
+   "day": "2026-10-29",
+   "view": "front",
+   "strides": 111,
+   "v2": {
+    "score": 0.305,
+    "flag": true,
+    "threshold": 0.285
+   },
+   "masked": {
+    "score": 0.396,
+    "flag": true,
+    "threshold": 0.304
+   }
+  },
+  {
+   "profile": "Sway home test (owner, from 29 Oct)",
+   "day": "2026-10-31",
+   "view": "front",
+   "strides": 95,
+   "v2": {
+    "score": 0.28,
+    "flag": false,
+    "threshold": 0.285
+   },
+   "masked": {
+    "score": 0.423,
+    "flag": true,
+    "threshold": 0.304
+   }
+  },
+  {
+   "profile": "Sway home test (owner, from 29 Oct)",
+   "day": "2026-11-01",
+   "view": "front",
+   "strides": 317,
+   "v2": {
+    "score": 0.169,
+    "flag": false,
+    "threshold": 0.285
+   },
+   "masked": {
+    "score": 0.145,
+    "flag": false,
+    "threshold": 0.304
+   }
+  },
+  {
+   "profile": "Sway home test (owner, from 29 Oct)",
+   "day": "2026-11-02",
+   "view": "front",
+   "strides": 153,
+   "v2": {
+    "score": 0.203,
+    "flag": false,
+    "threshold": 0.285
+   },
+   "masked": {
+    "score": 0.305,
+    "flag": true,
+    "threshold": 0.304
+   }
+  },
+  {
+   "profile": "Sway home test (owner, from 29 Oct)",
+   "day": "2026-11-05",
+   "view": "front",
+   "strides": 49,
+   "v2": null,
+   "masked": null
+  },
+  {
+   "profile": "Front pilot 28 Oct (normal vs ankle weight)",
+   "day": "2026-10-28",
+   "view": "front",
+   "strides": 267,
+   "v2": {
+    "score": 0.322,
+    "flag": true,
+    "threshold": 0.285
+   },
+   "masked": {
+    "score": 0.215,
+    "flag": false,
+    "threshold": 0.304
+   }
+  },
+  {
+   "profile": "Living-room free-walk test (owner, from 5 Nov)",
+   "day": "2026-11-05",
+   "view": "front",
+   "strides": 0,
+   "v2": null,
+   "masked": null
+  },
+  {
+   "profile": "Webcam test (owner, living room)",
+   "day": "2026-10-25",
+   "view": "front",
+   "strides": 36,
+   "v2": {
+    "score": 0.493,
+    "flag": true,
+    "threshold": 0.285
+   },
+   "masked": {
+    "score": 0.41,
+    "flag": true,
+    "threshold": 0.304
+   }
+  },
+  {
+   "profile": "Webcam test (owner, living room)",
+   "day": "2026-10-25",
+   "view": "side",
+   "strides": 23,
+   "v2": {
+    "score": 0.365,
+    "flag": true,
+    "threshold": 0.285
+   },
+   "masked": {
+    "score": 0.37,
+    "flag": true,
+    "threshold": 0.304
+   }
+  }
+ ]
+}

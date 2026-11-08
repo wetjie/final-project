@@ -209,3 +209,24 @@ def test_day_stance_from_the_last_days_only_when_switched_on(app, client, user, 
         assert v["stance_pct_high"] == 64.0 and v["stance_pct_low"] == 60.0       # 4 days, 36 stances per side, medians
     finally:
         app.config["DAY_STANCE_WINDOW_DAYS"] = 0
+
+
+def test_window_steps_needs_twenty_per_side_and_uses_medians():
+    from app.day_assessment import window_steps
+    from gait_engine.schemas import StrideRecord
+
+    def walk(n, left_step=0.5, right_step=0.6):
+        """Alternating strikes: right then left; each stride = the two steps around it."""
+        t, out, side = 1.0, [], "right"
+        strikes = []
+        for i in range(n * 2 + 2):
+            strikes.append((t, side))
+            t += left_step if side == "right" else right_step   # the step that ENDS on the other side
+            side = "left" if side == "right" else "right"
+        for (t0, s0), (_, _), (t2, s2) in zip(strikes, strikes[1:], strikes[2:]):
+            out.append(StrideRecord(s0, t0, t2 - t0, 60.0))
+        return out
+
+    assert window_steps([walk(5)]) == {}                                  # about 10 steps per side: too few
+    r = window_steps([walk(12), walk(12)])
+    assert abs(r["step_time_symmetry_ratio"] - 0.6 / 0.5) < 1e-6

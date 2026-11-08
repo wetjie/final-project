@@ -83,6 +83,24 @@ def window_stance(strides) -> dict:
             "swing_time_symmetry_ratio": max(sw.values()) / min(sw.values())}
 
 
+def window_steps(walks) -> dict:
+    """Step-time symmetry from many days' walks: steps within each walk (as the day's own value), median per side,
+    only with STANCE_MIN_PER_SIDE steps on each side ({} otherwise). Pooling halved its error on GPJATK
+    (docs/home-baseline-protocol.md, seventeenth change extended)."""
+    import statistics
+
+    from gait_engine.pooled import walk_steps
+    side = {"left": [], "right": []}
+    for walk in walks:
+        for d, s in zip(*walk_steps(walk)):
+            if s in side:
+                side[s].append(d)
+    if min(len(v) for v in side.values()) < STANCE_MIN_PER_SIDE:
+        return {}
+    a, b = statistics.median(side["left"]), statistics.median(side["right"])
+    return {"step_time_symmetry_ratio": max(a, b) / min(a, b)}
+
+
 def assess_day(elderly: ElderlyUser, day: date, view: str, simulated: bool) -> dict:
     """The pooled assessment of one day, view and real/simulated (not stored)."""
     from .analysis import load_engine
@@ -103,11 +121,13 @@ def assess_day(elderly: ElderlyUser, day: date, view: str, simulated: bool) -> d
         feats["stride_time_variability"] = steady["value"]
     window = current_app.config.get("DAY_STANCE_WINDOW_DAYS", 0)
     if window and feats:                                   # docs/home-baseline-protocol.md, seventeenth change
-        pooled = []
+        window_walks = []
         for back in range(window):
             for s in _sessions(elderly.id, day - timedelta(days=back), view, simulated).all():
-                pooled += GaitStride.query.filter_by(analysis_id=s.analysis.id).all()
-        feats.update(window_stance(pooled))
+                rows = GaitStride.query.filter_by(analysis_id=s.analysis.id).all()
+                window_walks.append([StrideRecord(r.side, r.start_s, r.duration_s, r.stance_pct) for r in rows])
+        feats.update(window_stance([s for w in window_walks for s in w]))
+        feats.update(window_steps(window_walks))
     values = {**feats, "age": None if elderly.age is None else float(elderly.age)}
     a = assess_values(values, strides, current_app.config.get("GAIT_MODEL_PATHS"), elderly.age, unit="day")
     return {"date": day.isoformat(), "view": view, "simulated": simulated, "walks": len(sessions),

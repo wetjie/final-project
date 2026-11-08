@@ -205,6 +205,13 @@ class GaitSettings:
     # [dev set, test set] 2 Nov 2026: step = largest ankle gap this close to each strike; 0 = myogait's gap
     # at its own strike frame. GPJATK test side stride length 0.854 -> 0.914 (docs/side-distance-protocol.md)
     side_step_window_s: float = 0.08
+    # docs/placement-protocol.md, eighteenth change: side-view cadence must agree with the ankle-distance rhythm
+    # (label-free) within front_max_disagreement, else timing is withheld; off until it passes
+    side_cadence_check: bool = False
+    # [dev set, test set] eighteenth change v3 (docs/placement-protocol.md): side-view timing withheld when
+    # |stride - 2 x step| / stride exceeds this (a doubled or halved count, e.g. legs mixed up). Limit chosen on the
+    # GPJATK dev split; test split unchanged (78/78), home 192.7 walk caught, counted home walks kept. 0 = off
+    side_stride_step_guard: float = 0.20
     # docs/livingroom-freewalk-protocol.md change 1: in a front-view recording, stretches walked across the picture are
     # measured with the side method and their strides joined; off until it passes
     mixed_view_strides: bool = False

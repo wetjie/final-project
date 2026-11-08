@@ -24,6 +24,30 @@ def autocorr(x: np.ndarray) -> np.ndarray:
     return full / full[0] if full[0] > 0 else full
 
 
+def step_period(signal: np.ndarray, fps: float, min_s: float, max_s: float, min_peak: float = 0.3) -> float | None:
+    """Step time (s) from a signal that repeats once per STEP (e.g. the distance between the ankles, which does not
+    depend on which ankle is called left): the first autocorrelation peak in [min_s, max_s] with r >= `min_peak`,
+    with at least 1.5 steps of overlap; None if there is none (docs/placement-protocol.md, eighteenth change)."""
+    n = len(signal)
+    if n < 4 or not fps:
+        return None
+    r = autocorr(signal)
+    lo, hi = int(np.floor(min_s * fps)), int(np.ceil(max_s * fps))
+    hi = min(hi, int(n / 1.5))
+    if hi <= lo + 2:
+        return None
+    peaks = [i for i in range(max(lo, 1), min(hi, n - 2) + 1) if r[i] >= r[i - 1] and r[i] >= r[i + 1] and r[i] >= min_peak]
+    if not peaks:
+        return None
+    k = peaks[0]
+    if k <= lo or k >= hi:
+        return None
+    y0, y1, y2 = r[k - 1], r[k], r[k + 1]
+    denom = y0 - 2 * y1 + y2
+    shift = 0.5 * (y0 - y2) / denom if denom != 0 else 0.0
+    return float((k + max(-0.5, min(0.5, shift))) / fps)
+
+
 def stride_period(signal: np.ndarray, fps: float, min_s: float, max_s: float,
                   min_peak: float = 0.3) -> float | None:
     """Stride time (s) from the left-right signal, or None if it is not clearly periodic.

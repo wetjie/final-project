@@ -161,3 +161,32 @@ class StrideRecordTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class StrideStepGuardTests(unittest.TestCase):
+    """docs/placement-protocol.md, eighteenth change v3: strides must last about two steps."""
+
+    def test_regular_walk_matches(self):
+        from gait_engine.events import EventCycles
+        from gait_engine.gait import stride_step_mismatch
+        c = EventCycles([], steps=[0.6] * 6, strides=[("left", 1.2, None, 0.0), ("right", 1.21, None, 0.6)])
+        self.assertLess(stride_step_mismatch(c)[0], 0.02)
+
+    def test_doubled_contacts_are_caught(self):
+        # the 8 Nov home walk: steps 0.31 s (each step counted twice) against strides 0.86 s
+        from gait_engine.config import GaitSettings
+        from gait_engine.events import EventCycles
+        from gait_engine.gait import stride_step_mismatch
+        c = EventCycles([], steps=[0.31] * 8, strides=[("left", 0.86, None, 0.0), ("right", 0.86, None, 0.3)])
+        self.assertGreater(stride_step_mismatch(c)[0], GaitSettings().side_stride_step_guard)
+
+
+class StepPeriodTests(unittest.TestCase):
+    def test_step_period_of_a_periodic_signal(self):
+        import numpy as np
+        from gait_engine.periodicity import step_period
+        fps = 20.0
+        t = np.arange(0, 8, 1 / fps)
+        x = np.abs(np.sin(np.pi * t / 0.6))          # peaks every 0.6 s
+        self.assertAlmostEqual(step_period(x, fps, 0.3, 1.0), 0.6, delta=0.03)
+        self.assertIsNone(step_period(np.zeros(10), fps, 0.3, 1.0))

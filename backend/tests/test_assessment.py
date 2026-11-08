@@ -95,3 +95,15 @@ def test_short_walks_and_missing_features_are_not_assessed(tmp_path):
 
 def test_single_path_still_accepted(tmp_path):
     assert assess(result(), save(tmp_path, 0.75, "m_noage", NOAGE)).outcome.value == "flagged"
+
+
+def test_stance_is_explained_against_the_same_pace():
+    # docs/m4-v2-protocol.md: stance % rises as walking slows, so it is compared at a similar cadence
+    from app.assessment import _pace_norms, explain
+    bands = _pace_norms()
+    assert bands and all(b["n"] >= 15 for b in bands)
+    card = {"norms": {"55": {"stance_pct_high": [58.0, 62.4, 66.0], "cadence": [70.0, 110.0, 135.0]}}}
+    slow = explain({"cadence": 100.0, "stance_pct_high": 67.0}, card, None)          # 80-105 band: p95 about 68
+    assert not any("stance" in line for line in slow)                                   # age band alone would flag it
+    high = explain({"cadence": 100.0, "stance_pct_high": 74.5}, card, None)
+    assert any("similar pace" in line and "80-105" in line for line in high)

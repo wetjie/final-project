@@ -66,17 +66,42 @@ def feature_values(metrics: dict, age: float | None) -> dict[str, float | None]:
     }
 
 
+PACE_NORMS = Path(__file__).resolve().parents[2] / "training" / "models" / "stance_cadence_norms.json"
+PACE_FEATURES = ("stance_pct_high", "stance_pct_low")
+
+
+@lru_cache(maxsize=1)
+def _pace_norms() -> list[dict]:
+    """Healthy stance % by cadence band (docs/m4-v2-protocol.md); [] if the table is not installed."""
+    try:
+        return json.loads(PACE_NORMS.read_text(encoding="utf-8"))["bands"]
+    except (OSError, ValueError, KeyError):
+        return []
+
+
 def explain(values: dict, card: dict, age: float | None) -> list[str]:
-    """Features outside the 5-95 % range of healthy people of about this age (training norms)."""
+    """Features outside the 5-95 % range of healthy people of about this age (training norms); stance % against
+    healthy people walking at about the same cadence when that table is installed (stance rises as walking slows)."""
     norms = card.get("norms") or {}
     if not norms:
         return []
     centres = sorted(int(k) for k in norms)
     centre = str(min(centres, key=lambda c: abs(c - age))) if age is not None else str(centres[len(centres) // 2])
     band = norms[centre]
+    cadence = values.get("cadence")
+    pace = next((b for b in _pace_norms() if cadence is not None and b["cadence_from"] <= cadence < b["cadence_to"]),
+                None)
     out = []
     for name, (label, bad) in READABLE.items():
         v, ref = values.get(name), band.get(name)
+        if name in PACE_FEATURES and pace is not None:
+            if v is None:
+                continue
+            p5, p50, p95 = pace[name]
+            if v > p95:
+                out.append(f"{label} {v:.3g} is higher than 95 % of healthy people walking at a similar pace "
+                           f"(cadence {pace['cadence_from']}-{pace['cadence_to']} steps/min; typical {p50:.3g})")
+            continue
         if v is None or ref is None:
             continue
         p5, p50, p95 = ref

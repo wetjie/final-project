@@ -445,6 +445,7 @@ class _CameraScreenState extends State<CameraScreen> {
               color: C.redAction,
               onTap: () async {
                 if (await confirm(context, 'Remove camera?', 'New walks will not be seen.', 'Remove')) {
+                  if (!context.mounted) return;
                   final l = live;
                   if (l != null) {
                     if (!await serverCall(context, () => l.removeCamera(camera))) return;

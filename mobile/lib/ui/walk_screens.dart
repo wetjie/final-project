@@ -158,7 +158,7 @@ class WalkDetailScreen extends StatelessWidget {
                   shrinkWrap: true,
                   physics: const NeverScrollableScrollPhysics(),
                   padding: EdgeInsets.zero,
-                  children: [for (final m in walkMetrics) _WalkTile(m, values == null ? m.walk : values![m.name] ?? '–')],
+                  children: [for (final m in walkMetrics) _WalkTile(m, values == null ? m.walk : values[m.name] ?? '–')],
                 ),
               ],
             ),

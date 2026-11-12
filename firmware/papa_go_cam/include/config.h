@@ -2,7 +2,7 @@
 // the installed camera yet); change them here, not in main.cpp.
 #pragma once
 
-#define FIRMWARE_VERSION      "0.9.1"
+#define FIRMWARE_VERSION      "0.9.5"
 
 // ---- On/off switch ----
 // The board starts with detection OFF, so plugging it in records nothing. The BOOT button turns
@@ -40,7 +40,10 @@
                                        //   the owner standing at the far end of the room also 0, for up to 3.2 s.
 #define MOTION_CHECK_MS       200      // motion test ~5 times a second on an 80x60 decode of the frame
 #define MOTION_PIXEL_DELTA    30       // luma change (0-255) a pixel needs to count as changed. 0.8.0 used 18:
-                                       //   on the owner's board 37-50 per mille changed with nobody moving
+                                       //   on the owner's board 37-50 per mille changed with nobody moving (most
+                                       //   likely the RGB565 byte-order bug fixed in 0.9.5, firmware/README.md)
+#define PRESENCE_PIXEL_DELTA  15       // the same, for the empty-room comparison only (0.9.5): with 30 the owner
+                                       //   at the far end of the room differed by only 4-7 per mille (9 Nov 2026)
 #define MOTION_MIN_PERMILLE   3        // motion = more than max(this, 2 x idle noise + MOTION_NOISE_MARGIN)
 #define MOTION_NOISE_MARGIN   10       //   per mille of pixels changed between checks ...
 #define IDLE_NOISE_MS         2000     // ... where the idle noise is measured this often while not recording
@@ -53,8 +56,18 @@
 #define BURST_MIN_FREE_PSRAM  (384 * 1024)        // always leave this much PSRAM free
 #define CHUNK_BUFFER_BYTES    (1024 * 1024)       // one upload chunk; frames are packed to fit
 #define BURST_MAX_FRAMES      900      // index size (45 s at 20 fps); the server accepts up to 1800
+#ifdef PHOTO_TEST                      // `pio run -e photo`: a test build for still pictures only (9 Nov 2026)
+#define CAMERA_FRAME_SIZE     FRAMESIZE_QSXGA     // 2560x1920, the sensor's largest 4:3 picture
+#define CAMERA_JPEG_QUALITY   6
+#else
 #define CAMERA_FRAME_SIZE     FRAMESIZE_VGA       // 640x480, as in the original sketch
 #define CAMERA_JPEG_QUALITY   16       // 0-63, lower = better quality and bigger frames
+#endif
+// 1 = the camera is mounted upside down: the sensor turns the picture 180 degrees (vertical AND horizontal flip
+// together, so left and right are NOT mirrored and the pose model's LEFT/RIGHT labels stay correct)
+#ifndef CAMERA_UPSIDE_DOWN
+#define CAMERA_UPSIDE_DOWN    0        // the owner's board is mounted upside down: 1 there
+#endif
 
 // ---- Upload ----
 #define CHUNK_FRAMES          20       // frames per POST (server allows up to 60)
@@ -74,9 +87,11 @@
 #define HEARTBEAT_MS          60000    // server marks the device offline after 180 s without contact
 #define WIFI_CONNECT_TIMEOUT_MS 20000
 #define WIFI_RETRY_MS         10000
-// ...and the radio transmits at lower power (default is ~20 dBm). 8.5 dBm still
-// gave -36 to -55 dBm at the router in the owner's flat; raise it if uploads fail.
+// ...and the radio transmits at lower power (default is ~20 dBm). 8.5 dBm gave -36 to -55 dBm at the router in
+// the owner's flat. On a phone hotspot (9 Nov 2026) 60 % of pings were lost at first; most of that turned out to be
+// the hotspot's own settings. Modem sleep (true) keeps the chip cooler but can delay incoming requests.
 #define WIFI_TX_POWER         WIFI_POWER_8_5dBm
+#define WIFI_MODEM_SLEEP      true
 
 // ---- Live preview (for aiming the camera) ----
 // 1 = preview at http://<board-ip>/ for aiming the camera: a page that fetches one snapshot

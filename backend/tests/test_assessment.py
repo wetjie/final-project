@@ -11,7 +11,7 @@ import pytest
 from sklearn.dummy import DummyClassifier
 
 from app.analysis import load_engine
-from app.assessment import NO_MODEL_REASON, assess, load_model
+from app.assessment import NO_MODEL_REASON, PACE_NORMS, assess, load_model
 
 load_engine()
 from gait_engine.schemas import (METRIC_UNITS, DataOrigin, GaitResult, Measurement, MeasurementStatus,  # noqa: E402
@@ -97,6 +97,7 @@ def test_single_path_still_accepted(tmp_path):
     assert assess(result(), save(tmp_path, 0.75, "m_noage", NOAGE)).outcome.value == "flagged"
 
 
+@pytest.mark.skipif(not PACE_NORMS.is_file(), reason="stance-at-pace table not installed (training/models is git-ignored)")
 def test_stance_is_explained_against_the_same_pace():
     # docs/m4-v2-protocol.md: stance % rises as walking slows, so it is compared at a similar cadence
     from app.assessment import _pace_norms, explain

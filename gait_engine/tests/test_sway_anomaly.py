@@ -35,5 +35,20 @@ class ScoringTests(unittest.TestCase):
         self.assertEqual(threshold(base), max(walk_score(w, model)[0] for w in base))
 
 
+class GuardTests(unittest.TestCase):
+    def test_windows_use_iteration_9_guards_unless_frozen(self):
+        from types import SimpleNamespace as S
+        from unittest import mock
+
+        import gait_engine.sway_anomaly as sa
+        self.assertEqual(sa.ITERATION_9, {"max_lean": 0.5, "max_torso_change": 0.25, "min_own_proportion": 0.7})
+        seq = S(frames=[S(timestamp_ms=0, landmarks=None)], source=S(width=640, height=480, fps=12.0))
+        with mock.patch.object(sa, "windows_from_arrays", return_value=[]) as f:
+            sa.windows(seq, None)
+            self.assertEqual({k: f.call_args.kwargs[k] for k in sa.ITERATION_9}, sa.ITERATION_9)
+            sa.windows(seq, None, **sa.FROZEN_7)
+            self.assertTrue(all(f.call_args.kwargs[k] is None for k in sa.FROZEN_7))
+
+
 if __name__ == "__main__":
     unittest.main()

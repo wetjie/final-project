@@ -62,6 +62,18 @@ def groups(elderly_id: str, day: date) -> list[tuple[str, bool]]:
 
 
 STANCE_MIN_PER_SIDE = 20     # docs/home-baseline-protocol.md, seventeenth change
+STANCE_FEATURES = ("stance_pct_high", "stance_pct_low", "stance_time_symmetry_ratio", "swing_time_symmetry_ratio")
+
+
+def stance_counts(walks) -> dict:
+    """Plausible stances per side in a day's walks (the same 35-85 % range as gait_engine.pooled)."""
+    from gait_engine.pooled import MAX_STANCE, MIN_STANCE
+    out = {"left": 0, "right": 0}
+    for walk in walks:
+        for s in walk:
+            if s.side in out and s.stance_pct is not None and MIN_STANCE <= s.stance_pct <= MAX_STANCE:
+                out[s.side] += 1
+    return out
 
 
 def window_stance(strides) -> dict:
@@ -119,6 +131,10 @@ def assess_day(elderly: ElderlyUser, day: date, view: str, simulated: bool) -> d
     steady = steady_variability([s.analysis for s in sessions]) if view == "front" else None
     if steady is not None and feats:                       # docs/front-older-protocol.md
         feats["stride_time_variability"] = steady["value"]
+    min_stances = current_app.config.get("DAY_MIN_STANCES_PER_SIDE", 0)
+    if min_stances and feats and min(stance_counts(walks).values()) < min_stances:
+        for k in STANCE_FEATURES:                          # docs/home-baseline-protocol.md, nineteenth change
+            feats.pop(k, None)
     window = current_app.config.get("DAY_STANCE_WINDOW_DAYS", 0)
     if window and feats:                                   # docs/home-baseline-protocol.md, seventeenth change
         window_walks = []

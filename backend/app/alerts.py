@@ -158,11 +158,13 @@ def sway_anomaly(session: MonitoringSession) -> dict:
                  GaitAnalysis.view == "front", GaitAnalysis.quality_passed.is_(True),
                  GaitAnalysis.sway_windows.isnot(None)))
     q = q.filter(MonitoringSession.origin == SIMULATED) if simulated else q.filter(MonitoringSession.origin != SIMULATED)
-    # baseline version 2: one camera placement (same device, after its latest move)
-    q = q.filter(MonitoringSession.device_id == session.device_id) if session.device_id else \
-        q.filter(MonitoringSession.device_id.is_(None))
-    device = db.session.get(Device, session.device_id) if session.device_id else None
-    placed = device.placed_at if device is not None else None
+    # baseline version 2: one camera placement (same device, after its latest move). Devices listed together in
+    # SWAY_SHARED_BASELINE_DEVICES share one baseline (owner's decision 10 Nov 2026); a move of any of them restarts it
+    shared = set(_cfg("SWAY_SHARED_BASELINE_DEVICES") or ())
+    group = sorted(shared) if session.device_id in shared else [session.device_id] if session.device_id else []
+    q = q.filter(MonitoringSession.device_id.in_(group)) if group else q.filter(MonitoringSession.device_id.is_(None))
+    moves = [d.placed_at for d in (db.session.get(Device, i) for i in group) if d is not None and d.placed_at]
+    placed = max(moves) if moves else None
     if placed is not None:
         q = q.filter(MonitoringSession.captured_at >= placed)
     rows = q.order_by(MonitoringSession.captured_at.desc()).limit(SWAY_ANOMALY_WALKS[1]).all()

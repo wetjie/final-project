@@ -44,7 +44,7 @@ def main() -> None:
         sid = r["session"]
         a[sid] = frozen.windows(sid)
         seq, view = as_pose_sequence(sid)
-        b[sid] = port.windows(seq, cfg) if view == "front" else []
+        b[sid] = port.windows(seq, cfg, **port.FROZEN_7) if view == "front" else []   # guards off
         if len(a[sid]) != len(b[sid]):
             print("DIFFERENT window count", sid[:8], len(a[sid]), len(b[sid]))
             continue

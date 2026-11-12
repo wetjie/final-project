@@ -23,7 +23,7 @@ from .schemas import (  # noqa: F401
     SubjectInfo,
 )
 
-__version__ = "0.3.13"  # 0.3.7: front view decision falls back to no head (docs/placement-protocol.md);
+__version__ = "0.3.14"  # 0.3.7: front view decision falls back to no head (docs/placement-protocol.md);
                         # front speed split at turns (docs/front-speed-protocol.md)
                         # 0.3.8: side speed = stride length / stride time (docs/side-distance-protocol.md)
                         # 0.3.9: side step = largest ankle gap near each strike (same doc)
@@ -35,6 +35,8 @@ __version__ = "0.3.13"  # 0.3.7: front view decision falls back to no head (docs
                         #         (docs/placement-protocol.md, sixteenth change)
                         # 0.3.13: side view: strides must last about two steps, else timing is withheld
                         #         (docs/placement-protocol.md, eighteenth change v3)
+                        # 0.3.14: sway windows leave out implausible poses (docs/sway-anomaly-protocol.md,
+                        #         iteration 9; metrics unchanged)
 
 
 def check_recording(*args, **kwargs):

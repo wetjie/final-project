@@ -114,9 +114,16 @@ def load_config(instance_path: str | os.PathLike, overrides: dict | None = None)
         "BASELINE_ASYMMETRY_ALERT": _bool("BASELINE_ASYMMETRY_ALERT", False),
         # docs/sway-alert-protocol.md: per-walk sudden-sway alert, experimental, off until its home test passes
         "SWAY_ALERT": _bool("SWAY_ALERT", False),
+        # device IDs (comma-separated) whose walks form ONE sway baseline although they are different cameras; empty =
+        # every camera placement has its own baseline (docs/sway-anomaly-protocol.md rule 2)
+        "SWAY_SHARED_BASELINE_DEVICES": [d.strip() for d in os.environ.get("SWAY_SHARED_BASELINE_DEVICES", "").split(",")
+                                         if d.strip()],
         # docs/home-baseline-protocol.md, seventeenth change: the day's stance-based model inputs from the stances of
         # the last N local days (median per side, >= 20 per side); 0 = off (the day's own stances) until it passes
         "DAY_STANCE_WINDOW_DAYS": _int("DAY_STANCE_WINDOW_DAYS", 0, minimum=0),
+        # docs/home-baseline-protocol.md, nineteenth change: the day's own stance features only with at least this many
+        # plausible stances on each side (6 = a lab training row's usual count); on since 13 Nov 2026 (owner); 0 = off
+        "DAY_MIN_STANCES_PER_SIDE": _int("DAY_MIN_STANCES_PER_SIDE", 6, minimum=0),
         # gait model day flags: on (alert), off (information only), with_baseline_change (alert only when the same
         # day also has a personal-baseline change). off since 1 Nov 2026 (owner): repeated false flags on a healthy
         # adult's home front-view walks. Supervisor still to confirm (docs/home-baseline-protocol.md item 4)

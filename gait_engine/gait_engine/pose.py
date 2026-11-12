@@ -62,6 +62,9 @@ class PoseFrame:
     mean_luma: float | None            # 0-255, None when not decoded
     people: int                        # people detected in this frame
     landmarks: np.ndarray | None = None  # (33, 4): x, y (normalised image coords), z, visibility
+    # (33, 3) MediaPipe world landmarks in metres, hip-centred; only with PoseSettings.keep_world_landmarks and only
+    # for poses from the video landmarker (docs/accuracy-protocol.md, 3D experiment)
+    world: np.ndarray | None = None
 
     @property
     def has_pose(self) -> bool:
@@ -222,6 +225,9 @@ class PoseEstimator:
             image = self._mp.Image(image_format=self._mp.ImageFormat.SRGB, data=np.ascontiguousarray(rgb))
             result = self._landmarker.detect_for_video(image, frame.timestamp_ms)
             poses = [_array(pose) for pose in result.pose_landmarks]
+            worlds = ([np.array([[p.x, p.y, p.z] for p in wl], np.float32) for wl in result.pose_world_landmarks]
+                      if self.settings.keep_world_landmarks else [])
+            video_poses = list(poses)
             h, w = rgb.shape[:2]
             recent = prev is not None and frame.timestamp_ms - prev_ms <= self.settings.retry_max_gap_s * 1000
             if not poses and recent and self._retry is not None:
@@ -239,7 +245,8 @@ class PoseEstimator:
                 main = None                  # never switch from a person to a non-person (docs/placement-protocol.md)
             if main is not None:
                 prev, prev_ms = main, frame.timestamp_ms
-            seq.frames.append(PoseFrame(frame.index, frame.timestamp_ms, True, luma, people, main))
+            world = next((wd for p, wd in zip(video_poses, worlds) if p is main), None) if main is not None else None
+            seq.frames.append(PoseFrame(frame.index, frame.timestamp_ms, True, luma, people, main, world))
         return seq
 
     def _retry_on_crop(self, rgb: np.ndarray, prev: np.ndarray) -> list[np.ndarray]:

@@ -7,7 +7,8 @@ frozen; `training/evaluation/sway_port_check.py` checks that both give the same 
 
 - `windows(seq, config)`: feature windows of one front-view walk: hip_range (sideways hip movement around its
   trend, in torso lengths), trunk_lean, foot_spread and hip_speed, over usable frames only (in frame, not turning,
-  near enough, a whole skeleton, inside front walking stretches, away from turns, no pose jumps).
+  near enough, a whole skeleton, inside front walking stretches, away from turns, no pose jumps; since engine 0.3.14
+  also iteration 9's pose plausibility guards: an upright trunk, a steady torso, the walk's own proportion).
 - `fit(baseline)`, `threshold(baseline)`, `walk_score(walk, model)`: robust z-scores against the person's own
   walks; the threshold is the highest score among the baseline walks themselves.
 
@@ -27,6 +28,11 @@ PROPORTION = 0.35        # torso / hip-to-ankle length below this = a folded (wr
 MIN_VISIBILITY = 0.5     # shoulders and hips
 FEATURES = ("hip_range", "trunk_lean", "foot_spread", "hip_speed")
 X, Y = 0, 1
+# pose plausibility guards (docs/sway-anomaly-protocol.md, iteration 9; used since engine 0.3.14, 13 Nov 2026):
+# trunk within 30 degrees of the walk's median lean, torso within 25 % of its 5-frame median, torso / leg proportion at
+# least 0.7 x the walk's own median. FROZEN_7 turns them off = the frozen detector (iteration 7).
+ITERATION_9 = {"max_lean": 0.5, "max_torso_change": 0.25, "min_own_proportion": 0.7}
+FROZEN_7 = {"max_lean": None, "max_torso_change": None, "min_own_proportion": None}
 
 
 def _as_seq(t, lm, w, h, fps):
@@ -37,8 +43,16 @@ def _as_seq(t, lm, w, h, fps):
     return SimpleNamespace(frames=frames, source=SimpleNamespace(width=w, height=h, fps=fps))
 
 
-def windows_from_arrays(t: np.ndarray, lm: np.ndarray, w: float, h: float, fps: float, config) -> list[dict]:
-    """Feature windows from times (s) and landmarks (frames x 33 x 4, NaN without a pose)."""
+def windows_from_arrays(t: np.ndarray, lm: np.ndarray, w: float, h: float, fps: float, config,
+                        max_lean: float | None = None, max_torso_change: float | None = None,
+                        min_own_proportion: float | None = None) -> list[dict]:
+    """Feature windows from times (s) and landmarks (frames x 33 x 4, NaN without a pose).
+
+    `max_lean`, `max_torso_change` (iteration 8, docs/sway-anomaly-protocol.md; None = off, the frozen detector):
+    frames whose trunk leans more than `max_lean` torso lengths sideways from the walk's median lean, or whose torso
+    differs by more than `max_torso_change` (fraction) from the median of itself and two posed frames on each side,
+    are not usable. `min_own_proportion` (iteration 9): frames whose raw torso / hip-to-ankle proportion is below
+    this fraction of the walk's own median proportion are not usable."""
     from scipy.ndimage import median_filter
     from scipy.signal import butter, filtfilt
 
@@ -84,7 +98,23 @@ def windows_from_arrays(t: np.ndarray, lm: np.ndarray, w: float, h: float, fps: 
         prev = i
     lean = (px[:, [11, 12], 0].mean(1) - hip) / tor
     spread = np.abs(px[:, 27, 0] - px[:, 28, 0]) / tor
+    if min_own_proportion is not None:                   # iteration 9: the walk's own torso / leg proportion
+        raw_t = torso_lengths(_as_seq(t, lm, w, h, fps))
+        raw_l = np.nanmean(np.stack([np.linalg.norm((lm[:, a, :2] - lm[:, b, :2]) * [w, h], axis=1)
+                                     for a, b in ((23, 27), (24, 28))]), axis=0)
+        prop = np.where(np.nan_to_num(raw_l) > 0, raw_t / np.where(raw_l > 0, raw_l, np.nan), np.nan)
+        if np.isfinite(prop).any():
+            usable &= ~(np.nan_to_num(prop, nan=np.inf) < min_own_proportion * np.nanmedian(prop))
+    if max_torso_change is not None:                     # iteration 8: torso length steady (raw pose, not smoothed)
+        raw = torso_lengths(_as_seq(t, lm, w, h, fps))
+        pi = np.where(posed & (np.nan_to_num(raw) > 0))[0]
+        for j, i in enumerate(pi):
+            near = raw[pi[max(0, j - 2):j + 3]]
+            if abs(raw[i] - np.median(near)) > max_torso_change * np.median(near):
+                usable[i] = False
     lean_med = np.nanmedian(lean[usable]) if usable.any() else 0.0
+    if max_lean is not None:                             # iteration 8: trunk upright
+        usable &= ~(np.abs(np.nan_to_num(lean - lean_med, nan=np.inf)) > max_lean)
     run = np.full(len(t), -1)                            # continuous runs of usable frames
     idx = np.where(usable)[0]
     k = 0
@@ -116,16 +146,18 @@ def windows_from_arrays(t: np.ndarray, lm: np.ndarray, w: float, h: float, fps: 
     return out
 
 
-def windows(seq, config) -> list[dict]:
-    """Feature windows of one front-view walk (a PoseSequence)."""
+def windows(seq, config, **guards) -> list[dict]:
+    """Feature windows of one front-view walk (a PoseSequence), with iteration 9's guards unless `guards` (as in
+    `windows_from_arrays`) say otherwise; `**FROZEN_7` gives the frozen detector's windows."""
+    guards = {**ITERATION_9, **guards}
     t = np.array([f.timestamp_ms / 1000 for f in seq.frames], float)
     lm = np.full((len(seq.frames), 33, 4), np.nan)
     for i, f in enumerate(seq.frames):
         if f.landmarks is not None:
             lm[i] = f.landmarks
     s = seq.source
-    return windows_from_arrays(t, lm, float(s.width or 1), float(s.height or 1), float(s.fps or 0), config) \
-        if s.fps else []
+    return windows_from_arrays(t, lm, float(s.width or 1), float(s.height or 1), float(s.fps or 0), config,
+                               **guards) if s.fps else []
 
 
 def fit(baseline: list[list[dict]]) -> dict:

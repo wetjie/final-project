@@ -194,6 +194,28 @@ def test_window_stance_needs_twenty_per_side_and_uses_medians():
     assert abs(f["stance_time_symmetry_ratio"] - 64.0 / 60.0) < 1e-9
 
 
+def test_day_stance_left_out_with_too_few_stances(app, client, user, elderly, fake_model):
+    assert app.config["DAY_MIN_STANCES_PER_SIDE"] == 6                             # on by default (13 Nov 2026)
+    today = local_date(utcnow())
+    _stance_walk(elderly["id"], today, [60.0] * 3, [64.0] * 8)                    # left 3, right 8 stances
+    w = short_walk(elderly["id"], today, n_strides=12, minute=1)
+    for st in w.analysis.strides:                                                  # timing only, toe-offs not seen
+        st.stance_pct = None
+    db.session.commit()
+    today_so_far(elderly_row(elderly))
+    v = fake_model[-1][0]
+    assert "stance_pct_low" not in v and "swing_time_symmetry_ratio" not in v and "cadence" in v
+    _stance_walk(elderly["id"], today, [60.0] * 3, [], minute=2)                   # now 6 left, 8 right
+    today_so_far(elderly_row(elderly))
+    assert "stance_pct_low" in fake_model[-1][0]
+    app.config["DAY_MIN_STANCES_PER_SIDE"] = 0                                     # off: stance used without the count
+    try:
+        today_so_far(elderly_row(elderly))
+        assert "stance_pct_low" in fake_model[-1][0]
+    finally:
+        app.config["DAY_MIN_STANCES_PER_SIDE"] = 6
+
+
 def test_day_stance_from_the_last_days_only_when_switched_on(app, client, user, elderly, fake_model):
     today = local_date(utcnow())
     for back in range(1, 4):                       # three earlier days: left 60 %, right 64 %, 8 stances per side each

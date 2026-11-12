@@ -111,6 +111,21 @@ def test_another_camera_is_another_baseline(client, user, elderly, sway_on):
     assert notes("sway_change") == [] and sway_anomaly(s)["walks"] == 0
 
 
+def test_shared_devices_use_one_baseline(app, client, user, elderly, sway_on):
+    webcam, board = camera(elderly["id"], "computer"), camera(elderly["id"], "board")
+    baseline(elderly["id"], device=webcam)                                # 40 walks, 8 days, computer camera only
+    app.config["SWAY_SHARED_BASELINE_DEVICES"] = [webcam.id, board.id]
+    try:
+        s = front_walk(elderly["id"], unsteady(), device=board, check=True)
+        b = sway_anomaly(s)
+        assert b["walks"] == 40 and b["days"] == 8 and b["changed"] and len(notes("sway_change")) == 1
+        board.placed_at = utcnow()                                        # moving either camera restarts the baseline
+        db.session.commit()
+        assert sway_anomaly(s)["walks"] == 0
+    finally:
+        app.config["SWAY_SHARED_BASELINE_DEVICES"] = []
+
+
 def test_moved_endpoint_sets_placement(client, user, elderly):
     created = client.post(f"/api/v1/elderly/{elderly['id']}/devices", json={"name": "Corridor"},
                           headers=user["h"]).get_json()["data"]

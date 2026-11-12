@@ -56,7 +56,7 @@ SERVER = os.environ.get("PAPA_GO_SERVER", "http://127.0.0.1:5000").rstrip("/")
 MAX_UPLOAD_MB = 200
 
 KEEP_DIR = os.environ.get("PAPA_GO_KEEP_DIR", "").strip()   # set: recordings are kept there (dev data collection)
-UPLOADS = Path(KEEP_DIR) if KEEP_DIR else Path(tempfile.mkdtemp(prefix="papa_go_viewer_"))
+UPLOADS = Path(KEEP_DIR).resolve() if KEEP_DIR else Path(tempfile.mkdtemp(prefix="papa_go_viewer_"))
 UPLOADS.mkdir(parents=True, exist_ok=True)
 DEVICE_UPLOADS = Path(os.environ.get("PAPA_GO_UPLOAD_DIR", ROOT / "backend" / "instance" / "uploads"))
 if not KEEP_DIR:

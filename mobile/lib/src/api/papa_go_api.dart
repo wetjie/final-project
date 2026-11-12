@@ -130,6 +130,10 @@ class PapaGoApi {
   Future<void> updateDevice(String elderlyId, String deviceId, {required double vfovDeg}) =>
       client.patch('/elderly/$elderlyId/devices/$deviceId', {'camera_vfov_deg': vfovDeg});
 
+  /// The camera was moved: walk-by-walk personal baselines (sway) start again from now.
+  Future<Device> deviceMoved(String elderlyId, String deviceId) async =>
+      Device.fromJson((await client.post('/elderly/$elderlyId/devices/$deviceId/moved')).data as Json);
+
   Future<void> deleteDevice(String elderlyId, String deviceId) =>
       client.delete('/elderly/$elderlyId/devices/$deviceId');
 

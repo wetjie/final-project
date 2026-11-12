@@ -129,11 +129,11 @@ static bool initCamera() {
   sensor_t* s = esp_camera_sensor_get();
   if (s != nullptr) {
     // Same orientation and exposure settings as the original sketch.
-    // NOTE: vflip without hmirror mirrors the picture left-right if the camera
-    // is physically upside down; that swaps the pose model's LEFT/RIGHT labels
-    // (stance_pct_left/right). Check the orientation in the preview.
-    s->set_vflip(s, 1);
-    s->set_hmirror(s, 0);
+    // Upright mount: vflip 1, hmirror 0 (as in the original sketch). Upside-down mount
+    // (CAMERA_UPSIDE_DOWN): both flipped, which is a 180-degree turn, not a mirror, so the
+    // pose model's LEFT/RIGHT labels stay correct. Check the orientation in the preview.
+    s->set_vflip(s, CAMERA_UPSIDE_DOWN ? 0 : 1);
+    s->set_hmirror(s, CAMERA_UPSIDE_DOWN ? 1 : 0);
     s->set_exposure_ctrl(s, 1);
     s->set_aec2(s, 1);
     s->set_ae_level(s, 2);
@@ -165,6 +165,7 @@ static void connectWifi(uint32_t timeoutMs) {
   }
   lastRadioMs = millis();
   if (WiFi.status() == WL_CONNECTED) {
+    WiFi.setSleep(WIFI_MODEM_SLEEP);   // see config.h
     WiFi.setTxPower(WIFI_TX_POWER);
     Serial.printf("\n[wifi] connected, IP %s, RSSI %d dBm, tx power %.1f dBm\n", WiFi.localIP().toString().c_str(),
                   WiFi.RSSI(), WiFi.getTxPower() / 4.0f);
@@ -241,6 +242,10 @@ static void sendHeartbeat() {
 static uint8_t* motionRgb = nullptr;      // 80x60 RGB565 decode of a frame
 static uint8_t motionPrev[MOTION_W * MOTION_H];
 static uint8_t motionCur[MOTION_W * MOTION_H];
+#ifdef LUMA_DIAG
+static uint8_t lumaAlt[MOTION_W * MOTION_H], lumaAltPrev[MOTION_W * MOTION_H];
+static bool lumaAltHave = false;
+#endif
 static bool motionHavePrev = false;
 static int idleNoise[IDLE_NOISE_SAMPLES];
 static int idleNoiseCount = 0, idleNoiseNext = 0;
@@ -267,16 +272,25 @@ static bool lumaOf(const camera_fb_t* fb, uint8_t* out) {
   if (fb->width / 8 != MOTION_W || fb->height / 8 != MOTION_H) return false;
   if (!jpg2rgb565(fb->buf, fb->len, motionRgb, JPG_SCALE_8X)) return false;
   for (int i = 0; i < MOTION_W * MOTION_H; i++) {
-    uint8_t hi = motionRgb[2 * i], lo = motionRgb[2 * i + 1];       // big-endian RGB565
+    // jpg2rgb565 writes the low byte first. Reading it the other way round (before 0.9.5) turned small colour
+    // differences into brightness jumps: an empty room changed by 38-74 per mille every 2 s (firmware/README.md)
+    uint8_t lo = motionRgb[2 * i], hi = motionRgb[2 * i + 1];
     int r = (hi >> 3) << 3, g = (((hi & 0x07) << 3) | (lo >> 5)) << 2, b = (lo & 0x1F) << 3;
     out[i] = (uint8_t)((77 * r + 150 * g + 29 * b) >> 8);
+#ifdef LUMA_DIAG
+    {   // the other byte order, for the diagnostic build only
+      uint8_t h2 = lo, l2 = hi;
+      int r2 = (h2 >> 3) << 3, g2 = (((h2 & 0x07) << 3) | (l2 >> 5)) << 2, b2 = (l2 & 0x1F) << 3;
+      lumaAlt[i] = (uint8_t)((77 * r2 + 150 * g2 + 29 * b2) >> 8);
+    }
+#endif
   }
   return true;
 }
 
 // Per mille of pixels of `a` and `b` whose brightness differs by more than MOTION_PIXEL_DELTA, after
 // removing an overall brightness change (auto-exposure, lights).
-static int changedPermille(const uint8_t* a, const uint8_t* b) {
+static int changedPermille(const uint8_t* a, const uint8_t* b, int delta = MOTION_PIXEL_DELTA) {
   long sumA = 0, sumB = 0;
   for (int i = 0; i < MOTION_W * MOTION_H; i++) {
     sumA += a[i];
@@ -285,7 +299,7 @@ static int changedPermille(const uint8_t* a, const uint8_t* b) {
   int shift = (int)((sumA - sumB) / (MOTION_W * MOTION_H));
   int changed = 0;
   for (int i = 0; i < MOTION_W * MOTION_H; i++) {
-    if (abs((int)a[i] - (int)b[i] - shift) > MOTION_PIXEL_DELTA) changed++;
+    if (abs((int)a[i] - (int)b[i] - shift) > delta) changed++;
   }
   return changed * 1000 / (MOTION_W * MOTION_H);
 }
@@ -367,7 +381,7 @@ static int captureBurst() {
       uint32_t t0 = millis();
       int pm = motionPermille(fb);
       // someone in view: the picture differs from the empty room, or (no empty-room picture yet) it moves
-      int present = (pm != -1 && haveBackground) ? changedPermille(motionCur, background) : -1;
+      int present = (pm != -1 && haveBackground) ? changedPermille(motionCur, background, PRESENCE_PIXEL_DELTA) : -1;
       motionMs += millis() - t0;
       if (pm >= 0) {
         motionChecks++;
@@ -727,7 +741,18 @@ void loop() {
     if (fb) {
       int pm = motionPermille(fb);
       esp_camera_fb_return(fb);
-      if (pm != -1) roomDiff = haveBackground ? changedPermille(motionCur, background) : -1;
+      if (pm != -1) roomDiff = haveBackground ? changedPermille(motionCur, background, PRESENCE_PIXEL_DELTA) : -1;
+#ifdef LUMA_DIAG
+      if (pm != -1) {
+        long s1 = 0, s2 = 0;
+        for (int i = 0; i < MOTION_W * MOTION_H; i++) { s1 += motionCur[i]; s2 += lumaAlt[i]; }
+        int alt = lumaAltHave ? changedPermille(lumaAlt, lumaAltPrev) : -1;
+        Serial.printf("[diag] noise now %d (alt order %d), mean luma %ld (alt order %ld)\n", pm, alt,
+                      s1 / (MOTION_W * MOTION_H), s2 / (MOTION_W * MOTION_H));
+        memcpy(lumaAltPrev, lumaAlt, sizeof(lumaAlt));
+        lumaAltHave = true;
+      }
+#endif
       if (pm >= 0 && pm < motionThreshold()) {     // nothing moved for IDLE_NOISE_MS: the empty room
         memcpy(background, motionCur, sizeof(background));
         haveBackground = true;

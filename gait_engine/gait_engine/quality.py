@@ -96,6 +96,11 @@ def assess(seq: PoseSequence, t: QualityThresholds = QualityThresholds()) -> Qua
             # out-of-frame frames are simply left out of the analysis.)
             xy = stacked[:, FRAME_CHECK_LANDMARKS][:, :, [X, Y]]
             out = float(((xy < 0) | (xy > 1)).any(axis=(1, 2)).mean())
+            if out > t.max_out_of_frame_fraction and t.side_view_head_fallback and view.view is not None:
+                # side view: the measurement uses feet and hips, not the head; a low or close camera cuts the
+                # head first (docs/placement-protocol.md, sixteenth change)
+                xy = stacked[:, FRONT_FRAME_LANDMARKS][:, :, [X, Y]]
+                out = float(((xy < 0) | (xy > 1)).any(axis=(1, 2)).mean())
             if out > t.max_out_of_frame_fraction:
                 issues.append(QualityIssue(
                     "body_not_in_frame",

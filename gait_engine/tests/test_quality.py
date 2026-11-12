@@ -48,9 +48,15 @@ class QualityRuleTests(unittest.TestCase):
         self.assertEqual(codes(r), ["low_leg_visibility"])
 
     def test_body_must_be_in_frame(self):
-        self.assertEqual(codes(assess(sequence(head_cut_every=4))), ["body_not_in_frame"])   # 25%
-        self.assertTrue(assess(sequence(head_cut_every=20)).passed)                          # 5%, under 10%
-        self.assertTrue(assess(sequence(head_cut_every=4), QualityThresholds(max_out_of_frame_fraction=0.3)).passed)
+        self.assertEqual(codes(assess(sequence(feet_cut_every=4))), ["body_not_in_frame"])   # 25%
+        self.assertTrue(assess(sequence(feet_cut_every=20)).passed)                          # 5%, under 10%
+        self.assertTrue(assess(sequence(feet_cut_every=4), QualityThresholds(max_out_of_frame_fraction=0.3)).passed)
+
+    def test_side_view_does_not_need_the_head(self):
+        # docs/placement-protocol.md, sixteenth change: the side measurement uses feet and hips
+        self.assertTrue(assess(sequence(head_cut_every=4)).passed)                           # head out 25%
+        old = QualityThresholds(side_view_head_fallback=False)
+        self.assertEqual(codes(assess(sequence(head_cut_every=4), old)), ["body_not_in_frame"])
 
     def test_unsupported_view(self):
         # hips 0.15 of the width apart (front/oblique) and no walking towards the camera

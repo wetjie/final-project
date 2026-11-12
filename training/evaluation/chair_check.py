@@ -3,7 +3,8 @@ to the camera). Runs the quality check and the front measurement with today's vi
 `retry_tiles` on (the three earlier still-object rules were removed after they failed; the head fallback is
 on by default since engine 0.3.7).
 
-    python training/evaluation/chair_check.py [--workers 2] [--mode retry_tiles|retry_detector]
+    python training/evaluation/chair_check.py [--workers 2] [--mode retry_tiles|retry_detector|retry_segmenter]
+                                              [--only webcam_ec40,webcam_9578]
 """
 from __future__ import annotations
 
@@ -44,7 +45,9 @@ def main() -> None:
     with ProcessPoolExecutor(n) as ex:
         rows = []
         mode = sys.argv[sys.argv.index("--mode") + 1] if "--mode" in sys.argv else "retry_tiles"
-        for r in ex.map(one, [(str(p), mode) for p in VIDEOS]):
+        only = tuple(sys.argv[sys.argv.index("--only") + 1].split(",")) if "--only" in sys.argv else None
+        videos = [p for p in VIDEOS if only is None or p.stem.startswith(only)]
+        for r in ex.map(one, [(str(p), mode) for p in videos]):
             rows.append(r)
             print(r["file"], r["off"]["passed"], r["off"]["strides"], r["off"]["posed"], "->", r["on"]["passed"],
                   r["on"]["strides"], r["on"]["posed"], r["on"]["issues"], f'{r["off"]["seconds"]}s -> {r["on"]["seconds"]}s',

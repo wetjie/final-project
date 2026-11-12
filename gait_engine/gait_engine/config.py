@@ -59,6 +59,13 @@ class PoseSettings:
     detector_model_path: Path = Path(__file__).resolve().parents[1] / "models" / "efficientdet_lite0.tflite"
     detector_min_score: float = 0.3            # [engineering]
     detector_max_people: int = 2
+    # thirteenth change: DeepLab-V3 segmentation (person class) on the three tiles; the pose runs on a crop around
+    # the largest person region; off until it passes (model file git-ignored, test only)
+    retry_segmenter: bool = False
+    # docs/accuracy-protocol.md, 3D experiment: keep MediaPipe's world landmarks (metres) with each pose; off
+    keep_world_landmarks: bool = False
+    segmenter_model_path: Path = Path(__file__).resolve().parents[1] / "models" / "deeplab_v3.tflite"
+    segmenter_min_region_px: int = 150         # [engineering] smaller "person" regions are noise (a fan)
 
 
 @dataclass(frozen=True)
@@ -97,6 +104,10 @@ class QualityThresholds:
     # [test set] 2 Nov 2026: only when the rule above finds no view, try it without the head (living room,
     # close to the camera: 19 pilots 14 -> 18 passed; GPJATK and LIVE test unchanged)
     front_view_head_fallback: bool = True
+    # [owner's counts, 8 Nov 2026] docs/placement-protocol.md, sixteenth change: a side view whose only cut-off part is
+    # the head is judged without it (the side measurement uses feet and hips). Passed: GPJATK dev identical, 10/26 side
+    # walks unchanged, the owner's counts on the rescued home side walks within 1 per stretch
+    side_view_head_fallback: bool = True
     # Turns: the body is side-on, so shoulder width / torso length drops (owner's corridor
     # videos: ~0.63 walking straight, 0.03-0.27 in turns). [engineering]
     front_turn_ratio_fraction: float = 0.6      # below 60 % of the median ratio = turning
@@ -183,6 +194,8 @@ class GaitSettings:
     front_min_still_s: float = 0.8
     front_still_size_rate: float = 0.08     # below this size change per second (the view decision's limit)
     front_still_sideways: float = 0.5       # and below this many torso lengths per second sideways
+    front_edge_min_still_s: float = 0.0     # fourteenth change (docs/placement-protocol.md): standing cut by the start
+                                            #   or end of the poses counts from this long in view; 0 = off until it passes
     # docs/front-speed-protocol.md: fit the speed on each one-direction piece of a stretch (a stretch that
     # holds a turn gave ~0 m/s): "sign" (every change of direction; failed the test split), "turns"
     # (only at detected turns; [test set] 2 Nov 2026, home speed CV 41.6 -> 5.0 %, GPJATK unchanged), "off"
@@ -194,9 +207,20 @@ class GaitSettings:
     # [dev set, test set] 2 Nov 2026: step = largest ankle gap this close to each strike; 0 = myogait's gap
     # at its own strike frame. GPJATK test side stride length 0.854 -> 0.914 (docs/side-distance-protocol.md)
     side_step_window_s: float = 0.08
+    # docs/placement-protocol.md, eighteenth change: side-view cadence must agree with the ankle-distance rhythm
+    # (label-free) within front_max_disagreement, else timing is withheld; off until it passes
+    side_cadence_check: bool = False
+    # [dev set, test set] eighteenth change v3 (docs/placement-protocol.md): side-view timing withheld when
+    # |stride - 2 x step| / stride exceeds this (a doubled or halved count, e.g. legs mixed up). Limit chosen on the
+    # GPJATK dev split; test split unchanged (78/78), home 192.7 walk caught, counted home walks kept. 0 = off
+    side_stride_step_guard: float = 0.20
     # docs/livingroom-freewalk-protocol.md change 1: in a front-view recording, stretches walked across the picture are
     # measured with the side method and their strides joined; off until it passes
     mixed_view_strides: bool = False
+    # [engineering] docs/livingroom-freewalk-protocol.md change 2: for measurement only, a frame in which BOTH legs'
+    # mean visibility (knee, ankle, heel, toe) is below this is treated as having no pose (legs hidden by furniture:
+    # MediaPipe guesses them). 0.1 picked after looking at the 9 Nov free walks; 0 = off until it passes
+    occlusion_max_leg_visibility: float = 0.0
     # [owner's counts, 6 Nov 2026] docs/placement-protocol.md, twelfth change: when a front recording's cadence is not
     # confirmed, keep only the walking stretches whose cadence is confirmed alone. Passed on 110 recordings (none lose
     # strides, 6 rescued and checked against the owner's counts), GPJATK dev unchanged
@@ -220,6 +244,8 @@ class EngineConfig:
             pose = replace(pose, model_path=Path(env["GAIT_POSE_MODEL_PATH"]))
         if env.get("GAIT_POSE_RETRY_TILES"):            # for experiments (docs/placement-protocol.md)
             pose = replace(pose, retry_tiles=env["GAIT_POSE_RETRY_TILES"].strip().lower() in {"1", "true", "yes"})
+        if env.get("GAIT_POSE_RETRY_SEGMENTER"):        # for experiments (docs/placement-protocol.md, thirteenth)
+            pose = replace(pose, retry_segmenter=env["GAIT_POSE_RETRY_SEGMENTER"].strip().lower() in {"1", "true", "yes"})
         return cls(
             limits=_override(cfg.limits, env, "GAIT_LIMIT_"),
             pose=pose,

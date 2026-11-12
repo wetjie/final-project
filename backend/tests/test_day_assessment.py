@@ -167,3 +167,88 @@ def test_real_model_on_a_pooled_day(app, client, user, elderly):
     (r,) = today_so_far(elderly_row(elderly))
     assert r["method"] == "random_forest" and r["outcome"] in ("flagged", "no_flag_raised")
     assert r["model_version"].startswith("gait_rf_v2") and 0 <= r["model_score"] <= 1
+
+
+# docs/home-baseline-protocol.md, seventeenth change: stance inputs from the last N days (off by default)
+
+def _stance_walk(eid, day, left, right, minute=0):
+    """A walk whose strides carry the given stance % per side (one stride per value)."""
+    s = short_walk(eid, day, n_strides=0, minute=minute)
+    for i, p in enumerate(left):
+        s.analysis.strides.append(GaitStride(side="left", start_s=1.0 + i, duration_s=1.2, stance_pct=p))
+    for i, p in enumerate(right):
+        s.analysis.strides.append(GaitStride(side="right", start_s=1.5 + i, duration_s=1.2, stance_pct=p))
+    db.session.commit()
+    return s
+
+
+def test_window_stance_needs_twenty_per_side_and_uses_medians():
+    from app.day_assessment import window_stance
+    from types import SimpleNamespace as S
+    few = [S(side="left", stance_pct=60.0, duration_s=1.2)] * 19 + [S(side="right", stance_pct=60.0, duration_s=1.2)] * 30
+    assert window_stance(few) == {}
+    many = ([S(side="left", stance_pct=p, duration_s=1.2) for p in [60.0] * 19 + [99.0]]
+            + [S(side="right", stance_pct=64.0, duration_s=1.2)] * 20)
+    f = window_stance(many)
+    assert f["stance_pct_high"] == 64.0 and f["stance_pct_low"] == 60.0          # median: the 99 % outlier ignored
+    assert abs(f["stance_time_symmetry_ratio"] - 64.0 / 60.0) < 1e-9
+
+
+def test_day_stance_left_out_with_too_few_stances(app, client, user, elderly, fake_model):
+    assert app.config["DAY_MIN_STANCES_PER_SIDE"] == 6                             # on by default (13 Nov 2026)
+    today = local_date(utcnow())
+    _stance_walk(elderly["id"], today, [60.0] * 3, [64.0] * 8)                    # left 3, right 8 stances
+    w = short_walk(elderly["id"], today, n_strides=12, minute=1)
+    for st in w.analysis.strides:                                                  # timing only, toe-offs not seen
+        st.stance_pct = None
+    db.session.commit()
+    today_so_far(elderly_row(elderly))
+    v = fake_model[-1][0]
+    assert "stance_pct_low" not in v and "swing_time_symmetry_ratio" not in v and "cadence" in v
+    _stance_walk(elderly["id"], today, [60.0] * 3, [], minute=2)                   # now 6 left, 8 right
+    today_so_far(elderly_row(elderly))
+    assert "stance_pct_low" in fake_model[-1][0]
+    app.config["DAY_MIN_STANCES_PER_SIDE"] = 0                                     # off: stance used without the count
+    try:
+        today_so_far(elderly_row(elderly))
+        assert "stance_pct_low" in fake_model[-1][0]
+    finally:
+        app.config["DAY_MIN_STANCES_PER_SIDE"] = 6
+
+
+def test_day_stance_from_the_last_days_only_when_switched_on(app, client, user, elderly, fake_model):
+    today = local_date(utcnow())
+    for back in range(1, 4):                       # three earlier days: left 60 %, right 64 %, 8 stances per side each
+        _stance_walk(elderly["id"], today - timedelta(days=back), [60.0] * 8, [64.0] * 8)
+    _stance_walk(elderly["id"], today, [75.0] * 6, [62.0] * 6)                     # today alone: left 75 %
+    short_walk(elderly["id"], today, n_strides=12, minute=1)
+    today_so_far(elderly_row(elderly))
+    assert fake_model[-1][0]["stance_pct_high"] == 67.5                           # off: today's own (6 x 75 + 6 x 60) / 12
+    app.config["DAY_STANCE_WINDOW_DAYS"] = 7
+    try:
+        today_so_far(elderly_row(elderly))
+        v = fake_model[-1][0]
+        assert v["stance_pct_high"] == 64.0 and v["stance_pct_low"] == 60.0       # 4 days, 36 stances per side, medians
+    finally:
+        app.config["DAY_STANCE_WINDOW_DAYS"] = 0
+
+
+def test_window_steps_needs_twenty_per_side_and_uses_medians():
+    from app.day_assessment import window_steps
+    from gait_engine.schemas import StrideRecord
+
+    def walk(n, left_step=0.5, right_step=0.6):
+        """Alternating strikes: right then left; each stride = the two steps around it."""
+        t, out, side = 1.0, [], "right"
+        strikes = []
+        for i in range(n * 2 + 2):
+            strikes.append((t, side))
+            t += left_step if side == "right" else right_step   # the step that ENDS on the other side
+            side = "left" if side == "right" else "right"
+        for (t0, s0), (_, _), (t2, s2) in zip(strikes, strikes[1:], strikes[2:]):
+            out.append(StrideRecord(s0, t0, t2 - t0, 60.0))
+        return out
+
+    assert window_steps([walk(5)]) == {}                                  # about 10 steps per side: too few
+    r = window_steps([walk(12), walk(12)])
+    assert abs(r["step_time_symmetry_ratio"] - 0.6 / 0.5) < 1e-6

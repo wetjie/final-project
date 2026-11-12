@@ -162,6 +162,24 @@ def measure(seq: PoseSequence, settings: GaitSettings = GaitSettings(), subject=
     if n_cycles < settings.min_cycles or not c.steps:
         return _no_timing(metrics, n_cycles, warnings + [f"only {n_cycles} gait cycle(s) detected"], events)
 
+    if settings.side_stride_step_guard > 0 and c.strides:   # docs/placement-protocol.md, eighteenth change v3
+        mismatch, stride, step = stride_step_mismatch(c)
+        if mismatch > settings.side_stride_step_guard:
+            return _no_timing(metrics, n_cycles, warnings + [
+                f"strides ({stride:.2f} s) do not last two steps ({step:.2f} s): contacts were probably counted twice "
+                "or missed (left and right legs mixed up)"], events)
+    if settings.side_cadence_check:                      # docs/placement-protocol.md, eighteenth change (v1/v2, failed)
+        cadence = 60.0 / float(np.mean(c.steps))
+        other = ankle_gap_cadence(seq, settings)
+        if other is None:
+            warnings.append("cadence not cross-checked: the ankle-distance signal was not clearly periodic")
+        elif abs(cadence - other) / ((cadence + other) / 2) > settings.front_max_disagreement:
+            return _no_timing(metrics, n_cycles, warnings + [
+                f"cadence {cadence:.1f} steps/min not confirmed by the ankle-distance rhythm ({other:.1f}) within "
+                f"{settings.front_max_disagreement:.0%}"], events)
+        else:
+            warnings.append(f"cadence confirmed: ankle-distance rhythm {other:.1f} vs {cadence:.1f} steps/min")
+
     low = (LOW_RELIABILITY.format(n=settings.min_strides_reliable_mean)
            if n_cycles < settings.min_strides_reliable_mean else None)
     if low:
@@ -184,6 +202,45 @@ def measure(seq: PoseSequence, settings: GaitSettings = GaitSettings(), subject=
     metrics.update(side_distances(report, height, low, _side_scale_factor(data, height, settings.side_scale),
                                   metrics["stride_time"].value if settings.side_speed_from_stride else None))
     return GaitMeasurement(metrics, n_cycles, warnings, events, stride_records(c, settings))
+
+
+def stride_step_mismatch(c: EventCycles) -> tuple[float, float, float]:
+    """(|mean stride - 2 x mean step| / mean stride, mean stride, mean step). A stride lasts about two steps whatever
+    the left/right labels; a doubled or halved contact count breaks that (docs/placement-protocol.md, eighteenth
+    change v3)."""
+    step = float(np.mean(c.steps))
+    stride = float(np.mean([d for _, d, _, _ in c.strides]))
+    return abs(stride - 2 * step) / stride, stride, step
+
+
+def ankle_gap_cadence(seq: PoseSequence, settings: GaitSettings) -> float | None:
+    """Cadence (steps/min) from the rhythm of the horizontal distance between the ankles, which peaks once per step
+    whichever ankle is labelled left (docs/placement-protocol.md, eighteenth change); None if not clearly periodic."""
+    from .config import QualityThresholds
+    from .periodicity import step_period
+    from .views import side_stretches
+    fps = seq.source.fps
+    w = seq.source.width or 1
+    if not fps:
+        return None
+    t = np.array([f.timestamp_ms / 1000 for f in seq.frames], float)
+    gap = np.array([abs(f.landmarks[27, 0] - f.landmarks[28, 0]) * w if f.landmarks is not None else np.nan
+                    for f in seq.frames])
+    periods, weights = [], []
+    # version 2: only inside the stretches walked across the picture (turns, standing, entering and leaving the
+    # picture slowed the whole recording's rhythm)
+    for s, e in side_stretches(seq, QualityThresholds()):
+        ok = ~np.isnan(gap[s:e])
+        if ok.sum() < 4:
+            continue
+        tt, gg = t[s:e], gap[s:e]
+        first, last = np.flatnonzero(ok)[[0, -1]]
+        x = np.interp(tt[first:last + 1], tt[ok], gg[ok])
+        p = step_period(x, fps, settings.min_step_s, settings.max_step_s)
+        if p is not None:
+            periods.append(p)
+            weights.append(e - s)
+    return None if not periods else 60.0 / float(np.average(periods, weights=weights))
 
 
 def _peak_gap_stride(data: dict, strikes, window_s: float, height_m: float) -> float | None:

@@ -15,10 +15,11 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass, field
 from enum import Enum
 
-ENGINE_SCHEMA_VERSION = "8"   # 2: QualityReport.view; 3: symmetry ratios; 4: distances may be ESTIMATED;
+ENGINE_SCHEMA_VERSION = "9"   # 2: QualityReport.view; 3: symmetry ratios; 4: distances may be ESTIMATED;
                               # 5: GaitResult.strides (per-stride records) and Measurement.interval;
                               # 6: step_time_symmetry_ratio; 7: GaitResult.sway (front view, experimental);
-                              # 8: GaitResult.steady_strides (front view, for the day's variability)
+                              # 8: GaitResult.steady_strides (front view, for the day's variability);
+                              # 9: GaitResult.sway_windows (front view, personal sway anomaly, experimental)
 
 DISCLAIMER = (
     "Prototype for abnormal-gait awareness only. It does not diagnose, predict "
@@ -184,6 +185,9 @@ class GaitResult:
     strides: tuple[StrideRecord, ...] = ()
     sway: Sway | None = None
     steady_strides: tuple[float, ...] = ()   # front view: durations (s) of steady strides, pooled per day
+    # front view: 1 s feature windows for the personal sway anomaly score (gait_engine.sway_anomaly), each
+    # {"t", "hip_range", "trunk_lean", "foot_spread", "hip_speed"}; experimental (docs/sway-anomaly-protocol.md)
+    sway_windows: tuple[dict, ...] = ()
 
     def __post_init__(self):
         unknown = set(self.metrics) - set(METRIC_UNITS)
@@ -194,7 +198,7 @@ class GaitResult:
                 raise ValueError(f"{name} must be in {METRIC_UNITS[name]}, got {m.unit}")
         if not self.quality.passed:
             measured = [n for n, m in self.metrics.items() if m.status is not MeasurementStatus.UNAVAILABLE]
-            if measured or self.strides or self.sway is not None:
+            if measured or self.strides or self.sway is not None or self.sway_windows:
                 raise ValueError("a recording that failed quality checks cannot carry measurements")
 
     def to_dict(self) -> dict:

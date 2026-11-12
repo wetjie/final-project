@@ -80,9 +80,14 @@ def analyse_detailed(open_source, origin: DataOrigin, config: EngineConfig | Non
     m, segments = _measure(check.pose, view, config, subject, segments)
     from .uncertainty import add_intervals
     m.metrics = add_intervals(m.metrics, m.strides)
+    sway_windows = ()
+    from .views import FRONT
+    if view == FRONT:                                            # docs/sway-anomaly-protocol.md (experimental)
+        from .sway_anomaly import windows
+        sway_windows = tuple(windows(check.pose, config))
     result = GaitResult(origin, check.quality, m.metrics, m.cycles_detected, versions, tuple(m.warnings),
                         strides=tuple(m.strides), sway=front_sway(check.pose, view, config, m.strides, segments),
-                        steady_strides=tuple(m.steady))
+                        steady_strides=tuple(m.steady), sway_windows=sway_windows)
     return AnalysisDetail(result, check, m)
 
 
@@ -123,6 +128,8 @@ def _measure(seq: PoseSequence, view: str | None, config: EngineConfig, subject,
     from .gait import measure
     from .views import FRONT
 
+    if config.gait.occlusion_max_leg_visibility > 0:
+        seq = hide_occluded_legs(seq, config.gait.occlusion_max_leg_visibility)
     if view == FRONT:
         from .frontal import measure_front
         if segments is None:
@@ -163,6 +170,24 @@ def _measure(seq: PoseSequence, view: str | None, config: EngineConfig, subject,
             f"frame rate {fps:.1f} fps is below the {config.quality.validated_min_fps:g} fps used in the "
             "validation studies (Stenum et al. 2024; Mehdizadeh et al. 2021): event timing is less certain")
     return m, segments
+
+
+LEFT_LEG, RIGHT_LEG = [25, 27, 29, 31], [26, 28, 30, 32]   # knee, ankle, heel, toe
+
+
+def hide_occluded_legs(seq: PoseSequence, max_visibility: float) -> PoseSequence:
+    """docs/livingroom-freewalk-protocol.md change 2: frames whose legs are BOTH below `max_visibility` (mean of knee,
+    ankle, heel, toe) lose their pose, so guessed legs behind furniture do not become gait events."""
+    from dataclasses import replace as dc_replace
+    from .pose import PoseSequence as Seq
+
+    frames = []
+    for f in seq.frames:
+        if f.landmarks is not None and max(float(f.landmarks[LEFT_LEG, 3].mean()),
+                                           float(f.landmarks[RIGHT_LEG, 3].mean())) < max_visibility:
+            f = dc_replace(f, landmarks=None, world=None)
+        frames.append(f)
+    return Seq(seq.source, frames, seq.model)
 
 
 def _with_side_stretches(seq: PoseSequence, m, config: EngineConfig, subject):

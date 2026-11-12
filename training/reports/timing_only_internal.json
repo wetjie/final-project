@@ -1,0 +1,66 @@
+{
+ "v2": {
+  "auc": 0.93,
+  "sensitivity": 0.802,
+  "specificity": 0.955,
+  "balanced_accuracy": 0.879,
+  "sd_balanced_accuracy": 0.019,
+  "n_rows": 385,
+  "n_stroke": 48,
+  "SM_flag_rate_by_speed": {
+   "C1": 0.033,
+   "C2": 0.082,
+   "C3": 0.09,
+   "C4": 0.045,
+   "C5": 0.0
+  }
+ },
+ "v2-noage": {
+  "auc": 0.893,
+  "sensitivity": 0.66,
+  "specificity": 0.953,
+  "balanced_accuracy": 0.807,
+  "sd_balanced_accuracy": 0.014,
+  "n_rows": 390,
+  "n_stroke": 48,
+  "SM_flag_rate_by_speed": {
+   "C1": 0.325,
+   "C2": 0.074,
+   "C3": 0.108,
+   "C4": 0.052,
+   "C5": 0.0
+  }
+ },
+ "timing+age": {
+  "auc": 0.887,
+  "sensitivity": 0.685,
+  "specificity": 0.955,
+  "balanced_accuracy": 0.82,
+  "sd_balanced_accuracy": 0.019,
+  "n_rows": 385,
+  "n_stroke": 48,
+  "SM_flag_rate_by_speed": {
+   "C1": 0.4,
+   "C2": 0.08,
+   "C3": 0.078,
+   "C4": 0.051,
+   "C5": 0.0
+  }
+ },
+ "timing": {
+  "auc": 0.815,
+  "sensitivity": 0.483,
+  "specificity": 0.953,
+  "balanced_accuracy": 0.718,
+  "sd_balanced_accuracy": 0.013,
+  "n_rows": 390,
+  "n_stroke": 48,
+  "SM_flag_rate_by_speed": {
+   "C1": 0.225,
+   "C2": 0.122,
+   "C3": 0.112,
+   "C4": 0.054,
+   "C5": 0.0
+  }
+ }
+}

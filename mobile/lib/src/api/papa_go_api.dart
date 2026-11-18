@@ -51,6 +51,13 @@ class PapaGoApi {
 
   Future<FamilyMember> me() async => FamilyMember.fromJson((await client.get('/me')).data as Json);
 
+  /// This phone receives the signed-in member's push notifications (Firebase Cloud Messaging token).
+  Future<void> registerPushToken(String token, String platform) =>
+      client.post('/me/push-token', {'token': token, 'platform': platform});
+
+  /// Sign-out: stop pushing to this phone.
+  Future<void> removePushToken(String token) => client.delete('/me/push-token', {'token': token});
+
   Future<FamilyMember> updateMe({String? fullName, String? phone, String? relationship}) async {
     final r = await client.patch('/me', {
       'full_name': ?fullName,

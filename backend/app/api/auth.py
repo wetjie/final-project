@@ -5,7 +5,7 @@ from flask import g
 from werkzeug.exceptions import Conflict, Unauthorized
 
 from ..extensions import db
-from ..models import Account, FamilyMember, Setting, utcnow
+from ..models import Account, FamilyMember, PushToken, Setting, utcnow
 from ..responses import ok
 from ..security import find_refresh_token, hash_password, issue_tokens, require_auth, verify_password
 from ..validation import EMAIL_RE, Fields, json_body
@@ -107,3 +107,35 @@ def put_settings():
     g.family_member.setting.notification_enabled = v["notification_enabled"]
     db.session.commit()
     return ok(g.family_member.setting.to_dict())
+
+
+PUSH_PLATFORMS = ("android", "ios")
+
+
+@api_v1.post("/me/push-token")
+@require_auth
+def register_push_token():
+    """This phone receives the signed-in member's push notifications. A token already registered to another account
+    (someone else signed in on this phone before) moves to this account."""
+    v = (Fields(json_body()).string("token", required=True, max_len=512)
+         .string("platform", required=True, choices=PUSH_PLATFORMS).done())
+    row = PushToken.query.filter_by(token=v["token"]).first()
+    if row is None:
+        row = PushToken(token=v["token"], family_member=g.family_member, platform=v["platform"])
+        db.session.add(row)
+    else:
+        row.family_member, row.platform, row.updated_at = g.family_member, v["platform"], utcnow()
+    db.session.commit()
+    return ok({"registered": True, "platform": row.platform})
+
+
+@api_v1.delete("/me/push-token")
+@require_auth
+def remove_push_token():
+    """Stop pushing to this phone (sign-out). Only the member's own token can be removed."""
+    v = Fields(json_body()).string("token", required=True, max_len=512).done()
+    row = PushToken.query.filter_by(token=v["token"], family_member_id=g.family_member.id).first()
+    if row is not None:
+        db.session.delete(row)
+        db.session.commit()
+    return ok({"removed": row is not None})

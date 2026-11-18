@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'src/api/api_client.dart';
 import 'src/api/papa_go_api.dart';
 import 'src/api/token_store.dart';
+import 'src/firebase_push.dart';
 import 'src/screens/auth_screens.dart';
 import 'src/screens/home_shell.dart';
 import 'src/session.dart';
@@ -11,8 +12,10 @@ import 'src/theme.dart';
 /// Set at build time: `flutter run --dart-define=API_BASE_URL=http://SERVER:5000/api/v1`
 const apiBaseUrl = String.fromEnvironment('API_BASE_URL');
 
-void main() {
-  final session = Session(PapaGoApi(ApiClient(baseUrl: apiBaseUrl, tokens: SecureTokenStore())));
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  final push = await startPush();
+  final session = Session(PapaGoApi(ApiClient(baseUrl: apiBaseUrl, tokens: SecureTokenStore())), push: push);
   runApp(PapaGoApp(session: session));
   if (apiBaseUrl.isNotEmpty) session.start();
 }

@@ -79,7 +79,7 @@ class ApiClient {
 
   Future<ApiResponse> patch(String path, Object body) => _send('PATCH', path, body: body);
 
-  Future<ApiResponse> delete(String path) => _send('DELETE', path);
+  Future<ApiResponse> delete(String path, [Object? body]) => _send('DELETE', path, body: body);
 
   /// Multipart upload (one file field plus text fields).
   Future<ApiResponse> upload(

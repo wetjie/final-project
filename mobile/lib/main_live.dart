@@ -5,6 +5,8 @@ import 'dart:ui' show PointerDeviceKind;
 import 'src/api/api_client.dart';
 import 'src/api/papa_go_api.dart';
 import 'src/api/token_store.dart';
+import 'src/firebase_push.dart';
+import 'src/push.dart';
 import 'src/session.dart';
 import 'ui/auth_screens.dart';
 import 'ui/live.dart';
@@ -17,8 +19,10 @@ import 'ui/widgets.dart';
 /// `flutter run -t lib/main_live.dart --dart-define=API_BASE_URL=http://SERVER:5000/api/v1`
 const apiBaseUrl = String.fromEnvironment('API_BASE_URL');
 
-void main() {
-  final session = Session(PapaGoApi(ApiClient(baseUrl: apiBaseUrl, tokens: SecureTokenStore())));
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  final PushService push = await startPush();
+  final session = Session(PapaGoApi(ApiClient(baseUrl: apiBaseUrl, tokens: SecureTokenStore())), push: push);
   live = LiveData(session);
   pullToRefresh = live!.load;
   runApp(const GaitSafeApp());

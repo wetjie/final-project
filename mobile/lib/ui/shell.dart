@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'alert_screens.dart';
 import 'analysis_screen.dart';
 import 'home_screen.dart';
+import 'live.dart';
 import 'profile_screens.dart';
 import 'sample_data.dart';
 import 'tokens.dart';
@@ -29,8 +30,20 @@ class _ShellState extends State<Shell> with SingleTickerProviderStateMixin {
     _move.forward(from: 0);
   }
 
+  /// A tapped push notification opens the Notifications tab (live app only).
+  void _showAlerts() {
+    if (mounted) _select(2);
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    live?.session.alertOpened.addListener(_showAlerts);
+  }
+
   @override
   void dispose() {
+    live?.session.alertOpened.removeListener(_showAlerts);
     _move.dispose();
     super.dispose();
   }

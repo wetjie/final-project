@@ -84,6 +84,7 @@ class FamilyMember(db.Model):
     account = db.relationship("Account", back_populates="family_member")
     setting = db.relationship("Setting", back_populates="family_member", uselist=False, cascade="all, delete-orphan")
     elderly = db.relationship("ElderlyUser", secondary=family_elderly, back_populates="family_members")
+    push_tokens = db.relationship("PushToken", back_populates="family_member", cascade="all, delete-orphan")
 
     def to_dict(self):
         return {"id": self.id, "email": self.account.email, "full_name": self.full_name,
@@ -100,6 +101,20 @@ class Setting(db.Model):
 
     def to_dict(self):
         return {"notification_enabled": self.notification_enabled}
+
+
+class PushToken(db.Model):
+    """A phone that receives this family member's push notifications (Firebase Cloud Messaging registration token).
+    A token belongs to one app install: when another account signs in on that phone it moves to that account."""
+    __tablename__ = "push_tokens"
+    id = db.Column(db.String(36), primary_key=True, default=new_id)
+    family_member_id = db.Column(db.String(36), db.ForeignKey("family_members.id", ondelete="CASCADE"),
+                                 nullable=False, index=True)
+    token = db.Column(db.String(512), nullable=False, unique=True)
+    platform = db.Column(db.String(16), nullable=False)
+    created_at = db.Column(db.DateTime, nullable=False, default=utcnow)
+    updated_at = db.Column(db.DateTime, nullable=False, default=utcnow)
+    family_member = db.relationship("FamilyMember", back_populates="push_tokens")
 
 
 class ElderlyUser(db.Model):
@@ -374,7 +389,7 @@ class Notification(db.Model):
     details = db.Column(db.JSON, nullable=False, default=dict)
     dedup_key = db.Column(db.String(160), nullable=False)
     is_simulated = db.Column(db.Boolean, nullable=False, default=False)
-    # not_configured | muted | pending | sent | failed
+    # not_configured | muted | pending | sent | failed | no_device (push on, but no phone registered)
     push_status = db.Column(db.String(16), nullable=False, default="not_configured")
     push_attempts = db.Column(db.Integer, nullable=False, default=0)
     sent_at = db.Column(db.DateTime)

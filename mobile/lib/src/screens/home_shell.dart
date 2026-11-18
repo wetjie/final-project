@@ -33,12 +33,21 @@ class HomeShellState extends State<HomeShell> {
   @override
   void initState() {
     super.initState();
+    _opened = SessionScope.read(context).alertOpened..addListener(_showAlerts);
     WidgetsBinding.instance.addPostFrameCallback((_) => refreshUnread());
     _timer = Timer.periodic(const Duration(minutes: 1), (_) => refreshUnread());
   }
 
+  late final ValueNotifier<int> _opened;
+
+  /// A tapped push notification opens the Notifications tab.
+  void _showAlerts() {
+    if (mounted) showTab(2);
+  }
+
   @override
   void dispose() {
+    _opened.removeListener(_showAlerts);
     _timer?.cancel();
     super.dispose();
   }

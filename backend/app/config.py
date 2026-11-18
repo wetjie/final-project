@@ -129,8 +129,10 @@ def load_config(instance_path: str | os.PathLike, overrides: dict | None = None)
         # adult's home front-view walks. Supervisor still to confirm (docs/home-baseline-protocol.md item 4)
         "MODEL_FLAG_ALERTS": os.environ.get("MODEL_FLAG_ALERTS", "").strip().lower() or "off",
         "ALERT_SWEEP_S": _int("ALERT_SWEEP_S", 300, minimum=30),
-        # none = in-app inbox only (no push service is configured yet); log = write pushes to the log (demo)
+        # none = in-app inbox only; log = write pushes to the log (demo); fcm = Firebase Cloud Messaging (app.push_fcm)
         "PUSH_PROVIDER": os.environ.get("PUSH_PROVIDER", "none").strip().lower(),
+        # fcm: path of the Firebase service account JSON (a secret: keep it git-ignored, e.g. under backend/instance/)
+        "FCM_SERVICE_ACCOUNT_FILE": os.environ.get("FCM_SERVICE_ACCOUNT_FILE", "").strip(),
         # Browser origins allowed to call the API (the Flutter web build during development, M6).
         # Empty = no CORS headers at all. The Android app is not a browser and does not need this.
         "CORS_ORIGINS": [o.strip().rstrip("/") for o in os.environ.get("CORS_ORIGINS", "").split(",") if o.strip()],
@@ -139,8 +141,10 @@ def load_config(instance_path: str | os.PathLike, overrides: dict | None = None)
     config.update(overrides)
     if config["ANALYSIS_MODE"] not in ("thread", "sync"):
         raise ConfigError(f"ANALYSIS_MODE must be 'thread' or 'sync', got {config['ANALYSIS_MODE']!r}")
-    if config["PUSH_PROVIDER"] not in ("none", "log"):
-        raise ConfigError(f"PUSH_PROVIDER must be 'none' or 'log', got {config['PUSH_PROVIDER']!r}")
+    if config["PUSH_PROVIDER"] not in ("none", "log", "fcm"):
+        raise ConfigError(f"PUSH_PROVIDER must be 'none', 'log' or 'fcm', got {config['PUSH_PROVIDER']!r}")
+    if config["PUSH_PROVIDER"] == "fcm" and not os.path.isfile(config["FCM_SERVICE_ACCOUNT_FILE"]):
+        raise ConfigError("PUSH_PROVIDER=fcm needs FCM_SERVICE_ACCOUNT_FILE: the path of the Firebase service account JSON.")
     if config["MODEL_FLAG_ALERTS"] not in ("on", "off", "with_baseline_change"):
         raise ConfigError(f"MODEL_FLAG_ALERTS must be on, off or with_baseline_change, got {config['MODEL_FLAG_ALERTS']!r}")
     if "*" in config["CORS_ORIGINS"]:

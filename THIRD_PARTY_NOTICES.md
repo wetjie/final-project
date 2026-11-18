@@ -24,6 +24,7 @@ This repository is published as open access. Only components whose licences allo
 | [flutter_secure_storage](https://github.com/juliansteenbakker/flutter_secure_storage) 11.2.0 | BSD-3-Clause | App refresh-token storage | 6 |
 | [file_picker](https://github.com/miguelpruivo/flutter_file_picker) 13.1.0 | MIT | App walk-video upload | 6 |
 | [flutter_local_notifications](https://github.com/MaikuB/flutter_local_notifications) | BSD-3-Clause | Planned for push (not used yet) | 8+ |
+| [google-auth](https://github.com/googleapis/google-auth-library-python) | Apache-2.0 | Backend sign-in to Firebase Cloud Messaging with a service account (`PUSH_PROVIDER=fcm`) | push |
 
 ## Patterns adapted (rewritten, with attribution)
 

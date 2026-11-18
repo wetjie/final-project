@@ -70,6 +70,15 @@ def spec() -> dict:
                 "patch": _op("Update name / phone / relationship", body=_ref("FamilyMemberUpdate"), errors=("401", "422"))},
         "/me/settings": {"get": _op("Settings", errors=("401",)),
                          "put": _op("Update settings", body=_ref("Settings"), errors=("401", "422"))},
+        "/me/push-token": {
+            "post": _op("Register this phone for push notifications (Firebase Cloud Messaging token); a token already "
+                        "registered to another account moves to this one",
+                        body={"type": "object", "required": ["token", "platform"],
+                              "properties": {"token": s, "platform": {"type": "string", "enum": ["android", "ios"]}}},
+                        errors=("401", "422")),
+            "delete": _op("Stop push notifications to this phone (sign-out); only the member's own token",
+                          body={"type": "object", "required": ["token"], "properties": {"token": s}},
+                          errors=("401", "422"))},
         "/elderly": {"get": _op("Elderly users linked to me", errors=("401",)),
                      "post": _op("Create an elderly profile (linked to me)", ok_status="201", body=_ref("Elderly"),
                                  errors=("401", "422"))},

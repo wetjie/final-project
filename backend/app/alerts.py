@@ -345,10 +345,13 @@ def _push(n: Notification, member) -> None:
         n.push_status = "not_configured"
         return
     n.push_attempts += 1
+    from .push_fcm import NoDevice
     try:
         sender = current_app.extensions.get("push_sender") or _log_sender
         sender(member, n)
         n.push_status, n.sent_at = "sent", utcnow()
+    except NoDevice:                               # no phone registered: the inbox entry is all there is
+        n.push_status = "no_device"
     except Exception as exc:                       # retried by the sweep
         log.warning("push for notification %s failed: %s", n.id, exc)
         n.push_status = "failed"

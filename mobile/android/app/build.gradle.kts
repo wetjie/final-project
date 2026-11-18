@@ -2,10 +2,12 @@ plugins {
     id("com.android.application")
     // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
     id("dev.flutter.flutter-gradle-plugin")
+    // Firebase settings from app/google-services.json (git-ignored; Firebase console > Project settings > Your apps)
+    id("com.google.gms.google-services")
 }
 
 android {
-    namespace = "com.example.flutter_application_1"
+    namespace = "com.gaitsafe.app"
     compileSdk = flutter.compileSdkVersion
     ndkVersion = flutter.ndkVersion
 
@@ -15,8 +17,8 @@ android {
     }
 
     defaultConfig {
-        // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
-        applicationId = "com.example.flutter_application_1"
+        // Registered in Firebase (Cloud Messaging); google-services.json must have this package name
+        applicationId = "com.gaitsafe.app"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
         minSdk = flutter.minSdkVersion

@@ -1,0 +1,324 @@
+{
+ "protocol": "docs/m4-v4-protocol.md",
+ "voisard_use": "third use, optimistic",
+ "gait_rf_v2": {
+  "wb_test": {
+   "Older": {
+    "people": 9,
+    "flagged_people": 9,
+    "flagged_rows_by_speed": {
+     "comfortable": "3/9",
+     "fast": "0/9",
+     "slow": "9/9"
+    },
+    "flagged_ids": [
+     "WB:26",
+     "WB:27",
+     "WB:31",
+     "WB:34",
+     "WB:36",
+     "WB:39",
+     "WB:40",
+     "WB:41",
+     "WB:42"
+    ]
+   },
+   "Young": {
+    "people": 12,
+    "flagged_people": 1,
+    "flagged_rows_by_speed": {
+     "comfortable": "0/12",
+     "fast": "0/12",
+     "slow": "1/12"
+    },
+    "flagged_ids": [
+     "WB:09"
+    ]
+   }
+  },
+  "voisard": {
+   "n": 122,
+   "auc": 0.912,
+   "sensitivity": 0.796,
+   "specificity": 0.918,
+   "balanced_accuracy": 0.857,
+   "ci95": {
+    "auc": [
+     0.852,
+     0.966
+    ],
+    "sensitivity": [
+     0.685,
+     0.905
+    ],
+    "specificity": [
+     0.847,
+     0.974
+    ],
+    "balanced_accuracy": [
+     0.792,
+     0.922
+    ]
+   },
+   "age_matched": {
+    "auc": 0.772,
+    "sensitivity": 0.796,
+    "specificity": 0.7,
+    "balanced_accuracy": 0.748,
+    "n_healthy": 20
+   },
+   "camera_noise_front": {
+    "auc": 0.889,
+    "sensitivity": 0.796,
+    "specificity": 0.874,
+    "balanced_accuracy": 0.835
+   }
+  }
+ },
+ "gait_rf_v4": {
+  "wb_test": {
+   "Older": {
+    "people": 9,
+    "flagged_people": 8,
+    "flagged_rows_by_speed": {
+     "comfortable": "3/9",
+     "fast": "0/9",
+     "slow": "8/9"
+    },
+    "flagged_ids": [
+     "WB:26",
+     "WB:27",
+     "WB:31",
+     "WB:34",
+     "WB:39",
+     "WB:40",
+     "WB:41",
+     "WB:42"
+    ]
+   },
+   "Young": {
+    "people": 12,
+    "flagged_people": 0,
+    "flagged_rows_by_speed": {
+     "comfortable": "0/12",
+     "fast": "0/12",
+     "slow": "0/12"
+    },
+    "flagged_ids": []
+   }
+  },
+  "voisard": {
+   "n": 122,
+   "auc": 0.91,
+   "sensitivity": 0.694,
+   "specificity": 0.918,
+   "balanced_accuracy": 0.806,
+   "ci95": {
+    "auc": [
+     0.847,
+     0.963
+    ],
+    "sensitivity": [
+     0.569,
+     0.82
+    ],
+    "specificity": [
+     0.847,
+     0.974
+    ],
+    "balanced_accuracy": [
+     0.734,
+     0.875
+    ]
+   },
+   "age_matched": {
+    "auc": 0.791,
+    "sensitivity": 0.694,
+    "specificity": 0.7,
+    "balanced_accuracy": 0.697,
+    "n_healthy": 20
+   },
+   "camera_noise_front": {
+    "auc": 0.882,
+    "sensitivity": 0.629,
+    "specificity": 0.938,
+    "balanced_accuracy": 0.783
+   }
+  }
+ },
+ "gait_rf_v2_noage": {
+  "wb_test": {
+   "Older": {
+    "people": 9,
+    "flagged_people": 8,
+    "flagged_rows_by_speed": {
+     "comfortable": "0/9",
+     "fast": "0/9",
+     "slow": "8/9"
+    },
+    "flagged_ids": [
+     "WB:27",
+     "WB:31",
+     "WB:34",
+     "WB:36",
+     "WB:39",
+     "WB:40",
+     "WB:41",
+     "WB:42"
+    ]
+   },
+   "Young": {
+    "people": 12,
+    "flagged_people": 5,
+    "flagged_rows_by_speed": {
+     "comfortable": "0/12",
+     "fast": "0/12",
+     "slow": "5/12"
+    },
+    "flagged_ids": [
+     "WB:01",
+     "WB:09",
+     "WB:12",
+     "WB:13",
+     "WB:17"
+    ]
+   }
+  },
+  "voisard": {
+   "n": 122,
+   "auc": 0.86,
+   "sensitivity": 0.714,
+   "specificity": 0.904,
+   "balanced_accuracy": 0.809,
+   "ci95": {
+    "auc": [
+     0.789,
+     0.927
+    ],
+    "sensitivity": [
+     0.592,
+     0.839
+    ],
+    "specificity": [
+     0.831,
+     0.971
+    ],
+    "balanced_accuracy": [
+     0.738,
+     0.88
+    ]
+   },
+   "age_matched": {
+    "auc": 0.848,
+    "sensitivity": 0.714,
+    "specificity": 0.85,
+    "balanced_accuracy": 0.782,
+    "n_healthy": 20
+   },
+   "camera_noise_front": {
+    "auc": 0.807,
+    "sensitivity": 0.674,
+    "specificity": 0.822,
+    "balanced_accuracy": 0.748
+   }
+  }
+ },
+ "gait_rf_v4_noage": {
+  "wb_test": {
+   "Older": {
+    "people": 9,
+    "flagged_people": 3,
+    "flagged_rows_by_speed": {
+     "comfortable": "0/9",
+     "fast": "0/9",
+     "slow": "3/9"
+    },
+    "flagged_ids": [
+     "WB:36",
+     "WB:40",
+     "WB:42"
+    ]
+   },
+   "Young": {
+    "people": 12,
+    "flagged_people": 1,
+    "flagged_rows_by_speed": {
+     "comfortable": "0/12",
+     "fast": "0/12",
+     "slow": "1/12"
+    },
+    "flagged_ids": [
+     "WB:09"
+    ]
+   }
+  },
+  "voisard": {
+   "n": 122,
+   "auc": 0.839,
+   "sensitivity": 0.612,
+   "specificity": 0.932,
+   "balanced_accuracy": 0.772,
+   "ci95": {
+    "auc": [
+     0.758,
+     0.913
+    ],
+    "sensitivity": [
+     0.479,
+     0.75
+    ],
+    "specificity": [
+     0.869,
+     0.986
+    ],
+    "balanced_accuracy": [
+     0.7,
+     0.845
+    ]
+   },
+   "age_matched": {
+    "auc": 0.833,
+    "sensitivity": 0.612,
+    "specificity": 0.85,
+    "balanced_accuracy": 0.731,
+    "n_healthy": 20
+   },
+   "camera_noise_front": {
+    "auc": 0.803,
+    "sensitivity": 0.562,
+    "specificity": 0.908,
+    "balanced_accuracy": 0.735
+   }
+  }
+ },
+ "decision_gait_rf_v4": {
+  "rules": {
+   "wb_test_older_fewer_flagged": true,
+   "age_matched_spec": false,
+   "voisard_bal": false,
+   "front_noise": true,
+   "sensitivity": false
+  },
+  "limits": {
+   "age_matched_spec_min": 0.8,
+   "bal_min": 0.84,
+   "sens_min": 0.75
+  },
+  "all_lab_rules_pass": false
+ },
+ "decision_gait_rf_v4_noage": {
+  "rules": {
+   "wb_test_older_fewer_flagged": true,
+   "age_matched_spec": false,
+   "voisard_bal": false,
+   "front_noise": true,
+   "sensitivity": false
+  },
+  "limits": {
+   "age_matched_spec_min": 0.95,
+   "bal_min": 0.789,
+   "sens_min": 0.664
+  },
+  "all_lab_rules_pass": false
+ }
+}

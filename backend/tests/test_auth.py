@@ -66,7 +66,8 @@ def test_refresh_rotates_and_logout_revokes(client):
 def test_profile_and_settings(client, user):
     r = client.patch("/api/v1/me", json={"phone_number": "+60 12-345 6789", "relationship": "daughter"}, headers=user["h"])
     assert r.get_json()["data"]["relationship"] == "daughter"
-    assert client.get("/api/v1/me/settings", headers=user["h"]).get_json()["data"] == {"notification_enabled": True}
+    assert client.get("/api/v1/me/settings", headers=user["h"]).get_json()["data"] == {
+        "notification_enabled": True, "language": "en"}                     # docs/language-protocol.md, LG-02
     r = client.put("/api/v1/me/settings", json={"notification_enabled": False}, headers=user["h"])
     assert r.get_json()["data"]["notification_enabled"] is False
     assert client.put("/api/v1/me/settings", json={"notification_enabled": "no"}, headers=user["h"]).status_code == 422

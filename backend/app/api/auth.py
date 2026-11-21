@@ -2,13 +2,15 @@
 from __future__ import annotations
 
 from flask import g
+from sqlalchemy.exc import IntegrityError
 from werkzeug.exceptions import Conflict, Unauthorized
 
 from ..extensions import db
 from ..models import Account, FamilyMember, PushToken, Setting, utcnow
 from ..responses import ok
 from ..security import find_refresh_token, hash_password, issue_tokens, require_auth, verify_password
-from ..validation import EMAIL_RE, Fields, json_body
+from ..alert_texts import LANGUAGES
+from ..validation import EMAIL_RE, Fields, ValidationError, json_body
 from . import api_v1
 
 PASSWORD_MIN = 8
@@ -103,8 +105,16 @@ def get_settings():
 @api_v1.put("/me/settings")
 @require_auth
 def put_settings():
-    v = Fields(json_body()).boolean("notification_enabled", required=True).done()
-    g.family_member.setting.notification_enabled = v["notification_enabled"]
+    """Either setting or both; the other one is kept."""
+    body = json_body()
+    v = Fields(body).boolean("notification_enabled").string("language", choices=LANGUAGES).done()
+    if not v:
+        raise ValidationError({"body": "Send notification_enabled and/or language."})
+    setting = g.family_member.setting
+    if "notification_enabled" in v:
+        setting.notification_enabled = v["notification_enabled"]
+    if "language" in v:
+        setting.language = v["language"]
     db.session.commit()
     return ok(g.family_member.setting.to_dict())
 
@@ -119,14 +129,22 @@ def register_push_token():
     (someone else signed in on this phone before) moves to this account."""
     v = (Fields(json_body()).string("token", required=True, max_len=512)
          .string("platform", required=True, choices=PUSH_PLATFORMS).done())
-    row = PushToken.query.filter_by(token=v["token"]).first()
+    row = _find_token(v["token"])
     if row is None:
-        row = PushToken(token=v["token"], family_member=g.family_member, platform=v["platform"])
-        db.session.add(row)
-    else:
-        row.family_member, row.platform, row.updated_at = g.family_member, v["platform"], utcnow()
+        db.session.add(PushToken(token=v["token"], family_member=g.family_member, platform=v["platform"]))
+        try:
+            db.session.commit()
+            return ok({"registered": True, "platform": v["platform"]})
+        except IntegrityError:          # the same token registered concurrently (real phone, 19 Nov 2026)
+            db.session.rollback()
+            row = _find_token(v["token"])
+    row.family_member, row.platform, row.updated_at = g.family_member, v["platform"], utcnow()
     db.session.commit()
     return ok({"registered": True, "platform": row.platform})
+
+
+def _find_token(token: str):
+    return PushToken.query.filter_by(token=token).first()
 
 
 @api_v1.delete("/me/push-token")

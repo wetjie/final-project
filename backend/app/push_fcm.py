@@ -23,24 +23,41 @@ log = logging.getLogger(__name__)
 SCOPE = "https://www.googleapis.com/auth/firebase.messaging"
 SEND_URL = "https://fcm.googleapis.com/v1/projects/{project}/messages:send"
 BODY_MAX = 240                      # characters shown in the phone's notification; the full text is in the app
+# Per language (the member's setting, docs/language-protocol.md).
 TITLES = {
-    "gait_change": "Walking change noticed",
-    "sway_change": "Unusual side-to-side movement",
-    "gait_pattern_flag": "Walking pattern flagged",
-    "device_offline": "Camera offline",
+    "en": {
+        "gait_change": "Walking change noticed",
+        "sway_change": "Unusual side-to-side movement",
+        "gait_pattern_flag": "Walking pattern flagged",
+        "device_offline": "Camera offline",
+    },
+    "zh": {
+        "gait_change": "步行有变化",
+        "sway_change": "左右摇晃比平时多",
+        "gait_pattern_flag": "步态被标记，请留意",
+        "device_offline": "摄像头离线",
+    },
 }
 # The phone shows a short, self-contained text; the full message (with its context and advice) is in the app.
 # Cutting the full message could drop "This is not a diagnosis", so it is never truncated into the push.
-NOT_DIAGNOSIS = "This is not a diagnosis."
+NOT_DIAGNOSIS = {"en": "This is not a diagnosis.", "zh": "这不是诊断。"}
+OPEN_APP = {"en": " Open GaitSafe AI for details.", "zh": "打开 GaitSafe AI 查看详情。"}
 BODIES = {
-    "gait_change": "{name}'s walking changed from their usual range. " + NOT_DIAGNOSIS + " Open GaitSafe AI for details.",
-    "sway_change": "{name} moved from side to side more than usual on a walk. " + NOT_DIAGNOSIS
-                   + " Open GaitSafe AI for details.",
-    "gait_pattern_flag": "{name}'s walks today were flagged for a closer look. " + NOT_DIAGNOSIS
-                         + " Open GaitSafe AI for details.",
-    "device_offline": "A camera stopped sending. Walks are not being monitored until it reconnects.",
+    "en": {
+        "gait_change": "{name}'s walking changed from their usual range. {nd}{open}",
+        "sway_change": "{name} moved from side to side more than usual on a walk. {nd}{open}",
+        "gait_pattern_flag": "{name}'s walks today were flagged for a closer look. {nd}{open}",
+        "device_offline": "A camera stopped sending. Walks are not being monitored until it reconnects.",
+    },
+    "zh": {
+        "gait_change": "{name}的步行和平时的范围不一样。{nd}{open}",
+        "sway_change": "{name}在一次行走中左右摇晃比平时多。{nd}{open}",
+        "gait_pattern_flag": "{name}今天的行走被标记，需要多留意。{nd}{open}",
+        "device_offline": "有一个摄像头停止发送。重新连接之前，行走不会被监测。",
+    },
 }
-DEFAULT_BODY = "New alert for {name}. Open GaitSafe AI for details."
+DEFAULT_BODY = {"en": "New alert for {name}.{open}", "zh": "{name}有新的提醒。{open}"}
+SOMEONE = {"en": "Your family member", "zh": "您的家人"}
 
 
 class NoDevice(Exception):
@@ -66,15 +83,19 @@ class FcmSender:
             self.credentials.refresh(Request(self.session))
         return self.credentials.token
 
-    def message(self, n, token: str) -> dict:
+    def message(self, n, token: str, lang: str = "en") -> dict:
+        from .alert_texts import LANGUAGES, SIMULATED
         from .models import ElderlyUser
+        lang = lang if lang in LANGUAGES else "en"
         person = db.session.get(ElderlyUser, n.elderly_id) if n.elderly_id else None
-        name = person.full_name if person is not None else "Your family member"
-        body = ("[Simulated] " if n.is_simulated else "") + BODIES.get(n.alert_type, DEFAULT_BODY).format(name=name)
+        name = person.full_name if person is not None else SOMEONE[lang]
+        template = BODIES[lang].get(n.alert_type, DEFAULT_BODY[lang])
+        body = (SIMULATED[lang] if n.is_simulated else "") + template.format(
+            name=name, nd=NOT_DIAGNOSIS[lang], open=OPEN_APP[lang])
         body = body if len(body) <= BODY_MAX else body[:BODY_MAX - 1].rstrip() + "…"
         return {"message": {
             "token": token,
-            "notification": {"title": TITLES.get(n.alert_type, "GaitSafe AI"), "body": body},
+            "notification": {"title": TITLES[lang].get(n.alert_type, "GaitSafe AI"), "body": body},
             "data": {"notification_id": n.id, "alert_type": n.alert_type, "elderly_id": n.elderly_id or ""},
             "android": {"priority": "high", "notification": {"channel_id": "gaitsafe_alerts"}},
         }}
@@ -86,8 +107,10 @@ class FcmSender:
         url = SEND_URL.format(project=self.project)
         headers = {"Authorization": f"Bearer {self._access_token()}", "Content-Type": "application/json"}
         sent, gone, errors = 0, [], []
+        from .alert_texts import language
+        lang = language(member)
         for row in tokens:
-            r = self.session.post(url, json=self.message(n, row.token), headers=headers, timeout=self.timeout_s)
+            r = self.session.post(url, json=self.message(n, row.token, lang), headers=headers, timeout=self.timeout_s)
             if r.status_code == 200:
                 sent += 1
             elif _unregistered(r):

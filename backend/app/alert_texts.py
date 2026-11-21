@@ -1,0 +1,90 @@
+"""Alert messages in each family member's language (docs/language-protocol.md, LG-05, LG-06).
+
+Each kind has an English and a Simplified Chinese text with the same facts. The Chinese texts follow the glossary in
+that document: 这不是诊断 for "This is not a diagnosis", never 正常 ("normal"), the same 999 advice.
+"""
+from __future__ import annotations
+
+from datetime import date, datetime
+
+LANGUAGES = ("en", "zh")
+SIMULATED = {"en": "[Simulated] ", "zh": "[模拟] "}
+NOT_DIAGNOSIS = {"en": "This is not a diagnosis.", "zh": "这不是诊断。"}
+FAST_ADVICE = {
+    "en": ("If you ever notice sudden face drooping, arm weakness or speech difficulty, call 999 at once: "
+           "this system cannot detect those signs."),
+    "zh": "如果发现突然脸部下垂、手臂无力或说话困难，请立即拨打 999：本系统无法发现这些迹象。",
+}
+VIEW = {"en": {"front": "front", "side": "side"}, "zh": {"front": "正面视角", "side": "侧面视角"}}
+
+TEXTS = {
+    "gait_change": {
+        "en": ("{name}'s walking cadence today ({today:.0f} steps/min over {cycles} cycles) is clearly lower than their "
+               "usual range ({mean:.0f} ± {sd:.1f} steps/min over {days} days). A sudden change can have many causes, "
+               "such as tiredness, illness, pain or a new medicine. Consider checking in with {name}. {nd} {fast}"),
+        "zh": ("{name}今天的步频（{cycles} 个步态周期，每分钟 {today:.0f} 步）明显低于平时的范围（{days} 天，每分钟 "
+               "{mean:.0f} ± {sd:.1f} 步）。突然的变化可能有很多原因，例如疲倦、生病、疼痛或新的药物。"
+               "建议联系一下{name}。{nd}{fast}"),
+    },
+    "sway_change": {
+        "en": ("On a walk at {time}, {name} moved from side to side much more than in their own usual walks "
+               "(experimental measure: score {score:.1f}, their usual walks reach up to {limit:.1f}, over {walks} "
+               "earlier walks). Many things can cause this, such as tiredness, dizziness, pain or carrying something. "
+               "Consider checking in with {name} now. {nd} {fast}"),
+        "zh": ("在 {time} 的一次行走中，{name}左右摇晃的幅度比平时的行走大很多（实验性指标：得分 {score:.1f}，"
+               "平时最高 {limit:.1f}，根据之前 {walks} 次行走）。很多原因都可能造成这种情况，例如疲倦、头晕、疼痛"
+               "或手上拿着东西。建议现在联系一下{name}。{nd}{fast}"),
+    },
+    "gait_change_asymmetry": {
+        "en": ("{name}'s steps on {date} were more uneven between the left and right foot than usual ({view} view, "
+               "experimental): step-time asymmetry {value:.2f} against their usual {mean:.2f} ± {sd:.2f} over {days} "
+               "days. A change can have many causes, such as pain, a minor injury or tiredness. Consider checking in "
+               "with {name}. {nd} {fast}"),
+        "zh": ("{name}在 {date} 的步伐，左右脚比平时更不平均（{view}，实验性）：步时不对称 {value:.2f}，平时为 "
+               "{mean:.2f} ± {sd:.2f}（{days} 天）。变化可能有很多原因，例如疼痛、轻微受伤或疲倦。"
+               "建议联系一下{name}。{nd}{fast}"),
+    },
+    "gait_pattern_flag": {
+        "en": ("{name}'s walks on {date} ({walks} walks, {strides} strides, {view} view) were flagged by the gait "
+               "model: the day's walking-timing pattern looks more like people after a stroke than like healthy adults "
+               "of this age. {nd} Other conditions, such as joint pain, give similar patterns. Watch whether it "
+               "happens again on other days. {fast}"),
+        "zh": ("{name}在 {date} 的行走（{walks} 次行走，{strides} 个步幅，{view}）被步态模型标记：当天的步行节奏模式，"
+               "比起同龄的健康成年人，更接近中风后人士的模式。{nd}其他情况，例如关节疼痛，也会出现类似的模式。"
+               "请留意其他日子是否再次出现。{fast}"),
+    },
+    "gait_pattern_flag_repeated": {
+        "en": ("{name}'s walks were flagged by the gait model on {flag_days} different days in the last {window} days. "
+               "Consider checking in with {name} and, if it continues, with a health professional. {nd} {fast}"),
+        "zh": ("在过去 {window} 天里，{name}的行走有 {flag_days} 天被步态模型标记。建议联系一下{name}；"
+               "如果持续出现，也可以咨询医疗专业人员。{nd}{fast}"),
+    },
+    "device_offline": {
+        "en": ("The camera '{camera}' for {name} has not been in contact since {time}. Walks are not being monitored "
+               "until it reconnects."),
+        "zh": "{name}的摄像头「{camera}」自 {time} 起没有联系。重新连接之前，行走不会被监测。",
+    },
+}
+
+
+def _when(value, lang: str) -> str:
+    """Dates and local times in the member's language; strings pass through."""
+    if isinstance(value, datetime):
+        return value.strftime("%d %b %H:%M") if lang == "en" else f"{value.month}月{value.day}日 {value:%H:%M}"
+    if isinstance(value, date):
+        return value.strftime("%d %b") if lang == "en" else f"{value.month}月{value.day}日"
+    return value
+
+
+def language(member) -> str:
+    setting = getattr(member, "setting", None)
+    lang = getattr(setting, "language", None)
+    return lang if lang in LANGUAGES else "en"
+
+
+def render(kind: str, lang: str, **values) -> str:
+    lang = lang if lang in LANGUAGES else "en"
+    v = {k: _when(x, lang) for k, x in values.items()}
+    if "view" in v:
+        v["view"] = VIEW[lang].get(v["view"], v["view"])
+    return TEXTS[kind][lang].format(nd=NOT_DIAGNOSIS[lang], fast=FAST_ADVICE[lang], **v)

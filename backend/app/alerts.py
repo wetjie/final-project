@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import logging
 import statistics
-from datetime import date, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 from flask import current_app
@@ -27,9 +27,7 @@ from .models import Device, MonitoringSession, Notification, utcnow
 
 log = logging.getLogger(__name__)
 
-FAST_ADVICE = ("If you ever notice sudden face drooping, arm weakness or speech difficulty, call 999 at once: "
-               "this system cannot detect those signs.")
-NOT_DIAGNOSIS = "This is not a diagnosis."
+# Message wording, in English and Chinese, lives in app.alert_texts (docs/language-protocol.md).
 # Engine mean absolute cadence error on the GPJATK test set (docs/accuracy-protocol.md): a change smaller
 # than the engine's own error never alerts. Front uses the larger front-towards value.
 CADENCE_ERROR = {"side": 2.6, "front": 5.5}
@@ -60,9 +58,10 @@ def _cfg(name):
     return current_app.config[name]
 
 
-def _local_time(dt) -> str:
+def _local_time(dt) -> datetime:
+    """Local wall-clock time; app.alert_texts formats it in each member's language."""
     tz = ZoneInfo(_cfg("LOCAL_TIMEZONE"))
-    return dt.replace(tzinfo=timezone.utc).astimezone(tz).strftime("%d %b %H:%M")
+    return dt.replace(tzinfo=timezone.utc).astimezone(tz)
 
 
 # ---------------------------------------------------------------- personal baseline
@@ -219,20 +218,15 @@ def check_session(session: MonitoringSession) -> list[Notification]:
             if b["status"] == "changed":
                 t = b["today"]
                 created += _notify(session.elderly, "gait_change", (
-                    f"{name}'s walking cadence today ({t['value']:.0f} steps/min over {t['cycles']} cycles) is clearly "
-                    f"lower than their usual range ({b['mean']:.0f} ± {b['sd']:.1f} steps/min over {b['baseline_days']} "
-                    "days). A sudden change can have many causes, such as tiredness, illness, pain or a new medicine. "
-                    f"Consider checking in with {name}. {NOT_DIAGNOSIS} {FAST_ADVICE}"),
+                    "gait_change", dict(name=name, today=t["value"], cycles=t["cycles"], mean=b["mean"], sd=b["sd"],
+                                        days=b["baseline_days"])),
                     {"baseline": b}, f"gait_change:{session.elderly_id}:{a.view}:{day.isoformat()}", session, simulated)
         if _cfg("SWAY_ALERT") and a.view == "front" and a.sway_windows:
             b = sway_anomaly(session)                 # docs/sway-anomaly-protocol.md (the peak rule failed its test)
             if b["changed"]:
                 created += _notify(session.elderly, "sway_change", (
-                    f"On a walk at {_local_time(session.captured_at)}, {name} moved from side to side much more than "
-                    f"in their own usual walks (experimental measure: score {b['score']:.1f}, their usual walks "
-                    f"reach up to {b['limit']:.1f}, over {b['walks']} earlier walks). Many things can cause this, such "
-                    f"as tiredness, dizziness, pain or carrying something. Consider checking in with {name} now. "
-                    f"{NOT_DIAGNOSIS} {FAST_ADVICE}"),
+                    "sway_change", dict(name=name, time=_local_time(session.captured_at), score=b["score"],
+                                        limit=b["limit"], walks=b["walks"])),
                     {"sway_anomaly": b}, f"sway_change:{session.elderly_id}:{a.view}:{day.isoformat()}", session,
                     simulated)
     session.alerts_checked_at = utcnow()
@@ -257,10 +251,8 @@ def check_day(row) -> list[Notification]:
     if _cfg("BASELINE_ASYMMETRY_ALERT") and asym and asym["rule"]:
         t = asym["today"]
         created += _notify(elderly, "gait_change", (
-            f"{name}'s steps on {day.strftime('%d %b')} were more uneven between the left and right foot than usual "
-            f"({row.view} view, experimental): step-time asymmetry {t['value']:.2f} against their usual "
-            f"{asym['mean']:.2f} ± {asym['sd']:.2f} over {asym['baseline_days']} days. A change can have many causes, "
-            f"such as pain, a minor injury or tiredness. Consider checking in with {name}. {NOT_DIAGNOSIS} {FAST_ADVICE}"),
+            "gait_change_asymmetry", dict(name=name, date=day, view=row.view, value=t["value"], mean=asym["mean"],
+                                          sd=asym["sd"], days=asym["baseline_days"])),
             {"baseline": asym}, asym_key, None, row.simulated)
     if row.outcome != "flagged" or mode == "off":
         db.session.commit()
@@ -271,10 +263,7 @@ def check_day(row) -> list[Notification]:
             db.session.commit()
             return created
     created += _notify(elderly, "gait_pattern_flag", (
-        f"{name}'s walks on {day.strftime('%d %b')} ({row.walks} walks, {row.strides} strides, {row.view} view) were "
-        "flagged by the gait model: the day's walking-timing pattern looks more like people after a stroke than "
-        f"like healthy adults of this age. {NOT_DIAGNOSIS} Other conditions, such as joint pain, give similar "
-        f"patterns. Watch whether it happens again on other days. {FAST_ADVICE}"),
+        "gait_pattern_flag", dict(name=name, date=day, walks=row.walks, strides=row.strides, view=row.view)),
         {"model_version": row.model_version, "model_score": row.model_score, "reasons": row.reasons[1:],
          "date": day.isoformat(), "view": row.view, "walks": row.walks, "strides": row.strides},
         f"gait_pattern_flag:{row.elderly_id}:{row.view}:{day.isoformat()}", None, row.simulated)
@@ -290,9 +279,7 @@ def check_day(row) -> list[Notification]:
             Notification.created_at >= utcnow() - timedelta(days=window)).first()
         if recent is None:                                 # once per window
             created += _notify(elderly, "gait_pattern_flag_repeated", (
-                f"{name}'s walks were flagged by the gait model on {len(flag_days)} different days in the last "
-                f"{window} days. Consider checking in with {name} and, if it continues, with a health professional. "
-                f"{NOT_DIAGNOSIS} {FAST_ADVICE}"), {"flag_days": [d.isoformat() for d in flag_days], "window_days": window},
+                "gait_pattern_flag_repeated", dict(name=name, flag_days=len(flag_days), window=window)), {"flag_days": [d.isoformat() for d in flag_days], "window_days": window},
                 f"gait_pattern_flag_repeated:{row.elderly_id}:{day.isoformat()}", None, row.simulated)
     db.session.commit()
     return created
@@ -306,8 +293,7 @@ def check_devices() -> list[Notification]:
         if d.status(offline_after) != "offline":
             continue
         created += _notify(d.elderly, "device_offline", (
-            f"The camera '{d.name}' for {d.elderly.full_name} has not been in contact since "
-            f"{_local_time(d.last_seen_at)}. Walks are not being monitored until it reconnects."),
+            "device_offline", dict(name=d.elderly.full_name, camera=d.name, time=_local_time(d.last_seen_at))),
             {"device_id": d.id, "last_seen_at": d.last_seen_at.isoformat()},
             f"device_offline:{d.id}:{d.last_seen_at.isoformat()}", None, d.is_simulated)
     db.session.commit()
@@ -316,14 +302,18 @@ def check_devices() -> list[Notification]:
 
 # ---------------------------------------------------------------- notifications
 
-def _notify(elderly, alert_type, message, details, dedup_key, session, simulated) -> list[Notification]:
+def _notify(elderly, alert_type, text, details, dedup_key, session, simulated) -> list[Notification]:
+    """`text` is (kind, values) in app.alert_texts: each member gets the message in their own language."""
+    from .alert_texts import SIMULATED, language, render
+    kind, values = text
     created = []
     for member in elderly.family_members:
         if Notification.query.filter_by(family_member_id=member.id, dedup_key=dedup_key).first() is not None:
             continue
+        lang = language(member)
         n = Notification(family_member_id=member.id, elderly_id=elderly.id,
                          session_id=None if session is None else session.id, alert_type=alert_type,
-                         message=("[Simulated] " if simulated else "") + message, details=details,
+                         message=(SIMULATED[lang] if simulated else "") + render(kind, lang, **values), details=details,
                          dedup_key=dedup_key, is_simulated=simulated)
         try:
             with db.session.begin_nested():

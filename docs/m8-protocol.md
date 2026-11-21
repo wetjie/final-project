@@ -26,7 +26,44 @@ Every number below is a **design choice**, set by configuration, not a clinicall
 
 - Every alert is stored as a notification for **each family member linked to the person** (in-app inbox: UC4's alternative flow keeps it in the history even if delivery fails).
 - **Deduplication**: each notification has a `dedup_key` (type, person, day or episode), unique per family member, so re-running the checks never sends twice.
-- **Push** is a separate channel (`PUSH_PROVIDER`): `none` (default, `push_status` `not_configured`), `log`, or `fcm` (Firebase Cloud Messaging HTTP v1, `app/push_fcm.py`, added 15 Nov 2026). With `fcm` the app registers each phone's token (`POST /api/v1/me/push-token`, removed on sign-out with `DELETE`); a member with no phone registered gets `no_device`, one who switched notifications off gets `muted` (the inbox still has both). Tokens Firebase reports as `UNREGISTERED` are deleted. Failed pushes are retried up to 3 times. The phone shows a short text per alert type that always says "This is not a diagnosis." and never mentions stroke; the full message stays in the app, because cutting it could drop that sentence. Not yet tested on a real phone until that run is recorded here.
+- **Push** is a separate channel (`PUSH_PROVIDER`): `none` (default, `push_status` `not_configured`), `log`, or `fcm` (Firebase Cloud Messaging HTTP v1, `app/push_fcm.py`, added 15 Nov 2026). With `fcm` the app registers each phone's token (`POST /api/v1/me/push-token`, removed on sign-out with `DELETE`); a member with no phone registered gets `no_device`, one who switched notifications off gets `muted` (the inbox still has both). Tokens Firebase reports as `UNREGISTERED` are deleted. Failed pushes are retried up to 3 times. The phone shows a short text per alert type that always says "This is not a diagnosis." and never mentions stroke; the full message stays in the app, because cutting it could drop that sentence. Real-phone run below.
+
+### Real-phone push test (19 Nov 2026)
+
+Phone: OPPO A93 (CPH2121), Android 12, debug build of `lib/main_live.dart`, connected by wireless debugging (its USB
+port no longer offers a data connection); the backend ran on the development computer with `PUSH_PROVIDER=fcm`, and the
+phone reached it through `adb reverse tcp:5000`. One family account (the development account) signed in.
+
+1. **Failed first**: the phone signed in but never registered. The app log said firebase_messaging 17's `register()`
+   ("API disabled") needs `firebase_messaging_installation_id_enabled` in the Android manifest. Added (the plugin's own
+   example app sets it); `mobile/test/android_manifest_test.dart` failed before and passes after.
+2. `register()` returns a Firebase Installation ID (FID), not a registration token. The FCM HTTP v1 `token` field is
+   deprecated in favour of `fid` and "during the transition period ... also accepts a Firebase Installation ID"
+   (firebase.google.com/docs/reference/fcm/rest/v1/projects.messages, read 19 Nov 2026), so the backend still sends it
+   as `token`. It must move to `fid` before that transition ends.
+3. **Second fault**: the app sent the same FID twice at once (the `enable()` wait and the `tokenRefresh` listener both
+   receive it); both requests found no row, the second insert broke the unique constraint and the server answered 500.
+   The endpoint now recovers from that race (`test_register_survives_a_concurrent_registration`, which fails without
+   the fix). After the fix both requests answered 200; one phone registered.
+4. **Push sent and shown**: one inbox entry marked simulated (`is_simulated`, a `gait_change` type with a test message
+   saying no walk was assessed) was pushed through the normal path (`app.alerts._push`): FCM answered "1 sent, errors
+   none", `push_status` `sent`. With the app in the background the phone's notification list showed it: title "Walking
+   change noticed", text "[Simulated] Corridor test's walking changed from their usual range. This is not a diagnosis.
+   Open GaitSafe AI for details." (read from `adb shell dumpsys notification`).
+5. Limit found: the phone put it in Firebase's fallback channel (`fcm_fallback_notification_channel`), because the app
+   never creates the `gaitsafe_alerts` channel the backend names. It still shows, at default importance.
+
+6. **Third fault**: tapping the notification opened the Notifications tab, but the new alert was missing (the newest
+   entry was from 9 Nov) and the server saw no request: the new screens (`lib/ui/`) never fetched again after a push.
+   `LiveData` now fetches again when a push is tapped or arrives while the app is open, and only while signed in
+   (`test/live_push_test.dart`; two of its three tests failed before). Repeated with a second simulated push (02:03):
+   the tap made the app fetch the alerts (`GET /notifications` at 02:04:21) and both test alerts were listed under
+   "Today" (phone screenshot).
+
+App tests 155 passed (1 skipped, as before), `flutter analyze` no issues; backend tests 163 passed.
+
+Not tested: a push while the app was closed (swiped away) or the phone was locked for long, iOS, and a push from a
+real (not simulated) alert.
 - **Failure recovery**: each recording records when its alerts were checked. A sweep (every 5 minutes in the worker, and at start-up) re-checks finished recordings from the last 24 hours that were never checked, checks device status, and retries failed pushes.
 - Alerts from simulated recordings or simulated devices are marked `[Simulated]`.
 

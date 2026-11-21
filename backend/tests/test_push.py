@@ -45,6 +45,23 @@ def test_register_is_idempotent_and_moves_between_accounts(client, user):
     assert row.family_member.full_name == "Bob"
 
 
+def test_register_survives_a_concurrent_registration(client, user, monkeypatch):
+    """Real phone, 19 Nov 2026: the app sent the same new token twice at once; both requests found no row, the second
+    insert broke the unique constraint and the server answered 500. Here the lookup misses once, as in that race."""
+    from app.api import auth as auth_api
+    client.post("/api/v1/me/push-token", json={"token": TOKEN, "platform": "android"}, headers=user["h"])
+    real, calls = auth_api._find_token, []
+
+    def miss_once(token):
+        calls.append(token)
+        return None if len(calls) == 1 else real(token)
+
+    monkeypatch.setattr(auth_api, "_find_token", miss_once)
+    r = client.post("/api/v1/me/push-token", json={"token": TOKEN, "platform": "android"}, headers=user["h"])
+    assert r.status_code == 200 and r.get_json()["data"] == {"registered": True, "platform": "android"}
+    assert PushToken.query.count() == 1
+
+
 def test_remove_only_own_token(client, user):
     client.post("/api/v1/me/push-token", json={"token": TOKEN, "platform": "android"}, headers=user["h"])
     bob = auth(register(client, email="b@example.com", name="Bob"))

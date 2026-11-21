@@ -97,10 +97,12 @@ class Setting(db.Model):
     family_member_id = db.Column(db.String(36), db.ForeignKey("family_members.id", ondelete="CASCADE"),
                                  unique=True, nullable=False)
     notification_enabled = db.Column(db.Boolean, nullable=False, default=True)
+    # en | zh: the app's language and the language of this member's alerts and pushes (docs/language-protocol.md)
+    language = db.Column(db.String(8), nullable=False, default="en", server_default="en")
     family_member = db.relationship("FamilyMember", back_populates="setting")
 
     def to_dict(self):
-        return {"notification_enabled": self.notification_enabled}
+        return {"notification_enabled": self.notification_enabled, "language": self.language}
 
 
 class PushToken(db.Model):

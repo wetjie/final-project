@@ -455,12 +455,14 @@ const _olderAlerts = [
 ];
 
 class Camera {
-  const Camera(this.name, this.place, {this.id, this.vfov, this.lastSeen});
+  const Camera(this.name, this.place, {this.id, this.vfov, this.lastSeen, this.detectionWanted = false, this.detectionOn});
   final String name;
   final String place; // the connection state, in the connected app
   final String? id;
   final double? vfov; // vertical view angle in degrees
   final String? lastSeen;
+  final bool detectionWanted; // the family's switch (docs/camera-control.md)
+  final bool? detectionOn; // as the camera last reported it; null = not reported yet
 }
 
 class FamilyMember {

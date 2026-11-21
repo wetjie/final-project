@@ -17,6 +17,8 @@ dependencies:
   google_fonts: ^8.2.1
   firebase_core: ^5.1.0
   firebase_messaging: ^17.0.1
+  flutter_reactive_ble: 5.6.0       # Bluetooth binding of the camera (BSD-3-Clause; docs/camera-control.md)
+  permission_handler: 13.0.2        # asks for the "nearby devices" permission (MIT)
 
 dev_dependencies:
   flutter_test:

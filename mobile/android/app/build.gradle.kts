@@ -8,7 +8,9 @@ plugins {
 
 android {
     namespace = "com.gaitsafe.app"
-    compileSdk = flutter.compileSdkVersion
+    // 37: flutter_reactive_ble 5.6.0 and permission_handler_android 14.1 compile against it (camera binding);
+    // AGP 9.0.1 only recommends up to 36 and warns, the build works
+    compileSdk = 37
     ndkVersion = flutter.ndkVersion
 
     compileOptions {

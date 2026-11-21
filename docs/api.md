@@ -28,12 +28,15 @@ Passwords are stored as scrypt hashes, refresh tokens and device keys as SHA-256
 | GET | `/health` | Real service and database status |
 | POST | `/auth/register`, `/auth/login`, `/auth/refresh`, `/auth/logout` | Accounts and tokens |
 | GET / PATCH | `/me` | My profile (name, phone, relationship) |
-| GET / PUT | `/me/settings` | `notification_enabled` |
+| GET / PUT | `/me/settings` | `notification_enabled`, `language` (`en` / `zh`, the language of the app and of this member's alerts and pushes; PUT takes either or both) |
 | GET / POST | `/elderly` | Elderly users linked to me / create one |
 | GET / PATCH / DELETE | `/elderly/{id}` | Profile; DELETE removes **all** its recordings, results and devices |
 | POST | `/elderly/{id}/members` | Share with another registered family member (by email) |
 | GET / POST | `/elderly/{id}/devices` | Cameras; POST returns `device_key` **once** |
-| PATCH / DELETE | `/elderly/{id}/devices/{device_id}` | Rename a camera or set `camera_vfov_deg` / remove it |
+| PATCH / DELETE | `/elderly/{id}/devices/{device_id}` | Rename a camera, set `camera_vfov_deg` or switch `detection_wanted` / remove it |
+| POST | `/elderly/{id}/devices/{device_id}/key` | Bind the camera again: a new `device_key`, returned **once**; the old key stops working |
+| POST / DELETE | `/elderly/{id}/devices/{device_id}/preview` | Start or renew the live picture (stops 15 s after the last call) / stop it and delete its frame (docs/camera-control.md) |
+| GET | `/elderly/{id}/devices/{device_id}/preview.jpg` | Latest live-picture frame (`image/jpeg`, `Cache-Control: no-store`), at most 5 s old; else 404 `no_frame` |
 | GET / POST | `/elderly/{id}/recordings` | List (newest first, `?status=`) / upload a video (multipart `video`, optional `origin`, optional `camera_vfov_deg`) |
 | GET / DELETE | `/recordings/{id}` | Full result / delete |
 | POST | `/recordings/{id}/retry` | Retry a failed analysis (only while the video is still stored) |
@@ -41,7 +44,7 @@ Passwords are stored as scrypt hashes, refresh tokens and device keys as SHA-256
 | GET | `/elderly/{id}/baseline?view=side\|front&simulated=` | Today's pooled values against the person's own baseline (M8; only cadence can alert) |
 | GET | `/elderly/{id}/day-assessments?days=` | The gait model on each day's walks pooled: `today` (provisional, never alerts) and final past `days` (docs/m4-daily-protocol.md) |
 | GET | `/notifications`; POST `/notifications/{id}/read`, `/notifications/read-all` | Alert inbox with push status (M8, docs/m8-protocol.md) |
-| POST | `/device/heartbeat`, `/device/sessions`, `/device/sessions/{id}/frames?index=N`, `/device/sessions/{id}/finish` | **Camera only**, with the `X-Device-Key` header (see below) |
+| POST | `/device/heartbeat`, `/device/control`, `/device/preview`, `/device/sessions`, `/device/sessions/{id}/frames?index=N`, `/device/sessions/{id}/finish` | **Camera only**, with the `X-Device-Key` header (see below) |
 
 ## Recording lifecycle
 
@@ -65,6 +68,8 @@ The camera authenticates with `X-Device-Key: <device_key>`. That's the key retur
 | Step | Request | Notes |
 | --- | --- | --- |
 | Heartbeat | `POST /device/heartbeat` JSON `{firmware_version, uptime_s, rssi_dbm, free_heap, free_psram, last_burst_frames, last_burst_fps, temperature_c}` (all optional) | Stored as `last_heartbeat` on the device |
+| Control | `POST /device/control` `{detection_on, local_change?}` every 5 s → `{detection_wanted, preview}` | `local_change: true` (switched on the board) makes the board's state the setting |
+| Picture | `POST /device/preview`, body one JPEG (≤ 300 KB), about every second while `preview` | Kept only as the latest frame; 409 `preview_off` once nobody watches |
 | PIR fired | `POST /device/sessions` `{"motion_detected": true}` → `201 {session_id, chunk_max_frames: 60, frame_max_bytes, session_max_frames: 1800}` | Creates a recording with status `receiving` |
 | Frames | `POST /device/sessions/{id}/frames?index=N`, body `application/octet-stream` in **PGB1** format | Sending the same `index` again replaces that chunk, so retries are safe |
 | Done | `POST /device/sessions/{id}/finish` `{"frames": total}` → `202`, then analysis | Fails with 422 if the frame count doesn't match or timestamps aren't increasing |

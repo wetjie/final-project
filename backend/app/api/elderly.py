@@ -1,12 +1,13 @@
 """Elderly users monitored by a family, and their devices."""
 from __future__ import annotations
 
-from flask import current_app, g
+from flask import Response, current_app, g
 from werkzeug.exceptions import Conflict, Forbidden, NotFound
 
+from .. import camera_control
 from ..extensions import db
-from ..models import Account, Device, ElderlyUser
-from ..responses import ok
+from ..models import Account, Device, ElderlyUser, iso
+from ..responses import fail, ok
 from ..security import elderly_for_current_user, new_device_key, require_auth, sha256
 from ..validation import EMAIL_RE, Fields, json_body
 from . import api_v1
@@ -119,17 +120,19 @@ def list_devices(elderly_id):
 @api_v1.patch("/elderly/<elderly_id>/devices/<device_id>")
 @require_auth
 def update_device(elderly_id, device_id):
-    """Rename a camera or set the vertical field of view of the frames it sends."""
+    """Rename a camera, set the vertical field of view of the frames it sends, or switch its detection."""
     elderly = elderly_for_current_user(elderly_id)
     device = db.session.get(Device, device_id)
     if device is None or device.elderly_id != elderly.id:
         raise NotFound("Device not found.")
     v = (Fields(json_body(), partial=True).string("name", max_len=64)
-         .number("camera_vfov_deg", minimum=VFOV_DEG[0], maximum=VFOV_DEG[1]).done())
+         .number("camera_vfov_deg", minimum=VFOV_DEG[0], maximum=VFOV_DEG[1]).boolean("detection_wanted").done())
     if v.get("name"):
         device.name = v["name"]
     if "camera_vfov_deg" in v:
         device.camera_vfov_deg = v["camera_vfov_deg"]
+    if "detection_wanted" in v:                      # the camera follows on its next control call (docs/camera-control.md)
+        device.detection_wanted = v["detection_wanted"]
     db.session.commit()
     return ok(device.to_dict(current_app.config["DEVICE_OFFLINE_AFTER_S"]))
 
@@ -146,6 +149,58 @@ def device_moved(elderly_id, device_id):
     device.placed_at = utcnow()
     db.session.commit()
     return ok(device.to_dict(current_app.config["DEVICE_OFFLINE_AFTER_S"]))
+
+
+def _own_device(elderly_id, device_id) -> Device:
+    elderly = elderly_for_current_user(elderly_id)
+    device = db.session.get(Device, device_id)
+    if device is None or device.elderly_id != elderly.id:
+        raise NotFound("Device not found.")
+    return device
+
+
+@api_v1.post("/elderly/<elderly_id>/devices/<device_id>/key")
+@require_auth
+def new_device_key_for(elderly_id, device_id):
+    """Bind the camera again (docs/camera-control.md, B4): a new device key, returned once; the old one stops working."""
+    device = _own_device(elderly_id, device_id)
+    key = new_device_key()
+    device.key_hash = sha256(key)
+    db.session.commit()
+    return ok({**device.to_dict(current_app.config["DEVICE_OFFLINE_AFTER_S"]), "device_key": key})
+
+
+@api_v1.post("/elderly/<elderly_id>/devices/<device_id>/preview")
+@require_auth
+def start_preview(elderly_id, device_id):
+    """Start or renew the live picture ("still watching"); it stops 15 s after the last call (docs/camera-control.md)."""
+    device = _own_device(elderly_id, device_id)
+    camera_control.start(device)
+    db.session.commit()
+    return ok({"preview_until": iso(device.preview_until)})
+
+
+@api_v1.delete("/elderly/<elderly_id>/devices/<device_id>/preview")
+@require_auth
+def stop_preview(elderly_id, device_id):
+    """Stop the live picture; its frame is deleted."""
+    device = _own_device(elderly_id, device_id)
+    camera_control.stop(device)
+    db.session.commit()
+    return ok({"preview_until": None})
+
+
+@api_v1.get("/elderly/<elderly_id>/devices/<device_id>/preview.jpg")
+@require_auth
+def preview_image(elderly_id, device_id):
+    """The latest live-picture frame (image/jpeg), at most 5 s old; never cached."""
+    device = _own_device(elderly_id, device_id)
+    jpeg = camera_control.latest(device)
+    if db.session.dirty:                             # only when the lease just ended
+        db.session.commit()
+    if jpeg is None:
+        return fail("no_frame", "No recent picture from the camera.", 404)
+    return Response(jpeg, mimetype="image/jpeg", headers={"Cache-Control": "no-store"})
 
 
 @api_v1.delete("/elderly/<elderly_id>/devices/<device_id>")

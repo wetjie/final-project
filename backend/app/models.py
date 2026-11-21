@@ -155,7 +155,16 @@ class Device(db.Model):
     # when the family last said the camera was moved; per-walk baselines (sway) start again from here
     # (docs/sway-anomaly-protocol.md, baseline version 2). None = not moved since it was registered.
     placed_at = db.Column(db.DateTime)
+    # camera control from the app (docs/camera-control.md): the family's switch, what the camera last reported,
+    # and the end of the current live-picture lease (None = no picture)
+    detection_wanted = db.Column(db.Boolean, nullable=False, default=False, server_default=db.false())
+    detection_on = db.Column(db.Boolean)
+    detection_reported_at = db.Column(db.DateTime)
+    preview_until = db.Column(db.DateTime)
     elderly = db.relationship("ElderlyUser", back_populates="devices")
+
+    def preview_active(self) -> bool:
+        return self.preview_until is not None and self.preview_until > utcnow()
 
     def status(self, offline_after_s: int) -> str:
         """never_seen / online / offline, from real contact times only (never invented)."""
@@ -168,7 +177,9 @@ class Device(db.Model):
                 "status": self.status(offline_after_s), "last_seen_at": iso(self.last_seen_at),
                 "firmware_version": self.firmware_version, "last_heartbeat": self.last_heartbeat,
                 "camera_vfov_deg": self.camera_vfov_deg, "created_at": iso(self.created_at),
-                "placed_at": iso(self.placed_at)}
+                "placed_at": iso(self.placed_at), "detection_wanted": bool(self.detection_wanted),
+                "detection_on": self.detection_on, "detection_reported_at": iso(self.detection_reported_at),
+                "preview_active": self.preview_active()}
 
 
 class MonitoringSession(db.Model):

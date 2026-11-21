@@ -19,6 +19,7 @@
 
 #include <utility>
 
+#include "binding.h"
 #include "config.h"
 #include "esp_camera.h"
 #include "esp_http_server.h"
@@ -68,6 +69,7 @@ static float lastBurstFps = 0;
 static float lastBurstSeconds = 0;
 static const char* lastStopReason = "none";
 static bool cameraOk = false;
+static Settings cfg;                      // Wi-Fi, backend and key: bound from the app, else secrets.h
 
 // ================= Status light =================
 enum Light { OFF, RECORDING, UPLOADING, DONE, WHITE, DETECTING };
@@ -156,12 +158,20 @@ static void connectWifi(uint32_t timeoutMs) {
   if (WiFi.status() == WL_CONNECTED) return;
   lastWifiAttempt = millis();
   WiFi.mode(WIFI_STA);
-  WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
+  WiFi.begin(cfg.ssid.c_str(), cfg.password.c_str());
   Serial.print("[wifi] connecting");
   uint32_t start = millis();
+  uint32_t held = 0;                         // the BOOT hold for binding also counts while waiting here (B1)
   while (WiFi.status() != WL_CONNECTED && millis() - start < timeoutMs) {
     delay(250);
     Serial.print(".");
+    if (digitalRead(SWITCH_PIN) != LOW) {
+      held = 0;
+    } else if (held == 0) {
+      held = millis();
+    } else if (millis() - held >= BIND_HOLD_MS) {
+      restartIntoBinding();
+    }
   }
   lastRadioMs = millis();
   if (WiFi.status() == WL_CONNECTED) {
@@ -184,8 +194,8 @@ static int postWithRetry(const String& path, const char* contentType, const uint
     if (WiFi.status() == WL_CONNECTED) {
       HTTPClient http;
       http.setTimeout(HTTP_TIMEOUT_MS);
-      if (http.begin(String(API_BASE_URL) + path)) {
-        http.addHeader("X-Device-Key", DEVICE_KEY);
+      if (http.begin(cfg.api + path)) {
+        http.addHeader("X-Device-Key", cfg.key);
         http.addHeader("Content-Type", contentType);
         code = http.POST(const_cast<uint8_t*>(body), len);
         lastRadioMs = millis();
@@ -207,6 +217,30 @@ static int postWithRetry(const String& path, const char* contentType, const uint
 
 static int postJson(const String& path, const String& json, String* response) {
   return postWithRetry(path, "application/json", (const uint8_t*)json.c_str(), json.length(), response);
+}
+
+// One try, short timeout: for the frequent control and picture calls (docs/camera-control.md).
+static int postOnce(const String& path, const char* contentType, const uint8_t* body, size_t len, String* response) {
+  if (WiFi.status() != WL_CONNECTED) return -1;
+  HTTPClient http;
+  http.setTimeout(CONTROL_TIMEOUT_MS);
+  http.setConnectTimeout(CONTROL_TIMEOUT_MS);
+  if (!http.begin(cfg.api + path)) return -1;
+  http.addHeader("X-Device-Key", cfg.key);
+  http.addHeader("Content-Type", contentType);
+  int code = http.POST(const_cast<uint8_t*>(body), len);
+  lastRadioMs = millis();
+  if (response != nullptr) *response = code > 0 ? http.getString() : String();
+  http.end();
+  return code;
+}
+
+// true / false for "key":true / "key":false in the server's JSON; `fallback` when absent.
+static bool jsonBool(const String& json, const char* key, bool fallback) {
+  String needle = String("\"") + key + "\":";
+  int at = json.indexOf(needle);
+  if (at < 0) return fallback;
+  return json.startsWith("true", at + needle.length());
 }
 
 // Minimal extraction of "key":"value" from the server's JSON (avoids a JSON library).
@@ -475,10 +509,11 @@ static bool uploadBurst(int n) {
 // detection is on or someone is watching.
 static volatile int watchers = 0;
 static volatile bool detectionWanted = false;
+static bool previewWanted = false;        // the family is watching the live picture in the app
 static bool cameraAwake = true;
 
 static void cameraPower() {
-  bool wanted = detectionWanted || watchers > 0;
+  bool wanted = detectionWanted || watchers > 0 || previewWanted;
   if (wanted == cameraAwake || !cameraOk) return;
   sensor_t* s = esp_camera_sensor_get();
   if (s == nullptr) return;
@@ -490,12 +525,14 @@ static void cameraPower() {
 
 // ================= Web server: detection switch, optional live preview =================
 static volatile int switchRequest = -1;   // -1 none, 0 off, 1 on; handled in loop(), as the BOOT button is
+static int remoteRequest = -1;            // the same, from the app through the server (docs/camera-control.md)
+static bool localChange = false;          // switched on the board (BOOT, /detect): the server takes it as the setting
 
 // GET /detect shows the state; POST /detect?on=1 or ?on=0 sets it. Needs X-Device-Key.
 static esp_err_t detect_handler(httpd_req_t* req) {
   char key[128] = "";
   httpd_resp_set_type(req, "application/json");
-  if (httpd_req_get_hdr_value_str(req, "X-Device-Key", key, sizeof(key)) != ESP_OK || strcmp(key, DEVICE_KEY) != 0) {
+  if (httpd_req_get_hdr_value_str(req, "X-Device-Key", key, sizeof(key)) != ESP_OK || strcmp(key, cfg.key.c_str()) != 0) {
     httpd_resp_set_status(req, "401 Unauthorized");
     return httpd_resp_sendstr(req, "{\"error\":\"bad_key\"}");
   }
@@ -645,6 +682,9 @@ void setup() {
     delay(150);
   }
   Serial.printf("\n--- Papa Go camera %s ---\n", FIRMWARE_VERSION);
+  if (bindingRequested()) runBinding();            // never returns: Bluetooth only, then a restart
+  cfg = loadSettings();
+  Serial.println(cfg.fromFlash ? "[config] settings bound from the app" : "[config] settings from secrets.h");
   pinMode(PIR_PIN, INPUT);
   pinMode(SWITCH_PIN, INPUT_PULLUP);
 
@@ -678,7 +718,7 @@ void setup() {
   startServer();
   // New firmware over Wi-Fi (the board can stay where it is mounted); the device key is the password.
   ArduinoOTA.setHostname("papa-go-cam");
-  ArduinoOTA.setPassword(DEVICE_KEY);
+  ArduinoOTA.setPassword(cfg.key.c_str());
   ArduinoOTA.onStart([]() {
     detectionWanted = false;
     light(UPLOADING);
@@ -697,13 +737,21 @@ static bool detectionOn() {
   static uint32_t onSince = 0;
   uint32_t now = millis();
   bool pressed = digitalRead(SWITCH_PIN) == LOW;
-  if (pressed && !wasPressed) pressedAt = now;
+  static uint32_t holdStart = 0;
+  if (pressed && !wasPressed) pressedAt = holdStart = now;
+  if (!pressed) holdStart = 0;
+  if (holdStart != 0 && now - holdStart >= BIND_HOLD_MS) restartIntoBinding();   // B1: hold BOOT for 5 s
   int wanted = switchRequest;
   switchRequest = -1;
+  bool local = wanted >= 0;
   if (pressed && pressedAt != 0 && now - pressedAt >= SWITCH_DEBOUNCE_MS) {
     pressedAt = 0;                             // one press, one change, however long it is held
     wanted = on ? 0 : 1;
+    local = true;
   }
+  if (wanted < 0 && remoteRequest >= 0) wanted = remoteRequest;   // the app's switch, unless the board was just used
+  remoteRequest = -1;
+  if (local && (wanted == 1) != on) localChange = true;
   if (wanted >= 0 && (wanted == 1) != on) {
     on = wanted == 1;
     onSince = now;
@@ -720,6 +768,84 @@ static bool detectionOn() {
   return settled;
 }
 
+// ================= Camera control from the app (docs/camera-control.md) =================
+// Report detection and learn the family's switch and whether they are watching the live picture.
+static void controlCall(bool on) {
+  String body = String("{\"detection_on\":") + (on ? "true" : "false") +
+                (localChange ? ",\"local_change\":true}" : "}");
+  String resp;
+  int code = postOnce("/api/v1/device/control", "application/json", (const uint8_t*)body.c_str(), body.length(), &resp);
+  if (code != 200) {
+    Serial.printf("[control] %d\n", code);
+    return;
+  }
+  localChange = false;
+  bool wanted = jsonBool(resp, "detection_wanted", on);
+  if (wanted != on) remoteRequest = wanted ? 1 : 0;
+  bool preview = jsonBool(resp, "preview", false);
+  if (preview != previewWanted) {
+    Serial.println(preview ? "[preview] app watching" : "[preview] app stopped");
+    WiFi.setSleep(preview ? false : WIFI_MODEM_SLEEP);   // no modem sleep while frames stream (lower delay)
+  }
+  previewWanted = preview;
+}
+
+// One JPEG of the live picture; the reply also says whether to go on and carries the switch. Frames go one after
+// another on one kept-alive connection (no new TCP handshake per frame), as fast as camera and network allow.
+static void previewFrame(bool on) {
+  static HTTPClient http;
+  static bool reuseSet = false;
+  static uint32_t countSince = 0;
+  static int count = 0;
+  static uint32_t grabMs = 0, postMs = 0, bytes = 0;
+  if (!reuseSet) {
+    http.setReuse(true);
+    reuseSet = true;
+  }
+  uint32_t t0 = millis();
+  watchers = watchers + 1;
+  cameraPower();
+  camera_fb_t* fb = esp_camera_fb_get();
+  watchers = watchers - 1;
+  if (!fb) return;
+  uint32_t t1 = millis();
+  String resp;
+  int code = -1;
+  http.setTimeout(CONTROL_TIMEOUT_MS);
+  http.setConnectTimeout(CONTROL_TIMEOUT_MS);
+  if (http.begin(cfg.api + "/api/v1/device/preview")) {
+    http.addHeader("X-Device-Key", cfg.key);
+    http.addHeader("Content-Type", "image/jpeg");
+    code = http.POST(fb->buf, fb->len);
+    lastRadioMs = millis();
+    if (code > 0) resp = http.getString();
+    http.end();
+  }
+  bytes += fb->len;
+  esp_camera_fb_return(fb);
+  grabMs += t1 - t0;
+  postMs += millis() - t1;
+  if (code == 200 && ++count && millis() - countSince >= 10000) {
+    Serial.printf("[preview] %.1f frames/s, per frame: camera %lu ms, upload %lu ms, %lu KB\n",
+                  count * 1000.0f / (millis() - countSince), (unsigned long)(grabMs / count),
+                  (unsigned long)(postMs / count), (unsigned long)(bytes / count / 1024));
+    countSince = millis();
+    count = 0;
+    grabMs = postMs = bytes = 0;
+  }
+  if (code == 409) {
+    previewWanted = false;
+    WiFi.setSleep(WIFI_MODEM_SLEEP);
+    Serial.println("[preview] app stopped");
+  } else if (code == 200) {
+    bool wanted = jsonBool(resp, "detection_wanted", on);
+    if (wanted != on) remoteRequest = wanted ? 1 : 0;
+  } else {
+    Serial.printf("[preview] %d\n", code);
+  }
+  cameraPower();
+}
+
 void loop() {
   ArduinoOTA.handle();
   uint32_t now = millis();
@@ -731,6 +857,17 @@ void loop() {
   if (now - lastHeartbeat >= HEARTBEAT_MS) {
     sendHeartbeat();
     lastHeartbeat = millis();
+  }
+  static uint32_t lastControl = 0, lastPreview = 0;
+  bool switchedOn = detectionWanted;
+  if (!capturing && WiFi.status() == WL_CONNECTED) {
+    if (localChange || (!previewWanted && now - lastControl >= (switchedOn ? CONTROL_DETECTING_MS : CONTROL_IDLE_MS))) {
+      lastControl = now;
+      controlCall(switchedOn);
+    } else if (previewWanted && cameraOk && now - lastPreview >= PREVIEW_EVERY_MS) {
+      lastPreview = now;
+      previewFrame(switchedOn);
+    }
   }
 
   // idle noise: compare two frames IDLE_NOISE_MS apart while nobody is being recorded

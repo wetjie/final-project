@@ -1,6 +1,8 @@
 /// The family-side endpoints of docs/api.md. Camera endpoints are not here: the app is never a device.
 library;
 
+import 'dart:typed_data';
+
 import 'api_client.dart';
 import 'models.dart';
 
@@ -136,6 +138,27 @@ class PapaGoApi {
 
   Future<void> updateDevice(String elderlyId, String deviceId, {required double vfovDeg}) =>
       client.patch('/elderly/$elderlyId/devices/$deviceId', {'camera_vfov_deg': vfovDeg});
+
+  /// Switch the camera's detection; it follows on its next control call (docs/camera-control.md).
+  Future<Device> setDetection(String elderlyId, String deviceId, bool on) async => Device.fromJson(
+    (await client.patch('/elderly/$elderlyId/devices/$deviceId', {'detection_wanted': on})).data as Json,
+  );
+
+  /// Bind the camera again (new Wi-Fi or server): a new device key, returned once; the old one stops working.
+  Future<String?> newDeviceKey(String elderlyId, String deviceId) async =>
+      Device.fromJson((await client.post('/elderly/$elderlyId/devices/$deviceId/key')).data as Json).deviceKey;
+
+  /// Start or renew the live picture; the server stops it 15 s after the last call.
+  Future<void> startPreview(String elderlyId, String deviceId) =>
+      client.post('/elderly/$elderlyId/devices/$deviceId/preview');
+
+  /// Stop the live picture; the server deletes its frame.
+  Future<void> stopPreview(String elderlyId, String deviceId) =>
+      client.delete('/elderly/$elderlyId/devices/$deviceId/preview');
+
+  /// The latest live-picture frame (JPEG), or null when the camera has not sent a recent one.
+  Future<Uint8List?> previewFrame(String elderlyId, String deviceId) =>
+      client.getImage('/elderly/$elderlyId/devices/$deviceId/preview.jpg');
 
   /// The camera was moved: walk-by-walk personal baselines (sway) start again from now.
   Future<Device> deviceMoved(String elderlyId, String deviceId) async =>

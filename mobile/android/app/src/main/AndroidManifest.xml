@@ -1,6 +1,13 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <!-- The app talks to the Papa Go server (/api/v1). -->
     <uses-permission android:name="android.permission.INTERNET"/>
+    <!-- Binding a camera over Bluetooth (docs/camera-control.md). Android 12+: "nearby devices", never used for
+         location; Android 11 and older need the old Bluetooth and location permissions for a scan. -->
+    <uses-permission android:name="android.permission.BLUETOOTH_SCAN" android:usesPermissionFlags="neverForLocation"/>
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT"/>
+    <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30"/>
+    <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" android:maxSdkVersion="30"/>
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" android:maxSdkVersion="30"/>
     <application
         android:label="GaitSafe AI"
         android:name="${applicationName}"
@@ -32,6 +39,17 @@
         <meta-data
             android:name="flutterEmbedding"
             android:value="2" />
+        <!-- firebase_messaging 17: register() / onRegistered (Firebase Installation ID) is off on Android without
+             this; found on the first real-phone test, 19 Nov 2026 (test/android_manifest_test.dart). -->
+        <meta-data
+            android:name="firebase_messaging_installation_id_enabled"
+            android:value="true" />
+        <!-- Draw with Skia: on the OPPO A93 test phone Impeller fell back from Vulkan to OpenGLES and needed 42.5 ms
+             per frame (median) against 16.3 ms with Skia, 20 Nov 2026 (docs/mobile-performance.md). Flutter has
+             deprecated this switch; re-measure when upgrading Flutter. -->
+        <meta-data
+            android:name="io.flutter.embedding.android.EnableImpeller"
+            android:value="false" />
     </application>
     <!-- Required to query activities that can process text, see:
          https://developer.android.com/training/package-visibility and

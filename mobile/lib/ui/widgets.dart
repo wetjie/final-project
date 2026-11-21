@@ -45,15 +45,46 @@ class _Waves extends CustomPainter {
 /// Set by the connected app: pulling a page down loads the data again.
 Future<void> Function()? pullToRefresh;
 
+/// How far (dp) a page must be pulled past its top to refresh on release. Flutter's RefreshIndicator needs a quarter
+/// of the page's height (about 200 dp on the test phone); the owner's flicks were 150-200 dp (touch recording,
+/// 20 Nov 2026), so most did nothing.
+const pullToRefreshDistance = 80.0;
+
 /// A scrolling page on the lilac background.
-class AppPage extends StatelessWidget {
+class AppPage extends StatefulWidget {
   const AppPage({super.key, required this.children, this.top = 12, this.gap = 14});
   final List<Widget> children;
   final double top;
   final double gap;
 
   @override
+  State<AppPage> createState() => _AppPageState();
+}
+
+class _AppPageState extends State<AppPage> {
+  final _indicator = GlobalKey<RefreshIndicatorState>();
+  double _pulled = 0;
+
+  /// Measures a drag past the top; on release after [pullToRefreshDistance] it starts the same refresh the
+  /// indicator would (show() switches the indicator to refreshing, so it never starts twice).
+  bool _onScroll(ScrollNotification n) {
+    if (n.depth != 0 || n.metrics.axis != Axis.vertical) return false;
+    if (n is ScrollStartNotification) {
+      _pulled = 0;
+    } else if (n is OverscrollNotification && n.dragDetails != null && n.overscroll < 0) {
+      _pulled -= n.overscroll;
+    } else if (n is ScrollEndNotification) {
+      if (_pulled >= pullToRefreshDistance) _indicator.currentState?.show();
+      _pulled = 0;
+    }
+    return false;
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final children = widget.children;
+    final top = widget.top;
+    final gap = widget.gap;
     final refresh = pullToRefresh;
     final list = ListView(
       physics: refresh == null ? null : const AlwaysScrollableScrollPhysics(),
@@ -68,6 +99,7 @@ class AppPage extends StatelessWidget {
         child: refresh == null
             ? list
             : RefreshIndicator(
+                key: _indicator,
                 color: C.brand,
                 onRefresh: () async {
                   try {
@@ -76,7 +108,7 @@ class AppPage extends StatelessWidget {
                     if (context.mounted) toast(context, 'Could not load. Try again.');
                   }
                 },
-                child: list,
+                child: NotificationListener<ScrollNotification>(onNotification: _onScroll, child: list),
               ),
       ),
     );

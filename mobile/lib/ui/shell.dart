@@ -1,3 +1,4 @@
+import 'package:flutter/gestures.dart' show DeviceGestureSettings, kTouchSlop;
 import 'package:flutter/material.dart';
 
 import 'alert_screens.dart';
@@ -16,18 +17,21 @@ class Shell extends StatefulWidget {
   State<Shell> createState() => _ShellState();
 }
 
-class _ShellState extends State<Shell> with SingleTickerProviderStateMixin {
+class _ShellState extends State<Shell> {
   int _tab = 0;
-  int _prev = 0;
-  late final _move = steadyController(const Duration(milliseconds: 280), this)..value = 1;
+  final _pages = PageController();
 
+  /// From the bottom bar: a neighbouring tab slides in; one further away is shown at once, so the tabs in between
+  /// do not flash past.
   void _select(int i) {
     if (i == _tab) return;
-    setState(() {
-      _prev = _tab;
-      _tab = i;
-    });
-    _move.forward(from: 0);
+    final far = (i - _tab).abs() > 1;
+    setState(() => _tab = i);
+    if (far) {
+      _pages.jumpToPage(i);
+    } else {
+      _pages.animateToPage(i, duration: const Duration(milliseconds: 280), curve: Curves.easeOutCubic);
+    }
   }
 
   /// A tapped push notification opens the Notifications tab (live app only).
@@ -44,7 +48,7 @@ class _ShellState extends State<Shell> with SingleTickerProviderStateMixin {
   @override
   void dispose() {
     live?.session.alertOpened.removeListener(_showAlerts);
-    _move.dispose();
+    _pages.dispose();
     super.dispose();
   }
 
@@ -60,14 +64,23 @@ class _ShellState extends State<Shell> with SingleTickerProviderStateMixin {
     return ListenableBuilder(
       listenable: demo,
       builder: (context, _) => Scaffold(
-        body: KeyedSubtree(
-          key: ValueKey(demo.female), // the wording follows the gender given for the elder
-          child: Stack(
+        // Swipe left/right between the tabs (owner, 20 Nov 2026); every tab stays alive off screen. The swipe needs
+        // twice the usual sideways movement before it wins over the page's own vertical scrolling, so a pull-down
+        // that starts a little sideways still refreshes (owner: "刷新变得困难"); the pages keep the usual slop.
+        body: MediaQuery(
+          data: MediaQuery.of(context).copyWith(gestureSettings: DeviceGestureSettings(touchSlop: _slop(context) * 2)),
+          child: PageView(
+            controller: _pages,
+            onPageChanged: (i) => setState(() => _tab = i),
             children: [
-              _tabPage(0, const HomeScreen()),
-              _tabPage(1, const AnalysisScreen()),
-              _tabPage(2, const NotificationsScreen()),
-              _tabPage(3, const ProfileScreen()),
+              for (final page in const [HomeScreen(), AnalysisScreen(), NotificationsScreen(), ProfileScreen()])
+                _KeepAlive(
+                  child: MediaQuery(
+                    data: MediaQuery.of(context),
+                    // the wording follows the gender given for the elder
+                    child: KeyedSubtree(key: ValueKey(demo.female), child: page),
+                  ),
+                ),
             ],
           ),
         ),
@@ -80,42 +93,7 @@ class _ShellState extends State<Shell> with SingleTickerProviderStateMixin {
     );
   }
 
-  /// All tabs stay alive. The old one fades out as the new one fades in, each moving a touch
-  /// in the direction you went.
-  Widget _tabPage(int i, Widget page) {
-    final on = i == _tab;
-    final leaving = i == _prev && !on;
-    return Positioned.fill(
-      child: IgnorePointer(
-        ignoring: !on,
-        child: ExcludeSemantics(
-          excluding: !on,
-          child: AnimatedBuilder(
-            animation: _move,
-            child: page,
-            builder: (context, child) {
-              final t = Curves.easeOutCubic.transform(_move.value);
-              final shift = _tab > _prev ? 18.0 : -18.0;
-              final visible = on || (leaving && t < 1);
-              return Visibility(
-                visible: visible,
-                maintainState: true,
-                maintainAnimation: true,
-                maintainSize: true,
-                child: Opacity(
-                  opacity: on ? t : 1 - t,
-                  child: Transform.translate(
-                    offset: Offset(on ? shift * (1 - t) : -shift * t, 0),
-                    child: child,
-                  ),
-                ),
-              );
-            },
-          ),
-        ),
-      ),
-    );
-  }
+  static double _slop(BuildContext context) => MediaQuery.of(context).gestureSettings.touchSlop ?? kTouchSlop;
 
   Widget _item(int i) {
     final (icon, on, label) = _items[i];
@@ -175,5 +153,25 @@ class _ShellState extends State<Shell> with SingleTickerProviderStateMixin {
         ),
       ),
     );
+  }
+}
+
+/// Keeps a tab's state (scroll position, chosen range) while another tab is shown.
+class _KeepAlive extends StatefulWidget {
+  const _KeepAlive({required this.child});
+  final Widget child;
+
+  @override
+  State<_KeepAlive> createState() => _KeepAliveState();
+}
+
+class _KeepAliveState extends State<_KeepAlive> with AutomaticKeepAliveClientMixin {
+  @override
+  bool get wantKeepAlive => true;
+
+  @override
+  Widget build(BuildContext context) {
+    super.build(context);
+    return widget.child;
   }
 }

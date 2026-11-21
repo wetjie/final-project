@@ -75,3 +75,17 @@ Check (all must hold, else the fix is reported as failed):
 - 9 Nov 2026, exploration result (check 3), before flashing: with the corrected brightness and the pixel limit of 30, both test walks would stop **mid-walk** (7.4 and 8.1 s; the person is seen until 27.6-27.8 s): at the far end of the room the picture differs from the empty room by only 4-7 per mille for about 4 s. With a pixel limit of 15 for the empty-room comparison only, the far end gives 12-16 and the empty room after the walk 0. Amendment, written before flashing: the empty-room comparison (presence and `/detect` room_diff) uses `PRESENCE_PIXEL_DELTA` 15; the frame-to-frame motion check keeps 30. The value 15 was chosen on these two walks, so only a **new** recording (check 2) can pass it; check 1 applies with the new limit.
 - 9 Nov 2026 23:30-23:32, 0.9.5 flashed, **check 1 passes**: empty room (picture checked before and after), detection on: `[idle]` noise 0 per mille every time (median 0, motion threshold 10, down from 92-130), `/detect` room_diff 0 for a minute. One recording started on its own at the start (a PIR trigger with nobody in view) and stopped after 5.4 s with `no_person`, as it should; it is excluded. Check 2 (a new walk) is next.
 - 9 Nov 2026 23:33, **check 2 passes** on a new walk (`652206aa`, excluded from baselines as a test): the recording stopped with `no_person` after 29.4 s, **3.7 s** after the gait engine last saw the person (person seen 2.1-25.8 s; longest gap without a pose inside the walk 2.4 s, so it did not stop mid-walk). 343 frames at 11.6 fps, quality passed (front view), cadence 101.4 confirmed (autocorrelation 109.3, still-foot 98.6/106.2). Before the fix the two test walks ran to the 45 s limit. **The fix (0.9.5) is kept.** One walk only; the 15 pixel limit is still to be watched on more walks (far end of a larger room, darker light).
+
+## Control and binding from the app (0.9.6 / 0.9.7, written 21 Nov 2026; not yet run on the board)
+
+See `docs/camera-control.md`.
+
+- **Control (0.9.6)**: the board asks `POST /device/control` every 5 s (every 30 s while detecting, because each
+  call blinds the PIR for 3 s) and follows the app's detection switch; BOOT and the gait viewer's `/detect` still
+  work and their choice becomes the app's setting. While the family watches the live picture, it sends one JPEG a
+  second to `POST /device/preview`, and records no walks.
+- **Binding (0.9.7)**: hold BOOT for 5 s; the board restarts into binding mode (blinking blue, Bluetooth only,
+  camera off, at most 5 min). The app sends the Wi-Fi, the backend address and the device key; the board tries both
+  and saves them in flash (NVS) only if they work, then restarts (green). A board never bound uses `secrets.h`.
+- Not checked yet on the board: Bluetooth range and reliability, free memory and the recording buffer size with the
+  BLE library linked (boot log `[psram] recording buffer ... KB` against the earlier value).

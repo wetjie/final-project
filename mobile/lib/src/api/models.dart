@@ -52,6 +52,8 @@ class Device {
       lastHeartbeat = j['last_heartbeat'] as Json?,
       cameraVfovDeg = _num(j['camera_vfov_deg']),
       placedAt = _time(j['placed_at']),
+      detectionWanted = j['detection_wanted'] as bool? ?? false,
+      detectionOn = j['detection_on'] as bool?,
       deviceKey = j['device_key'] as String?;
 
   final String id;
@@ -67,6 +69,12 @@ class Device {
 
   /// When the family last said the camera was moved; null = not moved since it was registered.
   final DateTime? placedAt;
+
+  /// The family's detection switch (docs/camera-control.md); the camera follows it within about 5 s.
+  final bool detectionWanted;
+
+  /// Whether detection is on, as the camera last reported it; null = it has not reported yet.
+  final bool? detectionOn;
 
   /// Only present in the response that registered the camera.
   final String? deviceKey;

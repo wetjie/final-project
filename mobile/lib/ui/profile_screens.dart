@@ -1,8 +1,12 @@
+import 'dart:async';
+
 import 'auth_screens.dart' show LoginScreen, relations, serverCall;
 import 'live.dart';
 import 'package:flutter/material.dart';
 
 import 'alert_screens.dart';
+import 'camera_binding.dart';
+import 'camera_picture.dart';
 import 'sample_data.dart';
 import 'tokens.dart';
 import 'widgets.dart';
@@ -379,8 +383,51 @@ class CameraScreen extends StatefulWidget {
 }
 
 class _CameraScreenState extends State<CameraScreen> {
-  Camera get camera => widget.camera;
+  late Camera camera = widget.camera;
   late String _angle = camera.vfov?.toString() ?? '';
+  Timer? _wait;
+
+  @override
+  void dispose() {
+    _wait?.cancel();
+    super.dispose();
+  }
+
+  /// What the camera itself last said about detection (never assumed from the switch).
+  String get _detectionNote => switch (camera.detectionOn) {
+    null => 'The camera has not reported yet',
+    final on when on == camera.detectionWanted => on ? 'Camera: watching for walks' : 'Camera: not watching',
+    _ => camera.place == 'Online' ? 'Waiting for the camera…' : 'The camera will follow when it is back online',
+  };
+
+  Future<void> _setDetection(bool on) async {
+    Camera? now;
+    if (!await serverCall(context, () async => now = await live!.setDetection(camera, on))) return;
+    if (!mounted || now == null) return;
+    setState(() => camera = now!);
+    // the camera checks every 5 s: look again a few times until it reports the new state
+    var tries = 0;
+    _wait?.cancel();
+    _wait = Timer.periodic(const Duration(seconds: 3), (t) async {
+      if (++tries > 6 || camera.detectionOn == camera.detectionWanted) return t.cancel();
+      final c = await live?.refreshCamera(camera).catchError((_) => null);
+      if (mounted && c != null) setState(() => camera = c);
+    });
+  }
+
+  Future<void> _bindAgain() async {
+    if (!await confirm(context, 'Bind again?',
+        'The camera gets a new key and stops sending walks until it is bound over Bluetooth.', 'Continue')) {
+      return;
+    }
+    if (!mounted) return;
+    String? key;
+    if (!await serverCall(context, () async => key = await live!.newCameraKey(camera)) || !mounted || key == null) {
+      return;
+    }
+    go(context, BindCameraScreen(cameraName: camera.name, deviceKey: key!, api: live!.cameraApi,
+        finder: BleCameraFinder(), onBound: live!.load));
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -407,6 +454,29 @@ class _CameraScreenState extends State<CameraScreen> {
             ),
           ],
         ),
+        if (demo.live && camera.id != null)
+          RowsCard(
+            rows: [
+              RowTile(
+                leading: const IconBox(Icons.directions_walk_rounded, bg: C.tealTint, color: C.teal),
+                title: 'Watch for walks',
+                subtitle: _detectionNote,
+                trailing: Toggle(label: 'Watch for walks', value: camera.detectionWanted, onChanged: _setDetection),
+              ),
+              RowTile(
+                leading: const IconBox(Icons.bluetooth_rounded, bg: C.lilac, color: C.violetLink),
+                title: 'Bind again',
+                subtitle: 'New Wi-Fi or server',
+                onTap: _bindAgain,
+              ),
+              RowTile(
+                leading: const IconBox(Icons.videocam_outlined, bg: C.skyTint, color: C.link),
+                title: 'Live picture',
+                subtitle: 'To aim the camera',
+                onTap: () => go(context, LivePictureScreen(title: camera.name, picture: live!.picture(camera))),
+              ),
+            ],
+          ),
         if (demo.live) ...[
           Field(
             label: 'Camera view angle (degrees)',
@@ -499,16 +569,22 @@ class _AddCameraScreenState extends State<AddCameraScreen> {
             final l = live;
             if (l != null) {
               String? key;
-              if (!await serverCall(context, () async => key = await l.addCamera(_name.trim()))) return;
-              if (!context.mounted) return;
-              await showDialog<void>(
-                context: context,
-                builder: (d) => AlertDialog(
-                  title: const Text('Camera key'),
-                  content: SelectableText('Put this key on the camera. It is shown only once.\n\n$key'),
-                  actions: [TextButton(onPressed: () => Navigator.pop(d), child: const Text('Done'))],
+              final name = _name.trim();
+              if (!await serverCall(context, () async => key = await l.addCamera(name))) return;
+              if (!context.mounted || key == null) return;
+              // bind it over Bluetooth now (docs/camera-control.md); the server shows the key only once
+              await Navigator.of(context).pushReplacement(
+                MaterialPageRoute<void>(
+                  builder: (_) => BindCameraScreen(
+                    cameraName: name,
+                    deviceKey: key!,
+                    api: l.cameraApi,
+                    finder: BleCameraFinder(),
+                    onBound: l.load,
+                  ),
                 ),
               );
+              return;
             } else {
               demo.update(() => demo.cameras = [...demo.cameras, Camera(_name.trim(), _place.trim())]);
             }

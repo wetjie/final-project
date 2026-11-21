@@ -2,7 +2,7 @@
 // the installed camera yet); change them here, not in main.cpp.
 #pragma once
 
-#define FIRMWARE_VERSION      "0.9.5"
+#define FIRMWARE_VERSION      "0.9.7"
 
 // ---- On/off switch ----
 // The board starts with detection OFF, so plugging it in records nothing. The BOOT button turns
@@ -85,6 +85,19 @@
 
 // ---- Status ----
 #define HEARTBEAT_MS          60000    // server marks the device offline after 180 s without contact
+// Camera control from the app (docs/camera-control.md): the board asks the server for the family's switch.
+// Each call blinds the PIR for PIR_IGNORE_AFTER_TX_MS, so it asks less often while detecting.
+#define CONTROL_IDLE_MS       5000     // detection off: follow the app within about 5 s
+#define CONTROL_DETECTING_MS  30000    // detection on: 3 s of 30 s blind (10 %)
+#define CONTROL_TIMEOUT_MS    3000     // one try only; a missing server never stalls the board
+#define PREVIEW_EVERY_MS      50       // live picture: the next JPEG right after the last (short gap for the buttons)
+
+// ---- Binding from the app over Bluetooth (docs/camera-control.md, B1-B6) ----
+#define BIND_HOLD_MS          5000     // hold BOOT this long: restart into binding mode
+#define BIND_WINDOW_MS        300000   // binding mode lasts at most 5 min, then a normal restart
+#define BIND_WIFI_TIMEOUT_MS  20000    // trying the new Wi-Fi
+#define BIND_SERVER_TIMEOUT_MS 8000    // then the backend, with the new key
+#define BIND_MAX_NETWORKS     15       // Wi-Fi networks listed for the app
 #define WIFI_CONNECT_TIMEOUT_MS 20000
 #define WIFI_RETRY_MS         10000
 // ...and the radio transmits at lower power (default is ~20 dBm). 8.5 dBm gave -36 to -55 dBm at the router in

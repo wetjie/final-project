@@ -216,6 +216,13 @@ class _AnalysisScreenState extends State<AnalysisScreen> {
   }
 
   Widget _month() {
+    // the newest 30 entries of the day list (live: one per calendar day, today first)
+    final n = {for (final d in Day.values) d: 0};
+    for (final d in demo.days.take(30)) {
+      n[d.day] = n[d.day]! + 1;
+    }
+    final parts = [for (final d in Day.values) if (n[d]! > 0) d];
+    String days(int k) => k == 1 ? '1 day' : '$k days';
     return CardBox(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -224,20 +231,23 @@ class _AnalysisScreenState extends State<AnalysisScreen> {
           const SizedBox(height: 10),
           Semantics(
             image: true,
-            label: say('23 days nothing flagged, 2 days to look at, 1 day to check on him, 4 days too few walks'),
-            child: const SizedBox(
+            label: say('${days(n[Day.clear]!)} nothing flagged, ${days(n[Day.look]!)} to look at, '
+                '${days(n[Day.check]!)} to check on him, ${days(n[Day.tooFew]!)} too few walks'),
+            child: SizedBox(
               height: 14,
-              child: Row(
-                children: [
-                  Expanded(flex: 23, child: _Seg(C.green, left: true)),
-                  SizedBox(width: 3),
-                  Expanded(flex: 2, child: _Seg(C.yellow)),
-                  SizedBox(width: 3),
-                  Expanded(flex: 1, child: _Seg(C.red)),
-                  SizedBox(width: 3),
-                  Expanded(flex: 4, child: _Seg(C.grey, right: true)),
-                ],
-              ),
+              child: parts.isEmpty
+                  ? const _Seg(C.grey, left: true, right: true)
+                  : Row(
+                      children: [
+                        for (var i = 0; i < parts.length; i++) ...[
+                          if (i > 0) const SizedBox(width: 3),
+                          Expanded(
+                            flex: n[parts[i]]!,
+                            child: _Seg(dayColor(parts[i]), left: i == 0, right: i == parts.length - 1),
+                          ),
+                        ],
+                      ],
+                    ),
             ),
           ),
           const SizedBox(height: 10),
@@ -245,10 +255,10 @@ class _AnalysisScreenState extends State<AnalysisScreen> {
             spacing: 12,
             runSpacing: 4,
             children: [
-              _key(C.green, '23', 'nothing flagged'),
-              _key(C.yellow, '2', 'take a look'),
-              _key(C.red, '1', say('check on him')),
-              _key(C.grey, '4', 'too few'),
+              _key(C.green, '${n[Day.clear]}', 'nothing flagged'),
+              _key(C.yellow, '${n[Day.look]}', 'take a look'),
+              _key(C.red, '${n[Day.check]}', say('check on him')),
+              _key(C.grey, '${n[Day.tooFew]}', 'too few'),
             ],
           ),
         ],

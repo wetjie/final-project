@@ -2,14 +2,32 @@
 /// not measured shows as a dash. The model's day result stays out of the alerts (MODEL_FLAG_ALERTS=off).
 library;
 
+import 'package:flutter/foundation.dart';
 import 'package:intl/intl.dart';
 
 import '../src/api/models.dart' as api;
 import '../src/session.dart';
+import 'camera_binding.dart';
+import 'camera_picture.dart';
 import 'sample_data.dart';
 
 /// Set by `main.dart`; null in the sample build.
 LiveData? live;
+
+/// The days the person's alerts mark: a sway check outranks a walking change. Simulated alerts (tests, demo devices)
+/// stay in the inbox only and never colour a real day (found 20 Nov 2026, after the simulated push test).
+Map<String, Day> dayKindsFrom(Iterable<api.AlertItem> inbox) {
+  final kinds = <String, Day>{};
+  for (final a in inbox.where((a) => !a.isSimulated)) {
+    final key = _dayLabel.format(a.createdAt);
+    if (a.alertType == 'sway_change') {
+      kinds[key] = Day.check;
+    } else if (a.alertType == 'gait_change' && kinds[key] != Day.check) {
+      kinds[key] = Day.look;
+    }
+  }
+  return kinds;
+}
 
 const dash = '–';
 final _dayLabel = DateFormat('EEE d MMM');
@@ -43,6 +61,14 @@ class LiveData {
       ..loadWalk = _walkValues
       ..onToggle = _toggle;
     demo.toggles['clips'] = false; // alert recordings start off in the connected app
+    // A push tapped, or arriving while the app is open: fetch again so the new alert is listed (real phone, 19 Nov 2026).
+    session.alertOpened.addListener(_afterPush);
+    session.push.received.listen((_) => _afterPush());
+  }
+
+  void _afterPush() {
+    if (session.state != SessionState.signedIn) return;
+    load().catchError((Object e) => debugPrint('reload after push failed: $e'));
   }
 
   final Session session;
@@ -96,6 +122,8 @@ class LiveData {
           _status(c.status),
           id: c.id,
           vfov: c.cameraVfovDeg,
+          detectionWanted: c.detectionWanted,
+          detectionOn: c.detectionOn,
           lastSeen: c.lastSeenAt == null ? null : '${_dayLabel.format(c.lastSeenAt!)}, ${_time.format(c.lastSeenAt!)}',
         ),
       ]
@@ -113,15 +141,7 @@ class LiveData {
     for (final r in recordings) {
       byDay.putIfAbsent(_dayLabel.format(r.capturedAt), () => []).add(_walk(r));
     }
-    final dayKinds = <String, Day>{};
-    for (final a in inbox) {
-      final key = _dayLabel.format(a.createdAt);
-      if (a.alertType == 'sway_change') {
-        dayKinds[key] = Day.check;
-      } else if (a.alertType == 'gait_change' && dayKinds[key] != Day.check) {
-        dayKinds[key] = Day.look;
-      }
-    }
+    final dayKinds = dayKindsFrom(inbox);
     final days = <DayRow>[];
     for (var i = 0; i < 30; i++) {
       final date = DateTime(now.year, now.month, now.day - i);
@@ -159,8 +179,10 @@ class LiveData {
       usual: 'Still learning the usual range.',
     );
 
-    AlertItem? first(AlertKind k) =>
-        alerts.where((a) => a.group == 'Today' && a.unread && a.kind == k).firstOrNull;
+    final simulatedIds = {for (final a in inbox) if (a.isSimulated) a.id};
+    AlertItem? first(AlertKind k) => alerts
+        .where((a) => a.group == 'Today' && a.unread && a.kind == k && !simulatedIds.contains(a.id))
+        .firstOrNull;
     final red = first(AlertKind.check);
     final look = first(AlertKind.look);
     d.banner = red ?? look;
@@ -365,6 +387,52 @@ class LiveData {
     if (person == null || c.id == null) return;
     await session.api.updateDevice(person.id, c.id!, vfovDeg: degrees);
     await load();
+  }
+
+  /// The camera's detection switch (docs/camera-control.md). Returns the camera as the server now has it.
+  Future<Camera?> setDetection(Camera c, bool on) async {
+    final person = session.selected;
+    if (person == null || c.id == null) return null;
+    await session.api.setDetection(person.id, c.id!, on);
+    await load();
+    return demo.cameras.where((x) => x.id == c.id).firstOrNull;
+  }
+
+  /// The camera as the server has it now (for the camera page, which waits for the camera's own report).
+  Future<Camera?> refreshCamera(Camera c) async {
+    final person = session.selected;
+    if (person == null || c.id == null) return null;
+    final d = (await session.api.devices(person.id)).where((x) => x.id == c.id).firstOrNull;
+    if (d == null) return null;
+    return Camera(
+      d.name,
+      _status(d.status),
+      id: d.id,
+      vfov: d.cameraVfovDeg,
+      detectionWanted: d.detectionWanted,
+      detectionOn: d.detectionOn,
+      lastSeen: d.lastSeenAt == null ? null : '${_dayLabel.format(d.lastSeenAt!)}, ${_time.format(d.lastSeenAt!)}',
+    );
+  }
+
+  /// The backend address the camera should use: the app's own (docs/camera-control.md, B2).
+  String get cameraApi => cameraApiOf(session.api.client.baseUrl);
+
+  /// A new device key for binding the camera again (B4); the old key stops working at once.
+  Future<String?> newCameraKey(Camera c) async {
+    final person = session.selected;
+    if (person == null || c.id == null) return null;
+    return session.api.newDeviceKey(person.id, c.id!);
+  }
+
+  /// The live picture of one camera (docs/camera-control.md).
+  LivePicture picture(Camera c) {
+    final person = session.selected!;
+    return LivePicture(
+      start: () => session.api.startPreview(person.id, c.id!),
+      stop: () => session.api.stopPreview(person.id, c.id!),
+      frame: () => session.api.previewFrame(person.id, c.id!),
+    );
   }
 
   Future<void> removeCamera(Camera c) async {

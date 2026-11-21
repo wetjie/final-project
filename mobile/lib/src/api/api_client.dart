@@ -9,6 +9,7 @@ library;
 
 import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
 
@@ -134,6 +135,25 @@ class ApiClient {
       if (body != null) req.body = jsonEncode(body);
       return _http.send(req).timeout(timeout).then(http.Response.fromStream);
     });
+  }
+
+  /// GET an image (e.g. the live picture). Null when the server has none (404); other errors throw as usual.
+  Future<Uint8List?> getImage(String path) async {
+    if (_accessToken == null && !await refresh()) {
+      _lost();
+      throw ApiException(401, 'unauthorized', 'Please sign in again.');
+    }
+    Future<http.Response> call() =>
+        _http.get(_uri(path), headers: {..._headers(json: false), 'Accept': 'image/jpeg'}).timeout(timeout);
+    var res = await _guard(call);
+    if (res.statusCode == 401 && await refresh()) {
+      res = await _guard(call);
+    }
+    if (res.statusCode == 401) _lost();
+    if (res.statusCode == 200 && (res.headers['content-type'] ?? '').startsWith('image/')) return res.bodyBytes;
+    if (res.statusCode == 404) return null;
+    _decode(res);
+    throw ApiException(res.statusCode, 'bad_response', 'The server sent an unexpected reply (HTTP ${res.statusCode}).');
   }
 
   Future<ApiResponse> _authorised(Future<http.Response> Function() call) async {

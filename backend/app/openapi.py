@@ -93,9 +93,22 @@ def spec() -> dict:
             "post": _op("Register a camera; the device_key is returned once", ok_status="201", body=_ref("DeviceCreate"),
                         errors=("401", "403", "404", "422"))},
         "/elderly/{elderly_id}/devices/{device_id}": {
-            "patch": _op("Rename a camera or set its vertical field of view", body=_ref("DeviceUpdate"),
+            "patch": _op("Rename a camera, set its vertical field of view or switch its detection", body=_ref("DeviceUpdate"),
                          errors=("401", "404", "422")),
             "delete": _op("Remove a device")},
+        "/elderly/{elderly_id}/devices/{device_id}/key": {
+            "post": _op("Bind the camera again: a new device_key, returned once; the old key stops working",
+                        errors=("401", "404"))},
+        "/elderly/{elderly_id}/devices/{device_id}/preview": {
+            "post": _op("Start or renew the live picture; it stops 15 s after the last call (docs/camera-control.md)",
+                        errors=("401", "404")),
+            "delete": _op("Stop the live picture; its frame is deleted", errors=("401", "404"))},
+        "/elderly/{elderly_id}/devices/{device_id}/preview.jpg": {
+            "get": {**_op("Latest live-picture frame, at most 5 s old (image/jpeg; 404 no_frame)", errors=("401", "404")),
+                    "responses": {"200": {"description": "JPEG", "content": {"image/jpeg": {"schema": {
+                        "type": "string", "format": "binary"}}}},
+                                  "401": {"$ref": "#/components/responses/E401"},
+                                  "404": {"$ref": "#/components/responses/E404"}}}},
         "/elderly/{elderly_id}/devices/{device_id}/moved": {
             "post": _op("The camera was moved: per-walk baselines (sway) start again from now",
                         errors=("401", "404"))},
@@ -128,6 +141,16 @@ def spec() -> dict:
                 _q("days", {"type": "integer", "minimum": 1, "maximum": 365, "default": 30})])},
         "/device/heartbeat": {"post": _op("Camera heartbeat (every 60 s); updates last_seen and status", device=True,
                                           body=_ref("Heartbeat"), errors=("401", "422"))},
+        "/device/control": {"post": _op(
+            "Camera, every 5 s: report detection; get the family's switch and whether the live picture is wanted",
+            device=True, body={"type": "object", "required": ["detection_on"], "properties": {
+                "detection_on": {"type": "boolean"},
+                "local_change": {"type": "boolean", "description": "switched on the board: becomes the setting"}}},
+            errors=("401", "422"))},
+        "/device/preview": {"post": {**_op("Camera: one JPEG of the live picture (409 preview_off when nobody watches)",
+                                           device=True, errors=("401", "409", "413", "422")),
+                                     "requestBody": {"required": True, "content": {"image/jpeg": {"schema": {
+                                         "type": "string", "format": "binary", "description": "at most 300 KB"}}}}}},
         "/device/sessions": {"post": _op("Camera: PIR fired, open a recording", device=True, ok_status="201",
                                          body={"type": "object", "properties": {"motion_detected": {"type": "boolean"}}},
                                          errors=("401", "422"))},
@@ -206,7 +229,8 @@ def spec() -> dict:
                     "temperature_c": {"type": "number"}}},
                 "DeviceCreate": {"type": "object", "required": ["name"], "properties": {
                     "name": s, "is_simulated": {"type": "boolean", "description": "demo mode only"}, "camera_vfov_deg": fov}},
-                "DeviceUpdate": {"type": "object", "properties": {"name": s, "camera_vfov_deg": fov}},
+                "DeviceUpdate": {"type": "object", "properties": {"name": s, "camera_vfov_deg": fov,
+                                                                 "detection_wanted": {"type": "boolean"}}},
             },
         },
     }

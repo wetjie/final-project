@@ -4,6 +4,8 @@
     POST /device/sessions                        PIR fired: open a recording
     POST /device/sessions/<id>/frames?index=N    one PGB1 chunk (re-sending an index replaces it)
     POST /device/sessions/<id>/finish            all chunks sent: queue for analysis
+    POST /device/control                         every 5 s: report detection, get the family's switches
+    POST /device/preview                         one JPEG while the live picture is on (docs/camera-control.md)
 
 Every authenticated call updates the device's last_seen_at, which is the only
 source of its online/offline status. Sessions from a simulated (mock) device
@@ -16,13 +18,14 @@ import shutil
 from datetime import timedelta
 
 from flask import current_app, g, request
-from werkzeug.exceptions import Conflict, NotFound
+from werkzeug.exceptions import Conflict, NotFound, RequestEntityTooLarge
 
+from .. import camera_control
 from ..analysis import submit
 from ..burst_format import BurstFormatError, parse
 from ..extensions import db
 from ..models import GaitVideo, MonitoringSession, utcnow
-from ..responses import ok
+from ..responses import fail, ok
 from ..security import require_device
 from ..validation import Fields, ValidationError, json_body
 from . import api_v1
@@ -30,6 +33,7 @@ from . import api_v1
 CHUNK_MAX_FRAMES = 60
 FRAME_MAX_BYTES = 2_000_000          # same cap as the gait engine's InputLimits
 SESSION_MAX_FRAMES = 1800            # 60 s at 30 fps, the gait engine's limit
+JPEG_START, JPEG_END = bytes([0xFF, 0xD8]), bytes([0xFF, 0xD9])   # SOI / EOI markers
 
 
 def _touch():
@@ -165,3 +169,42 @@ def read_burst(folder: str) -> list[tuple[int, bytes]]:
             with open(os.path.join(folder, name), "rb") as f:
                 frames += parse(f.read(), CHUNK_MAX_FRAMES, FRAME_MAX_BYTES)
     return frames
+
+
+@api_v1.post("/device/control")
+@require_device
+def control():
+    """Report whether detection is on; get the family's switch and whether the live picture is wanted.
+    local_change = the switch was flipped on the board (BOOT button, gait viewer): it becomes the setting (C6)."""
+    v = Fields(json_body()).boolean("detection_on", required=True).boolean("local_change").done()
+    _touch()
+    g.device.detection_on = v["detection_on"]
+    g.device.detection_reported_at = g.device.last_seen_at
+    if v.get("local_change"):
+        g.device.detection_wanted = v["detection_on"]
+    preview = camera_control.active(g.device)
+    db.session.commit()
+    return ok({"detection_wanted": bool(g.device.detection_wanted), "preview": preview})
+
+
+@api_v1.post("/device/preview")
+@require_device
+def preview_frame():
+    """One JPEG of the live picture; kept only as the latest frame, and refused when nobody is watching.
+    Several frames a second arrive here, so the database is written only when something changes and last_seen at
+    most every TOUCH_EVERY_S (a write per frame made the picture slower on SQLite)."""
+    if not camera_control.active(g.device):
+        _touch()
+        db.session.commit()
+        return fail("preview_off", "Nobody is watching the live picture.", 409)
+    jpeg = request.get_data(cache=False)
+    if len(jpeg) > camera_control.FRAME_MAX_BYTES:
+        raise RequestEntityTooLarge(f"A picture frame may be at most {camera_control.FRAME_MAX_BYTES} bytes.")
+    if not (jpeg[:2] == JPEG_START and jpeg[-2:] == JPEG_END):
+        raise ValidationError({"body": "Must be one JPEG image."})
+    camera_control.store(g.device, jpeg)
+    seen = g.device.last_seen_at
+    if seen is None or (utcnow() - seen).total_seconds() >= camera_control.TOUCH_EVERY_S:
+        _touch()
+        db.session.commit()
+    return ok({"preview": True, "detection_wanted": bool(g.device.detection_wanted)})

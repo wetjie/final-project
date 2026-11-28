@@ -154,8 +154,17 @@ static bool initCamera() {
 }
 
 // ================= Wi-Fi (never blocks forever) =================
+static volatile int wifiReason = 0;          // the driver's last disconnect reason (wifi_err_reason_t)
+
 static void connectWifi(uint32_t timeoutMs) {
   if (WiFi.status() == WL_CONNECTED) return;
+  static bool watching = false;
+  if (!watching) {
+    watching = true;
+    WiFi.onEvent([](WiFiEvent_t, WiFiEventInfo_t info) { wifiReason = info.wifi_sta_disconnected.reason; },
+                 ARDUINO_EVENT_WIFI_STA_DISCONNECTED);
+  }
+  wifiReason = 0;
   lastWifiAttempt = millis();
   WiFi.mode(WIFI_STA);
   WiFi.begin(cfg.ssid.c_str(), cfg.password.c_str());
@@ -176,11 +185,14 @@ static void connectWifi(uint32_t timeoutMs) {
   lastRadioMs = millis();
   if (WiFi.status() == WL_CONNECTED) {
     WiFi.setSleep(WIFI_MODEM_SLEEP);   // see config.h
-    WiFi.setTxPower(WIFI_TX_POWER);
+    // lower power only on a strong link: at -71 dBm (23 Nov 2026) the board joined but no request got through
+    if (WiFi.RSSI() >= WIFI_LOW_POWER_MIN_RSSI) WiFi.setTxPower(WIFI_TX_POWER);
     Serial.printf("\n[wifi] connected, IP %s, RSSI %d dBm, tx power %.1f dBm\n", WiFi.localIP().toString().c_str(),
                   WiFi.RSSI(), WiFi.getTxPower() / 4.0f);
   } else {
-    Serial.println("\n[wifi] not connected; will retry");
+    // which network and why (201 not found, 15/202/204 password, 5 full); never the password
+    Serial.printf("\n[wifi] not connected to \"%s\" (status %d, reason %d); will retry\n", cfg.ssid.c_str(),
+                  (int)WiFi.status(), (int)wifiReason);
   }
 }
 

@@ -34,4 +34,20 @@ void main() {
     );
     expect(RegExp(r'ACCESS_FINE_LOCATION"\s+android:maxSdkVersion="30"').hasMatch(manifest), isTrue);
   });
+
+  test('alerts arrive on a channel the app creates, with vibration and a pop-up (docs/app-issues.md U21)', () {
+    // 23 Nov 2026: the backend named "gaitsafe_alerts" but the app never created it, so Android used Firebase's
+    // fallback channel (no vibration, no banner) on the owner's phone.
+    final backend = File('../backend/app/push_fcm.py').readAsStringSync();
+    final id = RegExp(r'"channel_id":\s*"([^"]+)"').firstMatch(backend)!.group(1)!;
+    final activity = File('android/app/src/main/kotlin/com/gaitsafe/app/MainActivity.kt').readAsStringSync();
+    expect(activity, contains('"$id"'));
+    expect(activity, contains('NotificationManager.IMPORTANCE_HIGH'));
+    expect(activity, contains('enableVibration(true)'));
+    final manifest = File('android/app/src/main/AndroidManifest.xml').readAsStringSync();
+    expect(
+      RegExp('default_notification_channel_id"\\s+android:value="$id"').hasMatch(manifest),
+      isTrue,
+    );
+  });
 }

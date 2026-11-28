@@ -39,6 +39,7 @@ Passwords are stored as scrypt hashes, refresh tokens and device keys as SHA-256
 | GET | `/elderly/{id}/devices/{device_id}/preview.jpg` | Latest live-picture frame (`image/jpeg`, `Cache-Control: no-store`), at most 5 s old; else 404 `no_frame` |
 | GET / POST | `/elderly/{id}/recordings` | List (newest first, `?status=`) / upload a video (multipart `video`, optional `origin`, optional `camera_vfov_deg`) |
 | GET / DELETE | `/recordings/{id}` | Full result / delete |
+| GET | `/recordings/{id}/burst` | The kept frames of a camera walk (PGB1, real capture times) to watch an alert's walk; 404 `no_recording` when not kept |
 | POST | `/recordings/{id}/retry` | Retry a failed analysis (only while the video is still stored) |
 | GET | `/elderly/{id}/trends?metric=&days=` | Per-walk values and daily pooled values |
 | GET | `/elderly/{id}/baseline?view=side\|front&simulated=` | Today's pooled values against the person's own baseline (M8; only cadence can alert) |

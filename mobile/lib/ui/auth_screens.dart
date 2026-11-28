@@ -89,7 +89,7 @@ class LoginScreen extends StatelessWidget {
                   if (l != null) {
                     final ok = await serverCall(context, () async {
                       await l.session.signIn(_email, _password);
-                      await l.load();
+                      await l.open();
                     });
                     if (!ok) return;
                   }

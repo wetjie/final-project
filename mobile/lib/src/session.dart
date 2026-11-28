@@ -51,8 +51,7 @@ class Session extends ChangeNotifier {
   Future<void> start() async {
     try {
       if (await api.client.refresh()) {
-        member = await api.me();
-        await reloadElderly();
+        await _loadMemberAndPeople(api);
         state = SessionState.signedIn;
         unawaited(_enablePush());
       } else {
@@ -63,6 +62,47 @@ class Session extends ChangeNotifier {
       state = SessionState.signedOut;
     }
     notifyListeners();
+  }
+
+  /// Opening with the data kept on the phone (docs/mobile-performance.md): the member and the people as last loaded,
+  /// before any request. False when nothing usable was kept. [resume] then checks the sign-in with the server.
+  Future<bool> startFromCache(PapaGoApi kept) async {
+    try {
+      await _loadMemberAndPeople(kept);
+    } on ApiException {
+      member = null;
+      elderly = const [];
+      return false;
+    }
+    state = SessionState.signedIn;
+    notifyListeners();
+    return true;
+  }
+
+  /// After [startFromCache]: true when the server accepts the sign-in (member and people fresh), false when it no
+  /// longer does (signed out, kept data forgotten), null when the server cannot be reached (the kept data stays).
+  Future<bool?> resume() async {
+    try {
+      if (!await api.client.refresh()) {
+        _clear();
+        return false;
+      }
+      await _loadMemberAndPeople(api);
+    } on ApiException {
+      return null;
+    }
+    notifyListeners();
+    unawaited(_enablePush());
+    return true;
+  }
+
+  /// The member and the people side by side (one round trip less when the app opens).
+  Future<void> _loadMemberAndPeople(PapaGoApi from) async {
+    final me = from.me();
+    final people = from.elderly();
+    await Future.wait<Object>([me, people]);
+    member = await me;
+    elderly = await people;
   }
 
   Future<void> signIn(String email, String password) async {
@@ -175,6 +215,7 @@ class Session extends ChangeNotifier {
   }
 
   void _clear() {
+    unawaited(api.client.cache?.clear()); // the next member must not see this one's data
     member = null;
     elderly = const [];
     _selectedId = null;

@@ -158,3 +158,32 @@ def test_model_flag_only_with_a_baseline_change(app, user, elderly):
     final_day(elderly["id"], flagged=True)
     assert len(notes("gait_pattern_flag")) == 1 and notes("gait_pattern_flag_repeated") == []
     assert notes("gait_change") == []                                # BASELINE_ASYMMETRY_ALERT itself still off
+
+
+def test_baseline_reads_the_strides_once_and_no_analysis_json(app, client, user, elderly):
+    # 28 Nov 2026 (docs/mobile-performance.md): the baseline request read every stride four times (once per
+    # stride-pooled metric) and every analysis' JSON columns for each metric row; on Azure it was the slowest request.
+    import json
+
+    from sqlalchemy import event
+
+    with app.app_context():
+        with_baseline(elderly["id"], 1.04)
+        engine = db.engine
+    statements = []
+    decodes = []
+    real = json._default_decoder.decode
+    listener = lambda conn, cursor, statement, *a: statements.append(statement)  # noqa: E731
+    event.listen(engine, "before_cursor_execute", listener)
+    json._default_decoder.decode = lambda *a, **k: decodes.append(1) or real(*a, **k)
+    try:
+        r = client.get(f"/api/v1/elderly/{elderly['id']}/baseline?view=front&simulated=false", headers=user["h"])
+    finally:
+        json._default_decoder.decode = real
+        event.remove(engine, "before_cursor_execute", listener)
+    assert r.status_code == 200
+    step = next(m for m in r.get_json()["data"]["metrics"] if m["metric"] == "step_time_symmetry_ratio")
+    assert step["baseline_days"] == 7
+    stride_reads = [s for s in statements if "FROM gait_strides" in s or "JOIN gait_strides" in s]
+    assert len(stride_reads) == 1, len(stride_reads)
+    assert len(decodes) <= 8 * 5, len(decodes)        # 8 walks x 5 JSON columns at most, not per metric row

@@ -136,6 +136,31 @@ void main() {
     );
   });
 
+  test('a reading request that could not connect is tried once more; a change is not (28 Nov 2026)', () async {
+    // docs/mobile-performance.md: from the owner's hotspot about 1 in 5 new connections to Azure got no answer
+    var calls = 0;
+    final client = ApiClient(
+      baseUrl: base,
+      tokens: MemoryTokenStore(),
+      httpClient: MockClient((req) async {
+        calls++;
+        if (calls == 1) throw http.ClientException('Connection timed out');
+        return envelope({'ok': req.method});
+      }),
+    );
+    await client.saveTokens(tokens('a', 'r'));
+    expect((await client.get('/me')).data, {'ok': 'GET'});
+    expect(calls, 2);
+
+    calls = 0;
+    await expectLater(client.post('/notifications/1/read'), throwsA(isA<ApiException>()));
+    expect(calls, 1); // a change may have reached the server: never sent twice
+  });
+
+  test("a connection gets 5 seconds, not the system's 20 or more", () {
+    expect(ApiClient.connectTimeout, const Duration(seconds: 5));
+  });
+
   test('HTML or other non-JSON replies are reported, not parsed', () async {
     final client = ApiClient(
       baseUrl: base,

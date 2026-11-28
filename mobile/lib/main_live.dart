@@ -1,9 +1,17 @@
+import 'dart:async' show unawaited;
+import 'dart:io' show File;
+
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart' show LicenseEntryWithLineBreaks, LicenseRegistry;
+import 'package:flutter/services.dart' show rootBundle;
+import 'package:google_fonts/google_fonts.dart';
+import 'package:path_provider/path_provider.dart';
 import 'dart:ui' show PointerDeviceKind;
 
 import 'src/api/api_client.dart';
 import 'src/api/papa_go_api.dart';
+import 'src/api/response_cache.dart';
 import 'src/api/token_store.dart';
 import 'src/firebase_push.dart';
 import 'src/push.dart';
@@ -21,10 +29,21 @@ const apiBaseUrl = String.fromEnvironment('API_BASE_URL');
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  final PushService push = await startPush();
-  final session = Session(PapaGoApi(ApiClient(baseUrl: apiBaseUrl, tokens: SecureTokenStore())), push: push);
+  // the fonts ship with the app (google_fonts/): no download, no text changing when it arrives
+  GoogleFonts.config.allowRuntimeFetching = false;
+  LicenseRegistry.addLicense(() async* {
+    for (final (family, file) in [('Figtree', 'Figtree-OFL.txt'), ('Noto Sans', 'NotoSans-OFL.txt')]) {
+      yield LicenseEntryWithLineBreaks([family], await rootBundle.loadString('google_fonts/$file'));
+    }
+  });
+  final (PushService push, dir) = await (startPush(), getApplicationSupportDirectory()).wait;
+  // the last answers of the server, so the next opening shows them at once (docs/mobile-performance.md)
+  final client = ApiClient(baseUrl: apiBaseUrl, tokens: SecureTokenStore())
+    ..cache = ResponseCache(File('${dir.path}/last_data.json'));
+  final session = Session(PapaGoApi(client), push: push);
   live = LiveData(session);
-  pullToRefresh = live!.load;
+  pullToRefresh = live!.refresh;
+  AppLifecycleListener(onResume: live!.resumed); // lives as long as the app
   runApp(const GaitSafeApp());
 }
 
@@ -66,7 +85,8 @@ class _AnyPointer extends MaterialScrollBehavior {
   Set<PointerDeviceKind> get dragDevices => PointerDeviceKind.values.toSet();
 }
 
-/// A stored session opens the app; otherwise the login page.
+/// A stored session opens the app, at once with the data kept from last time when there is some (then checked and
+/// refreshed behind it); otherwise the login page.
 class _Start extends StatefulWidget {
   const _Start();
 
@@ -75,14 +95,42 @@ class _Start extends StatefulWidget {
 }
 
 class _StartState extends State<_Start> {
-  late final Future<bool> _ready = _open();
+  late Future<bool> _ready = _open();
 
   Future<bool> _open() async {
-    final session = live!.session;
+    final l = live!;
+    final session = l.session;
+    final cache = session.api.client.cache;
+    if (cache != null && await session.api.client.tokens.readRefreshToken() != null) {
+      await cache.load();
+      if (await l.openFromCache()) {
+        unawaited(_update());
+        return true;
+      }
+    }
     await session.start();
     if (session.state != SessionState.signedIn) return false;
-    await live!.load();
+    await live!.open(); // the trends follow behind the first screen
     return true;
+  }
+
+  /// Behind the kept data: the sign-in checked with the server, then everything fresh.
+  Future<void> _update() async {
+    final l = live!;
+    final ok = await l.session.resume();
+    if (ok == false) {
+      if (mounted) setState(() => _ready = Future.value(false)); // no longer signed in: the login page
+      return;
+    }
+    try {
+      if (ok == null) throw ApiException(0, 'network_error', 'offline');
+      await l.load();
+    } on ApiException catch (e) {
+      debugPrint('update after the quick start failed: ${e.code}');
+      demo
+        ..updateFailed = true
+        ..changed();
+    }
   }
 
   @override

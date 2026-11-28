@@ -2,7 +2,7 @@
 // the installed camera yet); change them here, not in main.cpp.
 #pragma once
 
-#define FIRMWARE_VERSION      "0.9.7"
+#define FIRMWARE_VERSION      "0.9.8"
 
 // ---- On/off switch ----
 // The board starts with detection OFF, so plugging it in records nothing. The BOOT button turns
@@ -98,12 +98,15 @@
 #define BIND_WIFI_TIMEOUT_MS  20000    // trying the new Wi-Fi
 #define BIND_SERVER_TIMEOUT_MS 8000    // then the backend, with the new key
 #define BIND_MAX_NETWORKS     15       // Wi-Fi networks listed for the app
+#define BIND_MAX_LIST_BYTES   500      // the list must fit one Bluetooth value (512 bytes at most)
 #define WIFI_CONNECT_TIMEOUT_MS 20000
 #define WIFI_RETRY_MS         10000
 // ...and the radio transmits at lower power (default is ~20 dBm). 8.5 dBm gave -36 to -55 dBm at the router in
 // the owner's flat. On a phone hotspot (9 Nov 2026) 60 % of pings were lost at first; most of that turned out to be
 // the hotspot's own settings. Modem sleep (true) keeps the chip cooler but can delay incoming requests.
 #define WIFI_TX_POWER         WIFI_POWER_8_5dBm
+// Lower power only when the link is at least this strong (the flat: -36 to -55 dBm worked; -71 dBm failed, 23 Nov 2026).
+#define WIFI_LOW_POWER_MIN_RSSI  -60
 #define WIFI_MODEM_SLEEP      true
 
 // ---- Live preview (for aiming the camera) ----

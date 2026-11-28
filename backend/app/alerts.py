@@ -66,11 +66,19 @@ def _local_time(dt) -> datetime:
 
 # ---------------------------------------------------------------- personal baseline
 
-def baseline(elderly_id: str, metric: str, view: str, simulated: bool, day: date) -> dict:
-    """The person's own range for one metric and view, from reliable days before `day`."""
+def baseline_since(day: date):
+    """The earliest walk time a baseline for `day` needs."""
+    return utcnow() - timedelta(days=(utcnow().date() - day).days + _cfg("BASELINE_DAYS") + 2)
+
+
+def baseline(elderly_id: str, metric: str, view: str, simulated: bool, day: date, *, since=None,
+             strides=None) -> dict:
+    """The person's own range for one metric and view, from reliable days before `day`. Several metrics can share
+    one `since` and the `strides` read once for it (app.daily.stride_rows; docs/mobile-performance.md)."""
     days = _cfg("BASELINE_DAYS")
-    since = utcnow() - timedelta(days=(utcnow().date() - day).days + days + 2)
-    daily = daily_values(elderly_id, metric, since, view=view, simulated=simulated, statuses=("measured",))
+    since = since if since is not None else baseline_since(day)
+    daily = daily_values(elderly_id, metric, since, view=view, simulated=simulated, statuses=("measured",),
+                         strides=strides)
     first = day - timedelta(days=days)
     base = [d for d in daily if d["reliable"] and d["value"] is not None
             and first <= date.fromisoformat(d["date"]) < day]

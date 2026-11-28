@@ -44,6 +44,10 @@
         <meta-data
             android:name="firebase_messaging_installation_id_enabled"
             android:value="true" />
+        <!-- alerts use the app's own channel (MainActivity.kt; docs/app-issues.md U21) -->
+        <meta-data
+            android:name="com.google.firebase.messaging.default_notification_channel_id"
+            android:value="gaitsafe_alerts" />
         <!-- Draw with Skia: on the OPPO A93 test phone Impeller fell back from Vulkan to OpenGLES and needed 42.5 ms
              per frame (median) against 16.3 ms with Skia, 20 Nov 2026 (docs/mobile-performance.md). Flutter has
              deprecated this switch; re-measure when upgrading Flutter. -->

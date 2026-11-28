@@ -125,3 +125,24 @@ def test_upload_keeps_when_an_older_video_was_filmed(client, user, elderly, anal
         r = client.post(url, data={**video_upload(), "captured_at": bad}, headers=user["h"])
         assert r.status_code == 422 and "captured_at" in r.get_json()["error"]["details"], bad
     assert analyzer.calls == 1
+
+
+def test_list_reads_the_walks_in_a_few_queries(client, user, elderly, analyzer, app):
+    # 28 Nov 2026 (docs/mobile-performance.md): the list loaded each walk's analysis and assessment one by one, 206
+    # queries for 100 walks; on Azure each query is a round trip to MySQL (661 ms for the list).
+    from sqlalchemy import event
+
+    for _ in range(6):
+        upload(client, user, elderly)
+    queries = []
+    with app.app_context():
+        engine = db.engine
+    listener = lambda *a, **k: queries.append(1)  # noqa: E731
+    event.listen(engine, "before_cursor_execute", listener)
+    try:
+        body = client.get(f"/api/v1/elderly/{elderly['id']}/recordings?limit=100", headers=user["h"]).get_json()
+    finally:
+        event.remove(engine, "before_cursor_execute", listener)
+    assert len(body["data"]) == 6 and all(r["quality_passed"] is not None for r in body["data"])
+    assert all(r["assessment_outcome"] is not None for r in body["data"])
+    assert len(queries) <= 8, len(queries)      # not one or two per walk

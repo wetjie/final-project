@@ -237,7 +237,10 @@ class MetricScreen extends StatelessWidget {
       _ when flag == Flag.high => ('Higher than usual', C.yellowInk, C.yellowTint),
       MetricKind.estimate => ('Estimate', C.link, C.skyTint),
       MetricKind.notAccurate => ('Not accurate', const Color(0xFF6B5A1E), const Color(0xFFF6EED6)),
+      MetricKind.leftRight when demo.live => ('1.00 = even', C.link, C.skyTint),
       MetricKind.leftRight => ('Close to even', C.greenInk, C.greenTint),
+      MetricKind.stance when demo.live => ('Rough value', C.link, C.skyTint),
+      _ when demo.live && m.usual.startsWith('Still') => ('Still learning', C.greyInk, C.greyTint),
       _ => ('Usual range', C.greenInk, C.greenTint),
     };
     return SubPage(
@@ -266,6 +269,8 @@ class MetricScreen extends StatelessWidget {
               ),
               const SizedBox(height: 12),
               switch (m.kind) {
+                // the connected app has no band positions: its usual range in words (docs/app-issues.md U18)
+                MetricKind.band when demo.live => Text(say(m.usual), style: body(13, color: C.muted)),
                 MetricKind.band => _Band(m, flag),
                 MetricKind.stance => _Stance(double.parse(value).round()),
                 MetricKind.leftRight => _LeftRight(double.parse(value)),
@@ -457,18 +462,21 @@ class _Week extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final week = m.series?.first; // the connected app: the last 7 real days (docs/app-issues.md U18)
     return Column(
       children: [
         SizedBox(
           height: 56,
           width: double.infinity,
-          child: CustomPaint(painter: Sparkline(m.week)),
+          child: CustomPaint(
+            painter: week == null ? Sparkline(m.week) : DatedLine(week.values, week.gridAt),
+          ),
         ),
         const SizedBox(height: 6),
         Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
-            for (final d in const ['Sat', 'Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Today'])
+            for (final d in week?.labels ?? const ['Sat', 'Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Today'])
               Text(d, style: body(11, color: C.muted)),
           ],
         ),
@@ -478,6 +486,52 @@ class _Week extends StatelessWidget {
 }
 
 /// y values are in the canvas's 56 px chart space, top down.
+/// A trend on a real time scale (docs/app-issues.md U14): a dot for every slot with a value, a line only between
+/// neighbouring slots (a gap where there were no walks) and light vertical lines at the labelled slots.
+class DatedLine extends CustomPainter {
+  const DatedLine(this.values, this.gridAt, {this.color = const Color(0xFF8E7BE6)});
+  final List<double?> values;
+  final List<int> gridAt;
+  final Color color;
+
+  double x(int i, Size size) => values.length == 1 ? size.width / 2 : 6 + (size.width - 12) * i / (values.length - 1);
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final grid = Paint()
+      ..color = const Color(0xFFE3E0F2)
+      ..strokeWidth = 1;
+    for (final i in gridAt) {
+      canvas.drawLine(Offset(x(i, size), 0), Offset(x(i, size), size.height), grid);
+    }
+    final known = [for (final v in values) ?v];
+    if (known.isEmpty) return;
+    var lo = known.reduce((a, b) => a < b ? a : b), hi = known.reduce((a, b) => a > b ? a : b);
+    if (hi - lo < 1e-9) {
+      lo -= 1;
+      hi += 1;
+    }
+    double y(double v) => size.height * (0.88 - 0.76 * (v - lo) / (hi - lo));
+    final line = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 3
+      ..strokeCap = StrokeCap.round;
+    final dot = Paint()..color = color;
+    for (var i = 0; i < values.length; i++) {
+      final v = values[i];
+      if (v == null) continue;
+      if (i > 0 && values[i - 1] != null) {
+        canvas.drawLine(Offset(x(i - 1, size), y(values[i - 1]!)), Offset(x(i, size), y(v)), line);
+      }
+      canvas.drawCircle(Offset(x(i, size), y(v)), 3.5, dot);
+    }
+  }
+
+  @override
+  bool shouldRepaint(DatedLine old) => old.values != values;
+}
+
 class Sparkline extends CustomPainter {
   const Sparkline(this.ys, {this.color = const Color(0xFF0E7C70), this.space = 56});
   final List<double> ys;

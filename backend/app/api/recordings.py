@@ -5,14 +5,15 @@ import os
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from flask import current_app, g, request
+from flask import Response, current_app, g, request
+from sqlalchemy.orm import selectinload
 from werkzeug.exceptions import Conflict
 
 from ..analysis import ALLOWED_VIDEO_SUFFIXES, delete_video_file, submit
 from ..day_assessment import FINALIZE_LOOKBACK_DAYS
 from ..extensions import db
-from ..models import GaitVideo, MonitoringSession, utcnow
-from ..responses import ok
+from ..models import GaitAnalysis, GaitVideo, MonitoringSession, utcnow
+from ..responses import fail, ok
 from ..security import elderly_for_current_user, require_auth, session_for_current_user
 from ..validation import ValidationError, int_arg
 from . import api_v1
@@ -96,7 +97,10 @@ def list_recordings(elderly_id):
             raise ValidationError({"status": f"Must be one of: {', '.join(STATUSES)}."})
         q = q.filter_by(status=status)
     total = q.count()
-    rows = q.order_by(MonitoringSession.captured_at.desc()).offset(offset).limit(limit).all()
+    # each walk's analysis and assessment in one query each, not one by one (docs/mobile-performance.md: 206 queries
+    # for 100 walks, 661 ms on Azure where every query is a round trip to MySQL)
+    rows = (q.options(selectinload(MonitoringSession.analysis).selectinload(GaitAnalysis.assessment))
+            .order_by(MonitoringSession.captured_at.desc()).offset(offset).limit(limit).all())
     return ok([s.summary() for s in rows], meta={"total": total, "limit": limit, "offset": offset})
 
 
@@ -109,6 +113,21 @@ def get_recording(session_id):
     data["video"] = None if s.video is None else s.video.to_dict()
     data["analysis"] = None if s.analysis is None else s.analysis.to_dict()
     return ok(data)
+
+
+@api_v1.get("/recordings/<session_id>/burst")
+@require_auth
+def recording_burst(session_id):
+    """The kept frames of a camera walk (PGB1, with their real capture times) so the family can watch an alert's walk
+    (owner, 23 Nov 2026). Only while the frames are kept (FRAME_RETENTION_HOURS); access-checked like the recording."""
+    from ..api.device import read_burst
+    from ..burst_format import pack
+    s = session_for_current_user(session_id)
+    v = s.video
+    if v is None or v.video_format != "jpeg_burst" or not v.stored_path or not os.path.isdir(v.stored_path):
+        return fail("no_recording", "This walk's recording is not kept.", 404)
+    return Response(pack(read_burst(v.stored_path)), mimetype="application/octet-stream",
+                    headers={"Cache-Control": "no-store"})
 
 
 @api_v1.delete("/recordings/<session_id>")

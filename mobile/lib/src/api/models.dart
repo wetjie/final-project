@@ -296,7 +296,16 @@ class AlertItem {
       isSimulated = j['is_simulated'] as bool? ?? false,
       pushStatus = j['push_status'] as String,
       isRead = j['is_read'] as bool,
-      createdAt = _time(j['created_at'])!;
+      createdAt = _time(j['created_at'])!,
+      details = j['details'] as Json?;
+
+  /// What the alert was based on (e.g. `sway_anomaly`: score, limit, at_s, walks); may be absent.
+  final Json? details;
+  Json? get _sway => details?['sway_anomaly'] as Json?;
+  double? get swayScore => _num(_sway?['score']);
+  double? get swayLimit => _num(_sway?['limit']);
+  double? get swayAtS => _num(_sway?['at_s']);
+  int? get swayWalks => (_sway?['walks'] as num?)?.toInt();
 
   final String id;
   final String? elderlyId;

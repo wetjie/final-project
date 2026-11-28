@@ -26,6 +26,19 @@ class HomeScreen extends StatelessWidget {
       top: 8,
       children: [
         _header(context),
+        if (demo.cachedAt case final at?) // from last time until the server has answered (docs/mobile-performance.md)
+          Row(
+            children: [
+              Icon(demo.updateFailed ? Icons.cloud_off_rounded : Icons.sync_rounded, size: 15, color: C.muted),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  keptDataText(at, DateTime.now(), failed: demo.updateFailed),
+                  style: body(12, color: C.muted),
+                ),
+              ),
+            ],
+          ),
         // the banner cross-fades and the page below eases to its new height
         AnimatedSize(
           duration: const Duration(milliseconds: 280),
@@ -62,14 +75,14 @@ class HomeScreen extends StatelessWidget {
   }
 
   Widget _banner(BuildContext context, HomeState state) => switch (state) {
-    HomeState.green => const _Banner(
+    HomeState.green => _Banner(
       icon: Icons.check_rounded,
-      iconColor: Color(0xFF0F3B1E),
+      iconColor: const Color(0xFF0F3B1E),
       circle: C.green,
       bg: C.greenTint,
       title: 'No alert today',
       titleColor: C.greenInk,
-      text: 'Camera on, last seen 2 min ago',
+      text: demo.cameraOnText(DateTime.now()),
       textColor: C.greenSoft,
     ),
     HomeState.yellow => Tap(
@@ -378,7 +391,7 @@ class _CameraOff extends StatelessWidget {
       bg: C.greyTint,
       title: 'Camera off',
       titleColor: C.greyInk,
-      text: 'Since 10:50. Walks after that are not seen.',
+      text: demo.cameraOffText(DateTime.now()),
       textColor: C.greySoft,
       below: Align(
         alignment: Alignment.centerLeft,
@@ -386,6 +399,16 @@ class _CameraOff extends StatelessWidget {
       ),
     );
   }
+}
+
+/// This week's words from its days, not from today's unread alerts (docs/app-issues.md U5): (chip, line, tone).
+(String, String, HomeState) weekSummary(Iterable<Day> days) {
+  final check = days.where((d) => d == Day.check).length;
+  final look = days.where((d) => d == Day.look).length;
+  String n(int k, String what) => '$k ${k == 1 ? 'day' : 'days'} $what';
+  if (check > 0) return (n(check, say('to check on him')), 'Big sway this week', HomeState.red);
+  if (look > 0) return (n(look, 'to look at'), 'Walking change this week', HomeState.yellow);
+  return ('No alert', 'No alert this week', HomeState.green);
 }
 
 class _Week extends StatelessWidget {
@@ -396,10 +419,17 @@ class _Week extends StatelessWidget {
   Widget build(BuildContext context) {
     final days = demo.days.take(7).map((d) => d.day).toList().reversed.toList();
     final count = days.where((d) => d == Day.clear).length;
-    final (chip, ink, tint, line) = switch (state) {
-      HomeState.yellow => ('1 day to look at', C.yellowInk, C.yellowTint, 'Pace lower than usual today'),
-      HomeState.red => ('1 walk to check', C.redInk, C.redTint, 'Big sway today'),
-      _ => ('No alert', C.greenInk, C.greenTint, demo.live ? 'No alert this week' : 'No walking change this week'),
+    final (String chip, String line, HomeState tone) = demo.live
+        ? weekSummary(days)
+        : switch (state) {
+            HomeState.yellow => ('1 day to look at', 'Pace lower than usual today', HomeState.yellow),
+            HomeState.red => ('1 walk to check', 'Big sway today', HomeState.red),
+            _ => ('No alert', 'No walking change this week', HomeState.green),
+          };
+    final (ink, tint) = switch (tone) {
+      HomeState.yellow => (C.yellowInk, C.yellowTint),
+      HomeState.red => (C.redInk, C.redTint),
+      _ => (C.greenInk, C.greenTint),
     };
     return CardBox(
       padding: const EdgeInsets.all(18),
@@ -694,11 +724,14 @@ class _Assessment extends StatelessWidget {
               _Tile(cadence, value: look && !demo.live ? '94' : null, tone: look ? _Tone.yellow : _Tone.plain, flag: look ? Flag.low : Flag.none),
               if (red)
                 _Tile(sway, value: demo.live ? null : '0.31', tone: _Tone.red, label: 'Sway', flag: Flag.high)
+              else if (demo.live && sway.today != '–')
+                _Tile(sway, label: 'Sway') // the day's sway (docs/app-issues.md U15)
               else
                 const _NoSway(),
               _Tile(strideTime, value: look && !demo.live ? '1.28' : null, tone: look ? _Tone.yellow : _Tone.plain, flag: look ? Flag.high : Flag.none),
               _Tile(stance),
-              if (!demo.live) _Tile(leftRight),
+              if (demo.live) _Tile(stanceRight),
+              _Tile(leftRight),
               _Tile(variability),
               _Tile(speed),
               _Tile(strideLength),

@@ -11,6 +11,31 @@ import 'sample_data.dart';
 import 'tokens.dart';
 import 'widgets.dart';
 
+/// One camera in Profile: its own on/off state and real last contact in the connected app (docs/app-issues.md U13).
+Widget _cameraRow(BuildContext context, Camera c, bool on) {
+  final contact = demo.live
+      ? 'Last contact ${contactAgo(c.lastSeenAt, DateTime.now())}'
+      : (on ? 'Last contact 2 min ago' : 'Last contact 10:50');
+  return RowTile(
+    leading: IconBox(Icons.videocam_outlined, bg: on ? C.greenTint : C.greyTint, color: on ? C.greenInk : C.greyInk),
+    title: c.name,
+    subtitle: contact,
+    onTap: () => go(context, CameraScreen(c)),
+    trailing: Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Container(
+          width: 8,
+          height: 8,
+          decoration: BoxDecoration(color: on ? C.green : C.grey, shape: BoxShape.circle),
+        ),
+        const SizedBox(width: 6),
+        Text(on ? 'Online' : 'Offline', style: body(13, weight: FontWeight.w600, color: on ? C.greenInk : C.greySoft)),
+      ],
+    ),
+  );
+}
+
 class _Avatar extends StatelessWidget {
   const _Avatar(this.text, {this.size = 56, this.teal = false});
   final String text;
@@ -120,31 +145,7 @@ class ProfileScreen extends StatelessWidget {
           child: RowsCard(
             rows: [
               for (final c in demo.cameras)
-                RowTile(
-                  leading: IconBox(
-                    Icons.videocam_outlined,
-                    bg: on ? C.greenTint : C.greyTint,
-                    color: on ? C.greenInk : C.greyInk,
-                  ),
-                  title: c.name,
-                  subtitle: on ? 'Last contact 2 min ago' : 'Last contact 10:50',
-                  onTap: () => go(context, CameraScreen(c)),
-                  trailing: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Container(
-                        width: 8,
-                        height: 8,
-                        decoration: BoxDecoration(color: on ? C.green : C.grey, shape: BoxShape.circle),
-                      ),
-                      const SizedBox(width: 6),
-                      Text(
-                        on ? 'Online' : 'Offline',
-                        style: body(13, weight: FontWeight.w600, color: on ? C.greenInk : C.greySoft),
-                      ),
-                    ],
-                  ),
-                ),
+                _cameraRow(context, c, demo.live ? c.online : on),
               RowTile(
                 leading: const IconBox(Icons.add_rounded, bg: C.lilac, color: C.violetLink),
                 title: 'Add a camera',

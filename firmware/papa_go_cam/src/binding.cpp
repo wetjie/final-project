@@ -131,12 +131,16 @@ static String scanNetworks() {
     bool dup = false;
     for (int j = 0; j < i; j++) dup = dup || WiFi.SSID(j) == ssid;
     if (dup) continue;
-    if (shown++) out += ",";
     wifi_auth_mode_t auth = WiFi.encryptionType(i);
     bool enterprise = auth == WIFI_AUTH_WPA2_ENTERPRISE || auth == WIFI_AUTH_WPA3_ENT_192;   // needs a user name
-    out += "{\"ssid\":\"" + escape(ssid) + "\",\"rssi\":" + String(WiFi.RSSI(i)) +
-           ",\"open\":" + (auth == WIFI_AUTH_OPEN ? "true" : "false") +
-           ",\"enterprise\":" + (enterprise ? "true" : "false") + "}";
+    // "open" / "enterprise" only when true (the app reads a missing one as false), so more networks fit
+    String item = "{\"ssid\":\"" + escape(ssid) + "\",\"rssi\":" + String(WiFi.RSSI(i)) +
+                  (auth == WIFI_AUTH_OPEN ? ",\"open\":true" : "") + (enterprise ? ",\"enterprise\":true" : "") + "}";
+    // A Bluetooth value holds at most 512 bytes and a longer one is refused whole (an empty list in the app, seen
+    // 23 Nov 2026 at a place with many networks); the strongest come first, so the weakest are left out.
+    if (out.length() + item.length() + 3 > BIND_MAX_LIST_BYTES) break;
+    if (shown++) out += ",";
+    out += item;
   }
   out += "]}";
   WiFi.scanDelete();

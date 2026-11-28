@@ -96,6 +96,13 @@ def spec() -> dict:
             "patch": _op("Rename a camera, set its vertical field of view or switch its detection", body=_ref("DeviceUpdate"),
                          errors=("401", "404", "422")),
             "delete": _op("Remove a device")},
+        "/recordings/{session_id}/burst": {"get": {**_op(
+            "The kept frames of a camera walk (PGB1: b'PGB1', then per frame uint32-LE ms, uint32-LE length, JPEG); "
+            "404 no_recording when not kept", errors=("401", "404")),
+            "responses": {"200": {"description": "PGB1 frames", "content": {"application/octet-stream": {"schema": {
+                "type": "string", "format": "binary"}}}},
+                          "401": {"$ref": "#/components/responses/E401"},
+                          "404": {"$ref": "#/components/responses/E404"}}}},
         "/elderly/{elderly_id}/devices/{device_id}/key": {
             "post": _op("Bind the camera again: a new device_key, returned once; the old key stops working",
                         errors=("401", "404"))},

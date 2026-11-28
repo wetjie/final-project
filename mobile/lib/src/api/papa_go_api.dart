@@ -36,6 +36,9 @@ class PapaGoApi {
 
   Future<FamilyMember> _signedIn(Json data) async {
     await client.saveTokens(data['tokens'] as Json);
+    // a new sign-in starts the kept data afresh, with this member as `/me` (docs/mobile-performance.md)
+    await client.cache?.clear();
+    client.cache?.put('/me', null, ApiResponse(data['family_member'], const {}));
     return FamilyMember.fromJson(data['family_member'] as Json);
   }
 
@@ -66,6 +69,7 @@ class PapaGoApi {
       if (phone != null) 'phone_number': phone.isEmpty ? null : phone,
       if (relationship != null) 'relationship': relationship.isEmpty ? null : relationship,
     });
+    client.cache?.put('/me', null, r);
     return FamilyMember.fromJson(r.data as Json);
   }
 
@@ -155,6 +159,10 @@ class PapaGoApi {
   /// Stop the live picture; the server deletes its frame.
   Future<void> stopPreview(String elderlyId, String deviceId) =>
       client.delete('/elderly/$elderlyId/devices/$deviceId/preview');
+
+  /// The kept frames of a camera walk (PGB1), or null when the recording is not kept.
+  Future<Uint8List?> recordingBurst(String sessionId) =>
+      client.getBytes('/recordings/$sessionId/burst', accept: 'application/octet-stream', expect: 'application/octet-stream');
 
   /// The latest live-picture frame (JPEG), or null when the camera has not sent a recent one.
   Future<Uint8List?> previewFrame(String elderlyId, String deviceId) =>

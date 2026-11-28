@@ -98,6 +98,57 @@ const _front = 'Timed by the camera from the front. This method is still being t
 const _rough = '$_front Treat this as a rough value.';
 const _estimate = 'An estimate from his height and the camera. It is not an exact measurement.';
 
+/// One trend range on a real time scale (docs/app-issues.md U14): a value per slot (day, or week for a year; null =
+/// no walks), the slots that get a grid line and their labels.
+class TrendSeries {
+  const TrendSeries(this.values, this.gridAt, this.labels, {this.dates = const [], this.weekly = false});
+  final List<double?> values;
+  final List<int> gridAt;
+  final List<String> labels;
+  final List<DateTime> dates; // the day (or the week's first day) of each slot, for the touch label
+  final bool weekly; // a year: one slot per week
+}
+
+const _weekdays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+
+/// Week (7 days), month (30 days) or year (52 weeks) ending today, from (local date, value) pairs.
+TrendSeries trendSeries(Iterable<(DateTime, double)> daily, DateTime today, int range) {
+  final day0 = DateTime(today.year, today.month, today.day);
+  int ago(DateTime d) => day0.difference(DateTime(d.year, d.month, d.day)).inDays;
+  if (range < 2) {
+    final n = range == 0 ? 7 : 30;
+    final values = List<double?>.filled(n, null);
+    for (final (d, v) in daily) {
+      final a = ago(d);
+      if (a >= 0 && a < n) values[n - 1 - a] = v;
+    }
+    DateTime at(int i) => day0.subtract(Duration(days: n - 1 - i));
+    final grid = range == 0 ? [for (var i = 0; i < 7; i++) i] : [0, 10, 20, 29];
+    final labels = [
+      for (final i in grid)
+        i == n - 1 ? 'Today' : (range == 0 ? _weekdays[at(i).weekday - 1] : '${at(i).day} ${_months[at(i).month - 1]}'),
+    ];
+    return TrendSeries(values, grid, labels, dates: [for (var i = 0; i < n; i++) at(i)]);
+  }
+  final sums = List<double>.filled(52, 0), counts = List<int>.filled(52, 0);
+  for (final (d, v) in daily) {
+    final w = ago(d) ~/ 7;
+    if (w >= 0 && w < 52) {
+      sums[51 - w] += v;
+      counts[51 - w]++;
+    }
+  }
+  const grid = [0, 17, 34, 51];
+  DateTime weekStart(int i) => day0.subtract(Duration(days: (51 - i) * 7));
+  return TrendSeries(
+    [for (var i = 0; i < 52; i++) counts[i] == 0 ? null : sums[i] / counts[i]],
+    grid,
+    [for (final i in grid) i == 51 ? 'This wk' : _months[weekStart(i).month - 1]],
+    dates: [for (var i = 0; i < 52; i++) weekStart(i).subtract(const Duration(days: 6))],
+    weekly: true,
+  );
+}
+
 /// How a value sits against the usual range, when it was the reason for a flag.
 enum Flag { none, low, high }
 
@@ -125,6 +176,7 @@ class Metric {
     this.approx = false,
     this.note = 'Inside his usual range',
     this.ranges,
+    this.series,
   });
   final String name;
   final IconData icon;
@@ -148,6 +200,7 @@ class Metric {
 
   /// The connected app's points and average for Week, Month and Year.
   final List<(List<double>, String)>? ranges;
+  final List<TrendSeries>? series; // the connected app: week, month, year on real dates
 
   String get prefix => approx ? '≈ ' : '';
 
@@ -158,6 +211,7 @@ class Metric {
     required String average,
     required String usual,
     List<(List<double>, String)>? ranges,
+    List<TrendSeries>? series,
   }) =>
       Metric(
         name: name,
@@ -180,6 +234,7 @@ class Metric {
         approx: approx,
         note: usual.startsWith('Still') ? 'Still learning the usual range' : note,
         ranges: ranges ?? this.ranges,
+        series: series ?? this.series,
       );
 
   @override
@@ -244,7 +299,7 @@ const sampleStrideTime = Metric(
   note: 'Steady this week',
 );
 const sampleStance = Metric(
-  name: 'Stance',
+  name: 'Stance left',
   icon: Icons.accessibility_new_rounded,
   today: '62',
   walk: '61',
@@ -259,6 +314,24 @@ const sampleStance = Metric(
   average: '62',
   note: 'Share of each step with the foot on the ground',
 );
+/// The right foot's stance in the connected app (docs/app-issues.md U16: only the left one reached the app).
+const sampleStanceRight = Metric(
+  name: 'Stance right',
+  icon: Icons.accessibility_new_rounded,
+  today: '62',
+  walk: '61',
+  unit: '%',
+  longUnit: '%',
+  pickerUnit: '%',
+  kind: MetricKind.stance,
+  meaning: 'How much of each step his right foot stays on the floor.',
+  usual: 'Still learning the usual range.',
+  how: 'From the camera, the time the right foot is still on the floor in each step. Front-view values are '
+      'rough (about 6-10 points off in the lab check).',
+  week: [30, 28, 26, 30, 32, 28, 28],
+  average: '62',
+);
+
 const sampleLeftRight = Metric(
   name: 'Left / right',
   icon: Icons.compare_arrows_rounded,
@@ -349,6 +422,7 @@ Metric get sway => demo.metric(sampleSway);
 Metric get strideTime => demo.metric(sampleStrideTime);
 Metric get stance => demo.metric(sampleStance);
 Metric get leftRight => demo.metric(sampleLeftRight);
+Metric get stanceRight => demo.metric(sampleStanceRight);
 Metric get variability => demo.metric(sampleVariability);
 Metric get speed => demo.metric(sampleSpeed);
 Metric get strideLength => demo.metric(sampleStrideLength);
@@ -361,7 +435,8 @@ List<Metric> get walkMetrics => [
   sway,
   strideTime,
   stance,
-  if (!demo.live) leftRight,
+  if (demo.live) stanceRight,
+  leftRight,
   variability,
   speed,
   strideLength,
@@ -373,7 +448,8 @@ List<Metric> get trendMetrics => [
   cadence,
   strideTime,
   stance,
-  if (!demo.live) leftRight,
+  if (demo.live) stanceRight,
+  leftRight,
   variability,
   if (!demo.live) sway,
   speed,
@@ -395,6 +471,10 @@ class AlertItem {
     this.recording = false,
     this.unread = false,
     this.sway = '0.31',
+    this.swayUsual = '0.12 to 0.15',
+    this.swayNote,
+    this.summary,
+    this.sessionId,
   });
   final String id;
   final String title;
@@ -406,6 +486,11 @@ class AlertItem {
   final bool recording; // false once it is past the 7 days
   final bool unread;
   final String sway;
+  final String swayUsual; // "His usual" on the sway card; the real limit in the connected app
+  final String? swayNote; // how the score was found (connected app)
+  final String? summary; // the one short line in the list; the full text is in the detail (docs/app-issues.md U6)
+  String get line => summary ?? text;
+  final String? sessionId; // the walk behind the alert (connected app), to watch it
 }
 
 const _redToday = AlertItem(
@@ -455,9 +540,12 @@ const _olderAlerts = [
 ];
 
 class Camera {
-  const Camera(this.name, this.place, {this.id, this.vfov, this.lastSeen, this.detectionWanted = false, this.detectionOn});
+  const Camera(this.name, this.place,
+      {this.id, this.vfov, this.lastSeen, this.lastSeenAt, this.detectionWanted = false, this.detectionOn});
   final String name;
   final String place; // the connection state, in the connected app
+  final DateTime? lastSeenAt; // the camera's real last contact (connected app)
+  bool get online => place == 'Online';
   final String? id;
   final double? vfov; // vertical view angle in degrees
   final String? lastSeen;
@@ -470,6 +558,34 @@ class FamilyMember {
   final String name;
   final String email;
   final bool invited;
+}
+
+String _two(int n) => n.toString().padLeft(2, '0');
+const _months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+/// A clock time, with the date when it is not today ("02:07", "14 Nov, 00:53").
+/// "30 Mar 2026"
+String dayMonthYear(DateTime t) => '${t.day} ${_months[t.month - 1]} ${t.year}';
+
+String clockOrDate(DateTime t, DateTime now) {
+  final clock = '${_two(t.hour)}:${_two(t.minute)}';
+  final sameDay = t.year == now.year && t.month == now.month && t.day == now.day;
+  return sameDay ? clock : '${t.day} ${_months[t.month - 1]}, $clock';
+}
+
+/// Home's line while it shows the data kept on the phone (docs/mobile-performance.md): alerts may be newer than this.
+String keptDataText(DateTime at, DateTime now, {required bool failed}) => failed
+    ? 'Could not update. Showing data from ${clockOrDate(at, now)}.'
+    : 'Updating… showing data from ${clockOrDate(at, now)}.';
+
+/// How long ago a camera was last in contact, from the real time (docs/app-issues.md U13).
+String contactAgo(DateTime? t, DateTime now) {
+  if (t == null) return 'never';
+  final d = now.difference(t);
+  if (d.inMinutes < 1) return 'just now';
+  if (d.inMinutes < 60) return '${d.inMinutes} min ago';
+  if (d.inHours < 24) return '${d.inHours} h ago';
+  return clockOrDate(t, now);
 }
 
 /// Everything that can change in this build. It stays in memory and never leaves the phone.
@@ -492,6 +608,17 @@ class Demo extends ChangeNotifier {
   Future<void> Function(String key, bool on)? onToggle;
   Future<Map<String, String>> Function(String id)? loadWalk;
 
+  /// The connected app fetches 90 days of trends; the whole year only for the Year chart (owner, 23 Nov 2026).
+  bool yearReady = true;
+  Future<void> Function()? loadYear;
+
+  /// Set while the screens show the data kept on the phone from last time (docs/mobile-performance.md): when it was
+  /// loaded. [updateFailed] when the server could not be reached to replace it.
+  DateTime? cachedAt;
+  bool updateFailed = false;
+
+  void changed() => notifyListeners();
+
   void setLive({
     required List<DayRow> days,
     required Map<String, List<Walk>> walks,
@@ -508,8 +635,16 @@ class Demo extends ChangeNotifier {
     _liveWalks = walks;
     _liveAlerts = alerts;
     _liveMetrics = metrics;
+    if (todayLabel != _liveToday) _homeDay = null; // a new day: Home shows today again (docs/app-issues.md U1)
     _liveToday = todayLabel;
     this.home = home;
+    notifyListeners();
+  }
+
+  /// The trends arrived after the rest (lib/ui/live.dart `loadTrends`): only the values that come from them.
+  void setTrends({required Map<String, Metric> metrics, required Map<String, Map<String, String>> dayValues}) {
+    _liveMetrics = metrics;
+    _liveDayValues = dayValues;
     notifyListeners();
   }
 
@@ -522,6 +657,13 @@ class Demo extends ChangeNotifier {
 
   void selectDay(String label) {
     _homeDay = label == todayLabel ? null : label;
+    notifyListeners();
+  }
+
+  /// Home shows today again (pull-to-refresh, reopening the app; docs/app-issues.md U1).
+  void backToToday() {
+    if (_homeDay == null) return;
+    _homeDay = null;
     notifyListeners();
   }
 
@@ -555,6 +697,27 @@ class Demo extends ChangeNotifier {
   bool get female => elderGender == 'Female';
   bool get unknownGender => live && elderGender.isEmpty;
   bool get cameraOn => home != HomeState.grey;
+
+  DateTime? _latest(Iterable<Camera> cs) => cs
+      .map((c) => c.lastSeenAt)
+      .whereType<DateTime>()
+      .fold<DateTime?>(null, (a, b) => a == null || b.isAfter(a) ? b : a);
+
+  /// Home's green line: the newest contact of a camera that is online (sample text in the sample build).
+  String cameraOnText(DateTime now) {
+    if (!live) return 'Camera on, last seen 2 min ago';
+    final t = _latest(cameras.where((c) => c.online));
+    return t == null ? 'Camera on' : 'Camera on, last seen ${contactAgo(t, now)}';
+  }
+
+  /// Home's grey line: since when no camera has been in contact.
+  String cameraOffText(DateTime now) {
+    if (!live) return 'Since 10:50. Walks after that are not seen.';
+    final t = _latest(cameras);
+    return t == null
+        ? 'Walks are not seen until a camera is in contact.'
+        : 'Since ${clockOrDate(t, now)}. Walks after that are not seen.';
+  }
   bool get clipsOn => toggles['clips']!;
   bool get redChecked => checked.contains(bannerId);
   String get bannerId => live ? (banner?.id ?? '') : 'today-red';
@@ -630,6 +793,8 @@ class Demo extends ChangeNotifier {
   }
 
   void reset() {
+    cachedAt = null;
+    updateFailed = false;
     home = HomeState.green;
     read.clear();
     checked.clear();

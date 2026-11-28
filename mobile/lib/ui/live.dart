@@ -5,10 +5,13 @@ library;
 import 'package:flutter/foundation.dart';
 import 'package:intl/intl.dart';
 
+import '../src/api/api_client.dart' show ApiClient, ApiException;
 import '../src/api/models.dart' as api;
+import '../src/api/papa_go_api.dart' show PapaGoApi;
 import '../src/session.dart';
 import 'camera_binding.dart';
 import 'camera_picture.dart';
+import 'walk_player.dart';
 import 'sample_data.dart';
 
 /// Set by `main.dart`; null in the sample build.
@@ -29,6 +32,40 @@ Map<String, Day> dayKindsFrom(Iterable<api.AlertItem> inbox) {
   return kinds;
 }
 
+/// The model's day result in words; a day not assessed says why (docs/app-issues.md U10: one walk gave too few
+/// whole steps per foot and too few steady strides, and the app only said "Not assessed").
+String dayResultText(String outcome, int walks, {required bool isFinal}) {
+  final n = walks == 1 ? '1 walk' : '$walks walks';
+  final soFar = isFinal ? '' : ' so far';
+  return switch (outcome) {
+    'flagged' => 'Flagged, $n$soFar',
+    'no_flag_raised' => 'No flag raised, $n$soFar',
+    _ => isFinal
+        ? 'Not assessed: too few usable steps that day ($n)'
+        : 'Not assessed yet: too few usable steps ($n$soFar). A few more walks towards the camera are needed',
+  };
+}
+
+/// The one short line of an alert in the list (docs/app-issues.md U6); the full message is in the detail.
+String alertSummary(api.AlertItem a) {
+  final score = a.swayScore, limit = a.swayLimit;
+  if (a.alertType == 'sway_change' && score != null && limit != null) {
+    return 'Swayed more than usual on a walk (score ${score.toStringAsFixed(2)}, usual up to ${limit.toStringAsFixed(2)})';
+  }
+  final m = a.message.trim();
+  final end = m.indexOf('. ');
+  return end < 0 ? m : m.substring(0, end + 1);
+}
+
+/// Home's state: unread alerts first; "Camera off" only when no camera of the person is online and at least one has
+/// dropped out (docs/app-issues.md U4: a leftover camera entry offline made Home grey while the board worked).
+HomeState homeStateFor({required bool red, required bool look, required List<String> cameras}) {
+  if (red) return HomeState.red;
+  if (look) return HomeState.yellow;
+  if (cameras.contains('offline') && !cameras.contains('online')) return HomeState.grey;
+  return HomeState.green;
+}
+
 const dash = '–';
 final _dayLabel = DateFormat('EEE d MMM');
 final _time = DateFormat('HH:mm');
@@ -46,6 +83,8 @@ const _sources = [
   _Source(sampleCadence, 'cadence', 0),
   _Source(sampleStrideTime, 'stride_time', 2),
   _Source(sampleStance, 'stance_pct_left', 0),
+  _Source(sampleStanceRight, 'stance_pct_right', 0), // docs/app-issues.md U16
+  _Source(sampleLeftRight, 'step_time_symmetry_ratio', 2),
   _Source(sampleVariability, 'stride_time_variability', 1),
   _Source(sampleSpeed, 'walking_speed', 2),
   _Source(sampleStrideLength, 'stride_length', 2),
@@ -59,11 +98,18 @@ class LiveData {
       ..onRead = _read
       ..onReadAll = _readAll
       ..loadWalk = _walkValues
+      ..loadYear = loadYear
       ..onToggle = _toggle;
     demo.toggles['clips'] = false; // alert recordings start off in the connected app
     // A push tapped, or arriving while the app is open: fetch again so the new alert is listed (real phone, 19 Nov 2026).
     session.alertOpened.addListener(_afterPush);
     session.push.received.listen((_) => _afterPush());
+  }
+
+  /// The app is back in front (screen unlocked, from another app): Home shows today with fresh data (U1).
+  void resumed() {
+    if (session.state != SessionState.signedIn) return;
+    refresh().catchError((Object e) => debugPrint('refresh on resume failed: $e'));
   }
 
   void _afterPush() {
@@ -76,8 +122,82 @@ class LiveData {
   bool _opened = false;
   bool _picked = false;
 
-  /// Everything the first screens show. Errors reach the caller as ApiException.
+  /// Pull-to-refresh and reopening the app: the people again (a profile may have been shared), Home back to today,
+  /// then everything else (docs/app-issues.md U1, U2).
+  Future<void> refresh() async {
+    if (session.state == SessionState.signedIn) await session.reloadElderly();
+    demo.backToToday();
+    await load();
+  }
+
+  // The trends come after the rest (owner, 23 Nov 2026: slow on Azure): whose they are, and what they need.
+  int _generation = 0;
+  String? _person;
+  api.BaselineReport? _baseline;
+  String? _trendPerson;
+  List<api.Trend>? _recent;
+  Map<String, Metric> _trendMetrics = const {};
+  Map<String, Map<String, String>> _trendValues = const {};
+  Map<String, Map<String, String>> _swayValues = const {};
+  Future<void>? _yearLoading;
+
+  // While the app opens, the loader reads the answers kept on the phone (docs/mobile-performance.md, 28 Nov 2026).
+  PapaGoApi? _kept;
+  PapaGoApi get _api => _kept ?? session.api;
+
+  /// Everything, trends included. Errors reach the caller as ApiException.
   Future<void> load() async {
+    await showFirst();
+    await loadTrends();
+    await _saved();
+  }
+
+  /// Opening the app or signing in: the screens as soon as their data is in, the trends behind them.
+  Future<void> open() async {
+    await showFirst();
+    loadTrends().then((_) => _saved()).catchError((Object e) => debugPrint('trends failed: $e'));
+  }
+
+  /// The screens at once from the answers kept on the phone, before any request; false when nothing was kept. The
+  /// screens say the data is from last time ([Demo.cachedAt]) until [load] has replaced it.
+  Future<bool> openFromCache() async {
+    final cache = session.api.client.cache;
+    if (cache == null || cache.isEmpty) return false;
+    final kept = PapaGoApi(ApiClient.fromCache(cache));
+    if (!await session.startFromCache(kept)) return false;
+    _kept = kept;
+    try {
+      await showFirst();
+      await loadTrends();
+    } on ApiException catch (e) {
+      debugPrint('kept data incomplete: ${e.code}'); // what was kept is shown; the rest follows from the server
+    } finally {
+      _kept = null;
+    }
+    demo
+      ..cachedAt = cache.savedAt ?? DateTime.now()
+      ..updateFailed = false
+      ..changed();
+    return true;
+  }
+
+  /// After a full load from the server: kept for the next opening, and the screens no longer say "from last time".
+  Future<void> _saved() async {
+    demo
+      ..cachedAt = null
+      ..updateFailed = false
+      ..changed();
+    try {
+      await session.api.client.cache?.save();
+    } catch (e) {
+      debugPrint('could not keep the data: $e'); // only the next quick start is lost
+    }
+  }
+
+  /// Everything but the trends, fetched side by side. Values from the trends stay as last loaded for this person
+  /// (a dash for another person) until [loadTrends] replaces them.
+  Future<void> showFirst() async {
+    final generation = ++_generation;
     final member = session.member;
     final d = demo;
     if (!_picked && session.elderly.length > 1) await _openLatestPerson();
@@ -90,21 +210,28 @@ class LiveData {
       d.relation = member.relationship ?? '';
     }
     final now = DateTime.now();
+    _person = person?.id;
     if (person == null) {
       d.setLive(days: const [], walks: const {}, alerts: const [], metrics: const {}, home: HomeState.green,
           todayLabel: _dayLabel.format(now));
       return;
     }
-    final detail = await session.api.elderlyDetail(person.id);
-    final recordingsPage = await session.api.recordings(person.id, limit: 100);
-    final inboxPage = await session.api.alerts(limit: 100);
-    final devices = await session.api.devices(person.id);
-    final baseline = await session.api.baseline(person.id, view: 'front', simulated: false);
-    d.toggles['push'] = await session.api.notificationsEnabled();
-    final recordings = recordingsPage.items.where((r) => !r.isSimulated).toList();
-    final inbox = inboxPage.items.where((a) => a.elderlyId == person.id).toList();
-    final trends = await Future.wait([for (final s in _sources) session.api.trend(person.id, s.apiName, 365)]);
-    final assessed = await session.api.dayAssessments(person.id, days: 30);
+    final detailF = _api.elderlyDetail(person.id);
+    final recordingsF = _api.recordings(person.id, limit: 100);
+    final inboxF = _api.alerts(limit: 100);
+    final devicesF = _api.devices(person.id);
+    final baselineF = _api.baseline(person.id, view: 'front', simulated: false);
+    final pushF = _api.notificationsEnabled();
+    final assessedF = _api.dayAssessments(person.id, days: 30);
+    await Future.wait<Object>([detailF, recordingsF, inboxF, devicesF, baselineF, pushF, assessedF]);
+    if (generation != _generation) return; // a newer load is on its way
+    final detail = await detailF;
+    final devices = await devicesF;
+    final assessed = await assessedF;
+    _baseline = await baselineF;
+    d.toggles['push'] = await pushF;
+    final recordings = (await recordingsF).items.where((r) => !r.isSimulated).toList();
+    final inbox = (await inboxF).items.where((a) => a.elderlyId == person.id).toList();
 
     d
       ..elderName = detail.fullName
@@ -124,6 +251,7 @@ class LiveData {
           vfov: c.cameraVfovDeg,
           detectionWanted: c.detectionWanted,
           detectionOn: c.detectionOn,
+          lastSeenAt: c.lastSeenAt,
           lastSeen: c.lastSeenAt == null ? null : '${_dayLabel.format(c.lastSeenAt!)}, ${_time.format(c.lastSeenAt!)}',
         ),
       ]
@@ -150,34 +278,27 @@ class LiveData {
       days.add(DayRow(i == 0 ? 'Today, $key' : key, kind));
     }
 
-    final metrics = <String, Metric>{};
-    final todayKey = DateFormat('yyyy-MM-dd').format(now);
-    for (final (i, s) in _sources.indexed) {
-      metrics[s.base.name] = _metric(s, trends[i], todayKey, baseline);
-    }
-    final dayValues = <String, Map<String, String>>{};
-    for (final (i, s) in _sources.indexed) {
-      for (final d in trends[i].daily) {
-        if (d.value != null) (dayValues[_dayLabel.format(d.date)] ??= {})[s.base.name] = _fmt(d.value, s.digits);
-      }
-    }
     final swayByDay = <String, double>{};
     for (final r in recordings) {
       final key = _dayLabel.format(r.capturedAt);
       final v = r.swayPeak;
       if (v != null && v > (swayByDay[key] ?? 0)) swayByDay[key] = v;
     }
-    swayByDay.forEach((k, v) => (dayValues[k] ??= {})[sampleSway.name] = v.toStringAsFixed(2));
+    _swayValues = {
+      for (final MapEntry(:key, :value) in swayByDay.entries) key: {sampleSway.name: value.toStringAsFixed(2)},
+    };
+    if (_trendPerson != person.id) {
+      // another person: nothing of the previous one's trends stays on screen
+      _trendPerson = null;
+      _recent = null;
+      _trendMetrics = const {};
+      _trendValues = const {};
+      demo.yearReady = false;
+    }
     final dayResults = {
       for (final a in [...assessed.days, ...assessed.today])
         if (!a.simulated) _dayLabel.format(a.date): _result(a),
     };
-    metrics[sampleSway.name] = sampleSway.withLive(
-      today: dash,
-      week: const [28, 28],
-      average: dash,
-      usual: 'Still learning the usual range.',
-    );
 
     final simulatedIds = {for (final a in inbox) if (a.isSimulated) a.id};
     AlertItem? first(AlertKind k) => alerts
@@ -190,16 +311,10 @@ class LiveData {
       days: days,
       walks: byDay,
       alerts: alerts,
-      metrics: metrics,
-      home: red != null
-          ? HomeState.red
-          : look != null
-          ? HomeState.yellow
-          : devices.any((c) => c.status == 'offline')
-          ? HomeState.grey
-          : HomeState.green,
+      metrics: _withSway(_trendMetrics),
+      home: homeStateFor(red: red != null, look: look != null, cameras: [for (final c in devices) c.status]),
       todayLabel: _dayLabel.format(now),
-      dayValues: dayValues,
+      dayValues: _dayValues(),
       dayResults: dayResults,
     );
     if (!_opened) {
@@ -210,11 +325,64 @@ class LiveData {
     }
   }
 
+  /// The trends of the last 90 days, side by side. The Year chart asks for the whole year again ([loadYear]).
+  Future<void> loadTrends() async {
+    final generation = _generation, person = _person;
+    if (person == null) return;
+    final recent = await Future.wait([for (final s in _sources) _api.trend(person, s.apiName, 90)]);
+    if (generation != _generation) return; // a newer load is on its way
+    _trendPerson = person;
+    _recent = recent;
+    _applyTrends(null);
+  }
+
+  /// The whole year for the Year chart; one request at a time.
+  Future<void> loadYear() => _yearLoading ??= _loadYear().whenComplete(() => _yearLoading = null);
+
+  Future<void> _loadYear() async {
+    final person = _trendPerson;
+    if (person == null || demo.yearReady) return;
+    final year = await Future.wait([for (final s in _sources) session.api.trend(person, s.apiName, 365)]);
+    if (person != _trendPerson || _recent == null) return; // another person since
+    _applyTrends(year);
+  }
+
+  void _applyTrends(List<api.Trend>? year) {
+    final recent = _recent!;
+    final todayKey = DateFormat('yyyy-MM-dd').format(DateTime.now());
+    final metrics = <String, Metric>{};
+    final values = <String, Map<String, String>>{};
+    for (final (i, s) in _sources.indexed) {
+      metrics[s.base.name] = _metric(s, recent[i], year?[i], todayKey, _baseline!);
+      for (final d in recent[i].daily) {
+        if (d.value != null) (values[_dayLabel.format(d.date)] ??= {})[s.base.name] = _fmt(d.value, s.digits);
+      }
+    }
+    _trendMetrics = metrics;
+    _trendValues = values;
+    demo.yearReady = year != null;
+    demo.setTrends(metrics: _withSway(metrics), dayValues: _dayValues());
+  }
+
+  Map<String, Metric> _withSway(Map<String, Metric> metrics) => {
+    ...metrics,
+    sampleSway.name: sampleSway.withLive(
+      today: dash,
+      week: const [28, 28],
+      average: dash,
+      usual: 'Still learning the usual range.',
+    ),
+  };
+
+  Map<String, Map<String, String>> _dayValues() => {
+    for (final k in {..._trendValues.keys, ..._swayValues.keys}) k: {...?_trendValues[k], ...?_swayValues[k]},
+  };
+
   /// With several people on the account, open the one with the newest recording.
   Future<void> _openLatestPerson() async {
     DateTime? best;
     for (final e in session.elderly) {
-      final page = await session.api.recordings(e.id, limit: 1);
+      final page = await _api.recordings(e.id, limit: 1);
       final at = page.items.isEmpty ? null : page.items.first.capturedAt;
       if (at != null && (best == null || at.isAfter(best))) {
         best = at;
@@ -223,14 +391,7 @@ class LiveData {
     }
   }
 
-  String _result(api.DayAssessment a) {
-    final word = switch (a.outcome) {
-      'flagged' => 'Flagged',
-      'no_flag_raised' => 'No flag raised',
-      _ => 'Not assessed',
-    };
-    return '$word, ${a.walks} walks${a.isFinal ? '' : ', so far'}';
-  }
+  String _result(api.DayAssessment a) => dayResultText(a.outcome, a.walks, isFinal: a.isFinal);
 
   String _status(String s) => switch (s) {
     'online' => 'Online',
@@ -238,7 +399,8 @@ class LiveData {
     _ => 'Not connected yet',
   };
 
-  Metric _metric(_Source s, api.Trend t, String todayKey, api.BaselineReport report) {
+  /// [t] covers 90 days; [year] the whole year once the Year chart asked for it.
+  Metric _metric(_Source s, api.Trend t, api.Trend? year, String todayKey, api.BaselineReport report) {
     final isToday = t.daily.where((d) => d.date.toIso8601String().startsWith(todayKey) && d.value != null);
     final mine = report.metrics.where((m) => m.metric == s.apiName).firstOrNull;
     final any = mine ?? report.metrics.firstOrNull;
@@ -249,7 +411,7 @@ class LiveData {
     } else {
       usual = 'Still learning the usual range: ${any?.baselineDays ?? 0} of ${any?.neededDays ?? 7} days.';
     }
-    (List<double>, String) range(int days) {
+    (List<double>, String) range(int days, api.Trend t) {
       final since = DateTime.now().subtract(Duration(days: days));
       final v = [
         for (final d in t.daily)
@@ -258,13 +420,16 @@ class LiveData {
       return (_sparkline(v), v.isEmpty ? dash : _fmt(v.reduce((a, b) => a + b) / v.length, s.digits));
     }
 
-    final ranges = [range(7), range(30), range(365)];
+    final ranges = [range(7, t), range(30, t), range(365, year ?? t)];
+    List<(DateTime, double)> points(api.Trend t) => [for (final d in t.daily) if (d.value != null) (d.date, d.value!)];
+    final now = DateTime.now();
     return s.base.withLive(
       today: isToday.isEmpty ? dash : _fmt(isToday.last.value, s.digits),
       week: ranges[0].$1,
       average: ranges[0].$2,
       usual: usual,
       ranges: ranges,
+      series: [for (var r = 0; r < 3; r++) trendSeries(points(r == 2 ? year ?? t : t), now, r)],
     );
   }
 
@@ -298,15 +463,23 @@ class LiveData {
     };
     final day = DateTime(a.createdAt.year, a.createdAt.month, a.createdAt.day);
     final age = DateTime(now.year, now.month, now.day).difference(day).inDays;
+    final score = a.swayScore, limit = a.swayLimit;
     return AlertItem(
       a.id,
       title,
-      age == 0 ? _time.format(a.createdAt) : _dayLabel.format(a.createdAt),
+      age <= 1 ? _time.format(a.createdAt) : _dayLabel.format(a.createdAt),
       a.message,
       kind,
-      age == 0 ? 'Today' : (age == 1 ? 'Yesterday' : 'Earlier'),
+      age == 0 ? 'Today' : (age == 1 ? 'Yesterday' : _dayLabel.format(a.createdAt)), // one header per day (U7)
       unread: !a.isRead,
-      sway: dash,
+      sway: score == null ? dash : score.toStringAsFixed(2),
+      swayUsual: limit == null ? dash : 'up to ${limit.toStringAsFixed(2)}',
+      swayNote: score == null
+          ? null
+          : 'Experimental sway score${a.swayAtS == null ? '' : ' at ${a.swayAtS!.toStringAsFixed(0)} s into the walk'}, '
+              'against ${a.swayWalks ?? 'his'} earlier walks. Not a diagnosis.',
+      summary: alertSummary(a),
+      sessionId: a.sessionId,
     );
   }
 
@@ -332,7 +505,17 @@ class LiveData {
 
   /// One walk's values for Walk detail, by metric name.
   Future<Map<String, String>> _walkValues(String id) async {
-    final analysis = (await session.api.recording(id)).analysis;
+    // a walk opened before shows at once from the phone (a finished walk's values do not change)
+    final cache = session.api.client.cache;
+    api.Recording? kept;
+    if (cache != null) {
+      try {
+        kept = await PapaGoApi(ApiClient.fromCache(cache)).recording(id);
+      } on ApiException {
+        kept = null;
+      }
+    }
+    final analysis = (kept != null && kept.analysis != null ? kept : await session.api.recording(id)).analysis;
     if (analysis == null) return const {};
     double? value(String name) => analysis.metrics.where((m) => m.name == name).firstOrNull?.value;
     return {
@@ -411,6 +594,7 @@ class LiveData {
       vfov: d.cameraVfovDeg,
       detectionWanted: d.detectionWanted,
       detectionOn: d.detectionOn,
+      lastSeenAt: d.lastSeenAt,
       lastSeen: d.lastSeenAt == null ? null : '${_dayLabel.format(d.lastSeenAt!)}, ${_time.format(d.lastSeenAt!)}',
     );
   }
@@ -423,6 +607,12 @@ class LiveData {
     final person = session.selected;
     if (person == null || c.id == null) return null;
     return session.api.newDeviceKey(person.id, c.id!);
+  }
+
+  /// The frames of the walk behind an alert, or null when its recording is not kept.
+  Future<List<WalkFrame>?> walkFrames(String sessionId) async {
+    final bytes = await session.api.recordingBurst(sessionId);
+    return bytes == null ? null : parsePgb1(bytes);
   }
 
   /// The live picture of one camera (docs/camera-control.md).

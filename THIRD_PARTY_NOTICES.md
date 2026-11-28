@@ -28,6 +28,7 @@ This repository is published as open access. Only components whose licences allo
 | arduino-esp32 core libraries BLE and Preferences (part of the core above, not copied) | Apache-2.0 / LGPL-2.1 (core) | Firmware: Bluetooth binding mode and saved settings (NVS) | camera control |
 | [flutter_local_notifications](https://github.com/MaikuB/flutter_local_notifications) | BSD-3-Clause | Planned for push (not used yet) | 8+ |
 | [google-auth](https://github.com/googleapis/google-auth-library-python) | Apache-2.0 | Backend sign-in to Firebase Cloud Messaging with a service account (`PUSH_PROVIDER=fcm`) | push |
+| [Figtree](https://github.com/erikdkennedy/figtree) (Regular to ExtraBold) and [Noto Sans](https://github.com/notofonts/latin-greek-cyrillic) (Regular to Bold), the files google_fonts 8.2.1 downloads, fetched once on 28 Nov 2026 from fonts.gstatic.com and checked against the package's sha256 | SIL Open Font License 1.1 (texts in `mobile/google_fonts/*-OFL.txt`, shown in the app's licence page) | Bundled in the app (`mobile/google_fonts/`) so text never waits for a font download (docs/mobile-performance.md) | speed |
 
 ## Patterns adapted (rewritten, with attribution)
 

@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
 
+import 'live.dart' show live;
 import 'profile_screens.dart';
 import 'sample_data.dart';
 import 'snapshot.dart';
 import 'tokens.dart';
+import 'walk_player.dart';
 import 'walk_screens.dart';
 import 'widgets.dart';
 
@@ -32,12 +34,12 @@ class NotificationsScreen extends StatelessWidget {
             ChipBtn('Mark all read', onTap: demo.markAllRead),
           ],
         ),
-        for (final group in const ['Today', 'Yesterday', 'Earlier'])
-          if (all.any((a) => a.group == group))
-            Section(
-              group,
-              child: RowsCard(rows: [for (final a in all.where((a) => a.group == group)) _AlertRow(a)]),
-            ),
+        // one header and card per day, newest first (docs/app-issues.md U7)
+        for (final group in {for (final a in all) a.group})
+          Section(
+            group,
+            child: RowsCard(rows: [for (final a in all.where((a) => a.group == group)) _AlertRow(a)]),
+          ),
       ],
     );
   }
@@ -81,7 +83,7 @@ class _AlertRow extends StatelessWidget {
                           Text(a.when, style: body(12, color: C.muted)),
                         ],
                       ),
-                      Text(a.text, style: body(13, color: C.muted)),
+                      Text(a.line, maxLines: 2, overflow: TextOverflow.ellipsis, style: body(13, color: C.muted)),
                     ],
                   ),
                 ),
@@ -137,7 +139,7 @@ class _AlertDetailScreenState extends State<AlertDetailScreen> {
       AlertKind.look => (C.yellowInk, C.yellowInk),
       AlertKind.camera => (C.greyInk, C.greySoft),
     };
-    final when = a.group == 'Earlier' ? a.when : '${a.group}, ${a.when}';
+    final when = a.group == 'Today' || a.group == 'Yesterday' ? '${a.group}, ${a.when}' : a.when;
     final done = demo.checked.contains(a.id);
     return SubPage(
       title: when,
@@ -224,6 +226,26 @@ class _AlertDetailScreenState extends State<AlertDetailScreen> {
   }
 
   Widget _recording(BuildContext context, AlertItem a) {
+    final sid = a.sessionId;
+    if (demo.live) {
+      // the walk behind the alert, as the camera filmed it, to see whether he is all right (owner, 23 Nov 2026)
+      if (sid == null) {
+        return CardBox(child: Text('No recording belongs to this alert.', style: body(14, color: C.inkSoft)));
+      }
+      return CardBox(
+        child: Row(
+          children: [
+            const IconBox(Icons.play_circle_outline_rounded, bg: C.redTint, color: C.redInk),
+            const SizedBox(width: 12),
+            Expanded(child: Text('Watch the walk to see whether he is all right.', style: body(14, color: C.inkSoft))),
+            ChipBtn('Watch', arrow: true, onTap: () => go(
+              context,
+              WalkPlayerScreen(title: 'Walk at ${a.when}', load: () => live!.walkFrames(sid)),
+            )),
+          ],
+        ),
+      );
+    }
     if (!a.recording) {
       return CardBox(child: Text('This recording was deleted after 7 days.', style: body(14, color: C.inkSoft)));
     }
@@ -367,12 +389,17 @@ class _SwayCard extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
                   Text(say('His usual'), style: body(12, color: C.muted)),
-                  Text('0.12 to 0.15', style: head(20, weight: FontWeight.w700)),
+                  Text(a.swayUsual, style: head(20, weight: FontWeight.w700)),
                 ],
               ),
             ],
           ),
+          if (a.swayNote != null) ...[
+            const SizedBox(height: 8),
+            Text(say(a.swayNote!), style: body(12, color: C.muted)),
+          ],
           const SizedBox(height: 12),
+          if (a.swayNote == null) // the sample picture; the connected app shows the real numbers above
           LayoutBuilder(
             builder: (context, box) => Semantics(
               image: true,

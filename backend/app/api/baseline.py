@@ -5,8 +5,8 @@ from __future__ import annotations
 
 from flask import request
 
-from ..alerts import ALERT_METRIC, INFO_METRICS, baseline
-from ..daily import local_date
+from ..alerts import ALERT_METRIC, INFO_METRICS, baseline, baseline_since
+from ..daily import local_date, stride_rows
 from ..models import utcnow
 from ..responses import ok
 from ..security import elderly_for_current_user, require_auth
@@ -26,6 +26,10 @@ def personal_baseline(elderly_id):
         raise ValidationError({"simulated": "Must be true or false."})
     day = local_date(utcnow())
     metrics = [ALERT_METRIC, *INFO_METRICS]
-    return ok({"date": day.isoformat(), "view": view, "simulated": simulated == "true", "alert_metric": ALERT_METRIC,
-               "metrics": [baseline(elderly.id, m, view, simulated == "true", day) for m in metrics],
+    sim = simulated == "true"
+    # the four stride-pooled metrics share one read of the strides (docs/mobile-performance.md)
+    since = baseline_since(day)
+    strides = stride_rows(elderly.id, since, view=view, simulated=sim)
+    return ok({"date": day.isoformat(), "view": view, "simulated": sim, "alert_metric": ALERT_METRIC,
+               "metrics": [baseline(elderly.id, m, view, sim, day, since=since, strides=strides) for m in metrics],
                "note": "Design rules, not clinically validated thresholds; awareness only, not a diagnosis."})

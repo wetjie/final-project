@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'home_screen.dart';
 import 'sample_data.dart';
 import 'tokens.dart';
+import 'trend_chart.dart';
 import 'walk_screens.dart';
 import 'widgets.dart';
 
@@ -16,17 +17,35 @@ class AnalysisScreen extends StatefulWidget {
 class _AnalysisScreenState extends State<AnalysisScreen> {
   String _name = sampleCadence.name;
   int _range = 0;
+  bool _yearFailed = false;
 
   @override
   Widget build(BuildContext context) {
-    return AppPage(
-      children: [
-        Text('Analysis', style: head(26, color: C.violet)),
-        _trend(),
-        _month(),
-        _recent(),
-      ],
+    // the trends arrive after the rest, the year only when asked for (lib/ui/live.dart)
+    return ListenableBuilder(
+      listenable: demo,
+      builder: (context, _) => AppPage(
+        children: [
+          Text('Analysis', style: head(26, color: C.violet)),
+          _trend(),
+          _month(),
+          _recent(),
+        ],
+      ),
     );
+  }
+
+  /// The connected app fetches the whole year only for the Year chart.
+  bool get _waitYear => _range == 2 && !demo.yearReady;
+
+  void _askYear() {
+    final load = demo.loadYear;
+    if (load == null || _yearFailed) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      load().catchError((Object _) {
+        if (mounted) setState(() => _yearFailed = true);
+      });
+    });
   }
 
   Widget _trend() {
@@ -36,7 +55,9 @@ class _AnalysisScreenState extends State<AnalysisScreen> {
     final points =
         m.ranges?[_range].$1 ??
         (_range == 0 ? m.week : [...m.week, ...m.week.reversed].sublist(0, _range == 1 ? 10 : 12));
-    final average = m.ranges?[_range].$2 ?? m.average;
+    if (_waitYear) _askYear();
+    final average = _waitYear ? '–' : m.ranges?[_range].$2 ?? m.average;
+    final series = m.series?[_range]; // the connected app: real dates (docs/app-issues.md U14)
     return CardBox(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -54,7 +75,10 @@ class _AnalysisScreenState extends State<AnalysisScreen> {
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      Text('${m.prefix}${m.name}', style: body(13, weight: FontWeight.w600, color: C.violetText)),
+                      Text(
+                        '${m.prefix}${m.name}',
+                        style: body(13, weight: FontWeight.w600, color: C.violetText),
+                      ),
                       const SizedBox(width: 4),
                       const Icon(Icons.keyboard_arrow_down_rounded, size: 16, color: C.violetText),
                     ],
@@ -89,7 +113,10 @@ class _AnalysisScreenState extends State<AnalysisScreen> {
                       Expanded(
                         child: GestureDetector(
                           behavior: HitTestBehavior.opaque,
-                          onTap: () => setState(() => _range = i),
+                          onTap: () => setState(() {
+                            _range = i;
+                            _yearFailed = false; // tapping Year again tries again
+                          }),
                           child: Center(
                             child: Text(
                               r,
@@ -125,48 +152,79 @@ class _AnalysisScreenState extends State<AnalysisScreen> {
                 ),
               ),
               if (m.kind != MetricKind.notAccurate)
-                Pill(
-                  m.usual.startsWith('Still') ? 'Still learning' : 'Usual range',
-                  color: C.greenInk,
-                  bg: C.greenTint,
-                )
+                Pill(m.usual.startsWith('Still') ? 'Still learning' : 'Usual range', color: C.greenInk, bg: C.greenTint)
               else
                 const Pill('Not accurate', color: Color(0xFF6B5A1E), bg: Color(0xFFF6EED6)),
             ],
           ),
           const SizedBox(height: 12),
-          Tap(
-            onTap: () {
-              if (m.today != '–') go(context, MetricScreen(m, value: m.today));
-            },
-            child: SizedBox(
-              height: 120,
-              width: double.infinity,
-              child: AnimatedSwitcher(
-                duration: const Duration(milliseconds: 280),
-                child: CustomPaint(
-                  key: ValueKey('${m.name} $_range'),
-                  size: Size.infinite,
-                  painter: Sparkline(points, color: const Color(0xFF8E7BE6)),
+          // the connected app: the chart the owner asked for (scale, filled area, touch for value and date)
+          if (series != null && _waitYear)
+            SizedBox(
+              height: 200,
+              child: Center(
+                child: Text(
+                  _yearFailed ? 'Could not load the year. Tap Year to try again.' : 'Loading the year…',
+                  style: body(13, color: C.muted),
+                ),
+              ),
+            )
+          else if (series != null) ...[
+            TrendChart(
+              series,
+              key: ValueKey('${m.name} $_range'),
+              digits: _digits(m.average),
+              unit: m.longUnit == 'ratio' ? '' : m.longUnit,
+            ),
+            if (m.today != '–')
+              Align(
+                alignment: Alignment.centerRight,
+                child: ChipBtn('Details', arrow: true, onTap: () => go(context, MetricScreen(m, value: m.today))),
+              ),
+          ] else ...[
+            Tap(
+              onTap: () {
+                if (m.today != '–') go(context, MetricScreen(m, value: m.today));
+              },
+              child: SizedBox(
+                height: 120,
+                width: double.infinity,
+                child: AnimatedSwitcher(
+                  duration: const Duration(milliseconds: 280),
+                  child: CustomPaint(
+                    key: ValueKey('${m.name} $_range'),
+                    size: Size.infinite,
+                    painter: series == null
+                        ? Sparkline(points, color: const Color(0xFF8E7BE6))
+                        : DatedLine(series.values, series.gridAt),
+                  ),
                 ),
               ),
             ),
-          ),
-          const SizedBox(height: 6),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              for (final t in const [
-                ['Sat', 'Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Today'],
-                ['4 wk ago', '3 wk', '2 wk', 'This wk'],
-                ['Jan', 'Apr', 'Jul', 'Oct'],
-              ][_range])
-                Text(t, style: body(11, color: C.muted)),
-            ],
-          ),
+            const SizedBox(height: 6),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                for (final t
+                    in series?.labels ??
+                        const [
+                          ['Sat', 'Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Today'],
+                          ['4 wk ago', '3 wk', '2 wk', 'This wk'],
+                          ['Jan', 'Apr', 'Jul', 'Oct'],
+                        ][_range])
+                  Text(t, style: body(11, color: C.muted)),
+              ],
+            ),
+          ],
         ],
       ),
     );
+  }
+
+  /// Decimals of a shown value ("1.20" -> 2), for the chart's scale and touch label.
+  int _digits(String shown) {
+    final dot = shown.indexOf('.');
+    return dot < 0 ? 0 : shown.length - dot - 1;
   }
 
   void _pick() {
@@ -221,7 +279,10 @@ class _AnalysisScreenState extends State<AnalysisScreen> {
     for (final d in demo.days.take(30)) {
       n[d.day] = n[d.day]! + 1;
     }
-    final parts = [for (final d in Day.values) if (n[d]! > 0) d];
+    final parts = [
+      for (final d in Day.values)
+        if (n[d]! > 0) d,
+    ];
     String days(int k) => k == 1 ? '1 day' : '$k days';
     return CardBox(
       child: Column(
@@ -231,8 +292,10 @@ class _AnalysisScreenState extends State<AnalysisScreen> {
           const SizedBox(height: 10),
           Semantics(
             image: true,
-            label: say('${days(n[Day.clear]!)} nothing flagged, ${days(n[Day.look]!)} to look at, '
-                '${days(n[Day.check]!)} to check on him, ${days(n[Day.tooFew]!)} too few walks'),
+            label: say(
+              '${days(n[Day.clear]!)} nothing flagged, ${days(n[Day.look]!)} to look at, '
+              '${days(n[Day.check]!)} to check on him, ${days(n[Day.tooFew]!)} too few walks',
+            ),
             child: SizedBox(
               height: 14,
               child: parts.isEmpty
@@ -269,13 +332,22 @@ class _AnalysisScreenState extends State<AnalysisScreen> {
   Widget _key(Color c, String n, String text) => Row(
     mainAxisSize: MainAxisSize.min,
     children: [
-      Container(width: 9, height: 9, decoration: BoxDecoration(color: c, shape: BoxShape.circle)),
+      Container(
+        width: 9,
+        height: 9,
+        decoration: BoxDecoration(color: c, shape: BoxShape.circle),
+      ),
       const SizedBox(width: 5),
       Text.rich(
         TextSpan(
           text: n,
           style: body(12, weight: FontWeight.w700),
-          children: [TextSpan(text: ' $text', style: body(12, color: C.muted))],
+          children: [
+            TextSpan(
+              text: ' $text',
+              style: body(12, color: C.muted),
+            ),
+          ],
         ),
       ),
     ],
@@ -297,7 +369,11 @@ class _AnalysisScreenState extends State<AnalysisScreen> {
             ),
           ),
           for (final d in demo.days.skip(1).take(4))
-            DayTile(d, summary: say(d.summary), onTap: () => go(context, WalksScreen(date: d.date))),
+            DayTile(
+              d,
+              summary: say(d.summary),
+              onTap: () => go(context, WalksScreen(date: d.date)),
+            ),
         ],
       ),
     );

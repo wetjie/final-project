@@ -63,6 +63,23 @@ def test_variability_and_symmetry_pooled_from_strides(client, user, elderly, ana
     assert abs(sym["value"] - round(hi / lo, 3)) < 1e-9 and sym["reliable"] is True
 
 
+def test_pooling_reads_each_walk_once_not_once_per_stride(client, user, elderly, analyzer, monkeypatch):
+    # 28 Nov 2026 (docs/mobile-performance.md): the baseline request took 0.6-1.7 s because every stride row decoded its
+    # analysis' JSON columns again (20,060 decodes). Pooling needs a few numbers per stride and the JSON once per walk.
+    import json
+
+    add(client, user, elderly, analyzer, strides=[("left", 1.0, 60.0), ("right", 1.1, 62.0)] * 15)   # 30 strides
+    add(client, user, elderly, analyzer, strides=[("left", 1.2, 60.0), ("right", 1.2, 66.0)] * 15)
+    url = f"/api/v1/elderly/{elderly['id']}/trends"
+    decodes = []
+    real = json._default_decoder.decode           # SQLAlchemy holds its own reference to json.loads; count below it
+    monkeypatch.setattr(json._default_decoder, "decode", lambda *a, **k: decodes.append(1) or real(*a, **k))
+    for metric in ("stride_time_variability", "step_time_symmetry_ratio", "stance_time_symmetry_ratio"):
+        decodes.clear()
+        assert client.get(url + f"?metric={metric}", headers=user["h"]).status_code == 200
+        assert len(decodes) <= 2 * 5, (metric, len(decodes))   # 2 walks x the analysis' 5 JSON columns at most
+
+
 def test_strides_are_returned_with_the_recording(client, user, elderly, analyzer):
     analyzer.result = fake_result(strides=[("left", 1.0, 61.0), ("right", 1.05, None)])
     rec = client.post(f"/api/v1/elderly/{elderly['id']}/recordings", data=video_upload(),

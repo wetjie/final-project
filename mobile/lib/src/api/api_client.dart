@@ -13,6 +13,8 @@ import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
 
+import 'http_client_web.dart' if (dart.library.io) 'http_client_io.dart';
+import 'response_cache.dart';
 import 'token_store.dart';
 
 class ApiException implements Exception {
@@ -47,12 +49,28 @@ class ApiResponse {
 class ApiClient {
   ApiClient({required String baseUrl, required this.tokens, http.Client? httpClient})
     : baseUrl = baseUrl.endsWith('/') ? baseUrl.substring(0, baseUrl.length - 1) : baseUrl,
-      _http = httpClient ?? http.Client();
+      _http = httpClient ?? defaultHttpClient(connectTimeout),
+      _cacheOnly = false;
+
+  /// Answers GET requests from [cache] only and sends nothing: the screens are built from the last answers while the
+  /// app opens (docs/mobile-performance.md). Anything else fails.
+  ApiClient.fromCache(ResponseCache this.cache)
+    : baseUrl = '',
+      tokens = MemoryTokenStore(),
+      _http = http.Client(),
+      _cacheOnly = true;
 
   final String baseUrl;
   final TokenStore tokens;
   final http.Client _http;
+  final bool _cacheOnly;
+
+  /// Keeps the answers of GET requests for the next opening; null keeps nothing.
+  ResponseCache? cache;
   static const timeout = Duration(seconds: 20);
+
+  /// How long a new connection may take before it is given up (and a reading request tried once more).
+  static const connectTimeout = Duration(seconds: 5);
 
   String? _accessToken;
   Future<bool>? _refreshing;
@@ -72,7 +90,22 @@ class ApiClient {
     await tokens.clear();
   }
 
-  Future<ApiResponse> get(String path, {Map<String, String>? query}) => _send('GET', path, query: query);
+  Future<ApiResponse> get(String path, {Map<String, String>? query}) async {
+    if (_cacheOnly) {
+      return cache!.get(path, query) ?? (throw ApiException(0, 'not_cached', 'Not kept on this phone.'));
+    }
+    ApiResponse res;
+    try {
+      res = await _send('GET', path, query: query);
+    } on ApiException catch (e) {
+      // a connection that got no answer (about 1 in 5 from the owner's hotspot to Azure, docs/mobile-performance.md):
+      // reading again is harmless, so once more; changes (POST, PUT, ...) are never repeated
+      if (e.code != 'network_error') rethrow;
+      res = await _send('GET', path, query: query);
+    }
+    cache?.put(path, query, res);
+    return res;
+  }
 
   Future<ApiResponse> post(String path, [Object? body]) => _send('POST', path, body: body);
 
@@ -138,19 +171,22 @@ class ApiClient {
   }
 
   /// GET an image (e.g. the live picture). Null when the server has none (404); other errors throw as usual.
-  Future<Uint8List?> getImage(String path) async {
+  Future<Uint8List?> getImage(String path) => getBytes(path, accept: 'image/jpeg', expect: 'image/');
+
+  /// GET binary content of the expected type; null on 404; other errors throw as usual.
+  Future<Uint8List?> getBytes(String path, {required String accept, required String expect}) async {
     if (_accessToken == null && !await refresh()) {
       _lost();
       throw ApiException(401, 'unauthorized', 'Please sign in again.');
     }
     Future<http.Response> call() =>
-        _http.get(_uri(path), headers: {..._headers(json: false), 'Accept': 'image/jpeg'}).timeout(timeout);
+        _http.get(_uri(path), headers: {..._headers(json: false), 'Accept': accept}).timeout(const Duration(minutes: 1));
     var res = await _guard(call);
     if (res.statusCode == 401 && await refresh()) {
       res = await _guard(call);
     }
     if (res.statusCode == 401) _lost();
-    if (res.statusCode == 200 && (res.headers['content-type'] ?? '').startsWith('image/')) return res.bodyBytes;
+    if (res.statusCode == 200 && (res.headers['content-type'] ?? '').startsWith(expect)) return res.bodyBytes;
     if (res.statusCode == 404) return null;
     _decode(res);
     throw ApiException(res.statusCode, 'bad_response', 'The server sent an unexpected reply (HTTP ${res.statusCode}).');
@@ -175,6 +211,7 @@ class ApiClient {
   }
 
   Future<http.Response> _guard(Future<http.Response> Function() call) async {
+    if (_cacheOnly) throw ApiException(0, 'not_cached', 'Not kept on this phone.'); // never the network
     try {
       return await call();
     } on TimeoutException {

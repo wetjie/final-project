@@ -31,7 +31,7 @@ void main() {
     expect(m.judge('100'), Flag.none);
     expect(m.judge('96'), Flag.none); // the edges count as inside
     expect(m.judge('–'), isNull); // no value: no judgement
-    expect(cadence(low: null, high: null, usual: 'Still learning').judge('112'), isNull);
+    expect(cadence(low: null, high: null, usual: 'Not known yet').judge('112'), isNull);
   });
 
   testWidgets('112 against 96 to 102 says above, never inside', (t) async {
@@ -49,9 +49,9 @@ void main() {
   });
 
   test('the trend card pill follows the average, not a fixed text', () {
-    expect(trendPill(cadence(), '112').$1, 'Higher than usual');
-    expect(trendPill(cadence(), '100').$1, 'Usual range');
-    expect(trendPill(cadence(low: null, high: null, usual: 'Still learning the usual range.'), '100').$1, 'Still learning');
+    expect(trendPill(cadence(), '112')!.$1, 'Higher than usual');
+    expect(trendPill(cadence(), '100')!.$1, 'Usual range');
+    expect(trendPill(cadence(low: null, high: null, usual: 'Not known yet: his usual range appears after more days of walks.'), '100')!.$1, 'Not known yet');
   });
 
   testWidgets('a value without a usual range never says it is inside one', (t) async {
@@ -92,13 +92,13 @@ void usualTextTests() {
 
   test('an estimate without a baseline entry never borrows another measure\'s days', () {
     final (text, low, _) = usualFrom(report([entry('cadence', mean: 99, sd: 3)]), 'walking_speed', 'm/s', 2);
-    expect(text, isNot(contains('of 7 days')));
-    expect(text, isNot(startsWith('Still')));
+    expect(text, isNot(contains('so far')));
+    expect(text, isNot(startsWith('Not known yet')));
     expect(low, isNull);
   });
 
   test('still building: its own days, never more days than needed', () {
-    expect(usualFrom(report([entry('cadence', days: 3)]), 'cadence', 'steps/min', 0).$1, contains('3 of 7 days'));
+    expect(usualFrom(report([entry('cadence', days: 3)]), 'cadence', 'steps/min', 0).$1, contains('after 7 days of walks (3 so far)'));
     expect(usualFrom(report([entry('cadence', days: 8)]), 'cadence', 'steps/min', 0).$1, isNot(contains('8 of 7')));
   });
 }

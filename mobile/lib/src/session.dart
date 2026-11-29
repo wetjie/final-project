@@ -182,6 +182,10 @@ class Session extends ChangeNotifier {
 
   void select(String elderlyId) {
     _selectedId = elderlyId;
+    final m = member;
+    if (m != null) {
+      api.client.tokens.writeKept('last_person_${m.id}', elderlyId).catchError((Object e) => debugPrint('last person not kept: $e'));
+    }
     revision++;
     notifyListeners();
   }

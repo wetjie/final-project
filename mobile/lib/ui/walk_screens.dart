@@ -4,6 +4,7 @@ import 'alert_screens.dart';
 import 'home_screen.dart';
 import 'sample_data.dart';
 import 'tokens.dart';
+import 'trend_chart.dart';
 import 'widgets.dart';
 
 /// A walk's pill: a walk without a result shows why (docs/app-issues.md U22); sample walks keep 'Too short'.
@@ -247,7 +248,7 @@ class MetricScreen extends StatelessWidget {
       MetricKind.leftRight when demo.live => ('1.00 = even', C.link, C.skyTint),
       MetricKind.leftRight => ('Close to even', C.greenInk, C.greenTint),
       MetricKind.stance when demo.live => ('Rough value', C.link, C.skyTint),
-      _ when demo.live && m.usual.startsWith('Still') => ('Still learning', C.greyInk, C.greyTint),
+      _ when demo.live && isLearning(m.usual) => (notKnownYet, C.greyInk, C.greyTint),
       _ => ('Usual range', C.greenInk, C.greenTint),
     };
     return SubPage(
@@ -295,7 +296,9 @@ class MetricScreen extends StatelessWidget {
             ],
           ),
         ),
-        if (!inline)
+        if (!inline && (m.series?.length ?? 0) >= 2)
+          _Recent(m)
+        else if (!inline)
           CardBox(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -427,38 +430,80 @@ class _Stance extends StatelessWidget {
   }
 }
 
+/// What the left/right timing means, in one sentence. The camera gives only the ratio, so no step times are shown
+/// (docs/app-issues.md U38: they used to be made up from a fixed 0.58 s).
 class _LeftRight extends StatelessWidget {
   const _LeftRight(this.ratio);
   final double ratio;
 
   @override
   Widget build(BuildContext context) {
-    Widget side(String name, String value, double fill) => Row(
-      children: [
-        SizedBox(width: 40, child: Text(name, style: body(12, color: C.muted))),
-        Expanded(
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(6),
-            child: LinearProgressIndicator(
-              value: fill,
-              minHeight: 12,
-              backgroundColor: const Color(0xFFE3ECEF),
-              color: const Color(0xFFA9E0D6),
-            ),
-          ),
-        ),
-        const SizedBox(width: 10),
-        Text(value, style: body(12, weight: FontWeight.w600)),
-      ],
+    final longer = ((ratio >= 1 ? ratio : 1 / ratio) - 1) * 100;
+    return Text(
+      longer < 1
+          ? 'His left and right steps take about the same time.'
+          : "One side's steps take ${longer.round()} % longer than the other's.",
+      style: body(14, weight: FontWeight.w600),
     );
-    const left = 0.58;
-    final right = left / ratio;
-    return Column(
-      children: [
-        side('Left', '${left.toStringAsFixed(2)} s', 0.8),
-        const SizedBox(height: 8),
-        side('Right', '${right.toStringAsFixed(2)} s', 0.8 * right / left),
-      ],
+  }
+}
+
+/// The connected app's last 7 or 30 days on the chart that follows a finger (docs/app-issues.md U28, U29).
+class _Recent extends StatefulWidget {
+  const _Recent(this.m);
+  final Metric m;
+
+  @override
+  State<_Recent> createState() => _RecentState();
+}
+
+class _RecentState extends State<_Recent> {
+  int _range = 0; // 0 = 7 days, 1 = 30 days
+
+  static int _digits(String s) {
+    final i = s.indexOf('.');
+    return i < 0 ? 0 : s.length - i - 1;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final m = widget.m;
+    Widget choice(int i, String text) => Tap(
+          onTap: () => setState(() => _range = i),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+            decoration: BoxDecoration(
+              color: i == _range ? C.violet : C.lilac,
+              borderRadius: BorderRadius.circular(999),
+            ),
+            child: Text(text,
+                style: body(12, weight: FontWeight.w600, color: i == _range ? Colors.white : C.violetLink)),
+          ),
+        );
+    return CardBox(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(_range == 0 ? 'Last 7 days' : 'Last 30 days', style: head(17, weight: FontWeight.w700)),
+              ),
+              choice(0, '7 days'),
+              const SizedBox(width: 6),
+              choice(1, '30 days'),
+            ],
+          ),
+          const SizedBox(height: 12),
+          TrendChart(
+            m.series![_range],
+            key: ValueKey(_range),
+            digits: _digits(m.average),
+            unit: m.longUnit,
+            height: 170,
+          ),
+        ],
+      ),
     );
   }
 }

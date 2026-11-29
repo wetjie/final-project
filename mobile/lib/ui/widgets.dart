@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import 'sample_data.dart' show demo;
 import 'tokens.dart';
 
 /// The lilac page with the two soft waves at the top.
@@ -723,4 +724,23 @@ void toast(BuildContext context, String text) {
   ScaffoldMessenger.of(context)
     ..hideCurrentSnackBar()
     ..showSnackBar(SnackBar(content: Text(text), behavior: SnackBarBehavior.floating));
+}
+
+/// The text size chosen in Settings, on top of the phone's own text size, so Largest is always larger than what the
+/// phone already shows (docs/app-issues.md U42).
+class TextSizeScope extends StatelessWidget {
+  const TextSizeScope({super.key, required this.child});
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: demo,
+      builder: (context, _) {
+        final media = MediaQuery.of(context);
+        final phone = media.textScaler.scale(100) / 100;
+        return MediaQuery(data: media.copyWith(textScaler: TextScaler.linear(phone * demo.textScale)), child: child);
+      },
+    );
+  }
 }

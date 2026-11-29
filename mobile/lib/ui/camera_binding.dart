@@ -314,10 +314,12 @@ class _BindCameraScreenState extends State<BindCameraScreen> {
         BindResult.wifiOther =>
           'The camera could not join "$ssid". It works only with 2.4 GHz home Wi-Fi with a password; try again closer to the router.',
         BindResult.networkNotFound => 'The camera cannot see "$ssid" any more. Move it closer to the router.',
-        BindResult.wrongKey => 'The server did not accept the camera. Add the camera again.',
+        BindResult.wrongKey => 'GaitSafe AI did not accept the camera. Add the camera again.',
         BindResult.serverUnreachable =>
-          'The camera joined "$ssid" but cannot reach the server at ${widget.api}. The computer running the server '
-              'must be on the same Wi-Fi as the camera (or use the online server).',
+          widget.api.startsWith('https://')
+              ? 'The camera joined "$ssid" but cannot reach GaitSafe AI. Check that this Wi-Fi has internet, then try again.'
+              // a local test setup (http://<computer>): the developer's hint stays
+              : 'The camera joined "$ssid" but cannot reach ${widget.api}. That computer must be on the same Wi-Fi.',
         BindResult.badSettings => 'The camera did not understand the settings. Try again.',
         _ => 'No answer from the camera. If its light turned green it is bound; otherwise try again.',
       };
@@ -333,7 +335,7 @@ class _BindCameraScreenState extends State<BindCameraScreen> {
           _Step.start || _Step.searching => _searchPage(),
           _Step.connecting => [_note('Connecting to the camera…')],
           _Step.wifi => _wifiPage(),
-          _Step.sending => [_note('The camera is trying the Wi-Fi and the server (up to 30 s)…')],
+          _Step.sending => [_note('The camera is connecting to the Wi-Fi (up to 30 s)…')],
           _Step.done => [
             _note('Bound. The camera restarts and shows as online in about 30 s.'),
             SoftButton('Done', onTap: () => Navigator.pop(context)),

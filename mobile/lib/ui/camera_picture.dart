@@ -23,12 +23,19 @@ class LivePicture {
 }
 
 class LivePictureScreen extends StatefulWidget {
-  const LivePictureScreen({super.key, required this.title, required this.picture});
+  const LivePictureScreen({super.key, required this.title, required this.picture, this.cameraOnline = true});
   final String title;
   final LivePicture picture;
 
+  /// An offline camera is not asked at all: the page says so instead of waiting (docs/app-issues.md U43).
+  final bool cameraOnline;
+
   static const renewEvery = Duration(seconds: 5);
   static const fetchEvery = Duration(milliseconds: 80); // the next request starts once the last one is done
+
+  /// With no picture by then the page stops the spinner and says what to check (U27). The camera looks for the
+  /// request every 5 s, so a working camera has had several chances by then.
+  static const noPictureAfter = Duration(seconds: 20);
 
   @override
   State<LivePictureScreen> createState() => _LivePictureScreenState();
@@ -44,6 +51,12 @@ class _LivePictureScreenState extends State<LivePictureScreen> with WidgetsBindi
   double? _fps; // new frames per second actually shown, measured over 2 s
   int _newFrames = 0;
   Timer? _rate;
+  Timer? _lateTimer;
+  bool _late = false; // no picture after noPictureAfter
+
+  static const _noServer = 'Cannot connect to GaitSafe AI.';
+  static const _waiting = 'Waiting for the camera…';
+  static const _check = 'Check that it is plugged in and its Wi-Fi is on.';
 
   @override
   void initState() {
@@ -69,8 +82,14 @@ class _LivePictureScreenState extends State<LivePictureScreen> with WidgetsBindi
   }
 
   Future<void> _start() async {
+    if (!widget.cameraOnline) return;
     _on = true;
     _problem = null;
+    _late = false;
+    _lateTimer?.cancel();
+    _lateTimer = Timer(LivePictureScreen.noPictureAfter, () {
+      if (mounted && _jpeg == null) setState(() => _late = true);
+    });
     await _call(widget.picture.start);
     if (!_on) return;
     _renew = Timer.periodic(LivePictureScreen.renewEvery, (_) => _call(widget.picture.start));
@@ -89,6 +108,7 @@ class _LivePictureScreenState extends State<LivePictureScreen> with WidgetsBindi
     _renew?.cancel();
     _fetch?.cancel();
     _rate?.cancel();
+    _lateTimer?.cancel();
     widget.picture.stop().catchError((_) {}); // the server also stops it 15 s after the last call
   }
 
@@ -96,7 +116,7 @@ class _LivePictureScreenState extends State<LivePictureScreen> with WidgetsBindi
     try {
       await f();
     } catch (_) {
-      if (mounted) setState(() => _problem = 'Cannot reach the server.');
+      if (mounted) setState(() => _problem = _noServer);
     }
   }
 
@@ -118,13 +138,41 @@ class _LivePictureScreenState extends State<LivePictureScreen> with WidgetsBindi
       if (fresh) _newFrames++;
       setState(() {
         if (j != null) _jpeg = j;
-        _problem = j == null ? 'Waiting for the camera…' : null;
+        _problem = j == null ? _waiting : null;
       });
     } catch (_) {
-      if (mounted) setState(() => _problem = 'Cannot reach the server.');
+      if (mounted) setState(() => _problem = _noServer);
     } finally {
       _busy = false;
     }
+  }
+
+  /// What the black box says before the first picture.
+  Widget _noPicture() {
+    Widget say(String title, [String? more]) => Padding(
+          padding: const EdgeInsets.all(20),
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            Text(title, textAlign: TextAlign.center, style: body(15, weight: FontWeight.w700, color: Colors.white)),
+            if (more != null) ...[
+              const SizedBox(height: 6),
+              Text(more, textAlign: TextAlign.center, style: body(13, color: Colors.white70)),
+            ],
+          ]),
+        );
+    if (!widget.cameraOnline) {
+      return say('The camera is offline', '$_check When the camera shows Online again, open the picture again.');
+    }
+    if (_problem == _noServer) return say(_noServer, "Check the phone's internet connection.");
+    if (_late) return say('The camera has not sent a picture', _check);
+    return Column(mainAxisSize: MainAxisSize.min, children: [
+      const SizedBox(
+        width: 22,
+        height: 22,
+        child: CircularProgressIndicator(strokeWidth: 2.4, color: Colors.white),
+      ),
+      const SizedBox(height: 12),
+      Text('Turning on the picture…', style: body(14, color: Colors.white)),
+    ]);
   }
 
   @override
@@ -142,7 +190,7 @@ class _LivePictureScreenState extends State<LivePictureScreen> with WidgetsBindi
                 color: C.ink,
                 alignment: Alignment.center,
                 child: _jpeg == null
-                    ? Text(_problem ?? 'Waiting for the camera…', style: body(14, color: Colors.white))
+                    ? _noPicture()
                     : Stack(
                         fit: StackFit.expand,
                         children: [

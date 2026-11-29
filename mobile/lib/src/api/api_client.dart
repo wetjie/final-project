@@ -189,7 +189,7 @@ class ApiClient {
     if (res.statusCode == 200 && (res.headers['content-type'] ?? '').startsWith(expect)) return res.bodyBytes;
     if (res.statusCode == 404) return null;
     _decode(res);
-    throw ApiException(res.statusCode, 'bad_response', 'The server sent an unexpected reply (HTTP ${res.statusCode}).');
+    throw ApiException(res.statusCode, 'bad_response', 'Something went wrong (error ${res.statusCode}). Try again.');
   }
 
   Future<ApiResponse> _authorised(Future<http.Response> Function() call) async {
@@ -215,12 +215,12 @@ class ApiClient {
     try {
       return await call();
     } on TimeoutException {
-      throw ApiException(0, 'timeout', 'The server did not answer in time. Check the connection and try again.');
+      throw ApiException(0, 'timeout', 'GaitSafe AI did not answer in time. Check the internet and try again.');
     } on http.ClientException {
       throw ApiException(
         0,
         'network_error',
-        'Cannot reach the GaitSafe AI server. Check the connection and try again.',
+        'Cannot connect to GaitSafe AI. Check the internet and try again.',
       );
     }
   }
@@ -242,7 +242,7 @@ class ApiClient {
       throw ApiException(
         res.statusCode,
         'bad_response',
-        'The server sent an unexpected reply (HTTP ${res.statusCode}).',
+        'Something went wrong (error ${res.statusCode}). Try again.',
       );
     }
     final error = body['error'];

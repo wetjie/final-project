@@ -38,6 +38,8 @@ def create_app(overrides: dict | None = None) -> Flask:
 
     register_error_handlers(app)
     app.register_blueprint(api_v1)
+    from .cli import register_cli
+    register_cli(app)
     _enable_cors(app)
 
     from . import models  # noqa: F401  (register tables with SQLAlchemy / Alembic)

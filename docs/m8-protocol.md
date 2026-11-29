@@ -12,6 +12,7 @@ Every number below is a **design choice**, set by configuration, not a clinicall
 | `gait_pattern_flag_repeated` | Flags on at least `ALERT_REPEAT_DAYS` (2) different local days within `ALERT_REPEAT_WINDOW_DAYS` (7). Once per window. | The model card asks for a check-in if flags persist over several days. Repeated flags across days are less likely to come from one bad recording. |
 | `gait_change` | Today's pooled **cadence** is lower than the person's own baseline by more than 3 baseline SDs **and** by more than the engine's measurement error. At most one per person per local day. | Change from one's own baseline (UC6, and the research gap in FYP1 §2.4.6: trends over time rather than single classifications). |
 | `device_offline` | A camera that had been in contact stops (no heartbeat for `DEVICE_OFFLINE_AFTER_S`). Once per offline episode. | A person living alone is not monitored while the camera is down; the family should know. |
+| `device_online` | A camera that was reported offline (`device_offline` for that gap) is in contact again. Once per episode; a gap that raised no offline alert raises nothing (docs/app-issues.md U44, 30 Nov 2026). | The family knows monitoring has resumed and need not keep checking the camera |
 
 ### Personal baseline (`gait_change`)
 

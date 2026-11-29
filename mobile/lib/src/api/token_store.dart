@@ -5,6 +5,11 @@ abstract class TokenStore {
   Future<String?> readRefreshToken();
   Future<void> writeRefreshToken(String token);
   Future<void> clear();
+
+  /// Small choices kept on the phone across openings and sign-outs: the person a member looked at last (an id, used
+  /// only while that person is still on the member's account; docs/app-issues.md U46) and the text size (U42).
+  Future<String?> readKept(String key);
+  Future<void> writeKept(String key, String value);
 }
 
 /// Android Keystore / iOS Keychain / WebCrypto-encrypted storage on the web.
@@ -20,6 +25,12 @@ class SecureTokenStore implements TokenStore {
 
   @override
   Future<void> clear() => _storage.delete(key: _key);
+
+  @override
+  Future<String?> readKept(String key) => _storage.read(key: 'papa_go_kept_$key');
+
+  @override
+  Future<void> writeKept(String key, String value) => _storage.write(key: 'papa_go_kept_$key', value: value);
 }
 
 /// For tests.
@@ -34,4 +45,12 @@ class MemoryTokenStore implements TokenStore {
 
   @override
   Future<void> clear() async => token = null;
+
+  final kept = <String, String>{};
+
+  @override
+  Future<String?> readKept(String key) async => kept[key];
+
+  @override
+  Future<void> writeKept(String key, String value) async => kept[key] = value;
 }

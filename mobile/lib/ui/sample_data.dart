@@ -117,7 +117,15 @@ const _usualDay = [
   Walk('07:41', false, WalkTag.asUsual),
 ];
 
-const _front = 'Timed by the camera from the front. This method is still being tested.';
+/// The usual range is not known yet: too few days of walks (docs/app-issues.md U25: plain words, no "learning").
+/// The text sizes in Settings: Standard, Large, Largest (docs/app-issues.md U42).
+const textScales = [1.0, 1.15, 1.3];
+
+const notKnownYet = 'Not known yet';
+const notKnownYetText = 'Not known yet: his usual range appears after more days of walks.';
+bool isLearning(String usual) => usual.startsWith(notKnownYet);
+
+const _front = 'From the front camera. Front values are a guide: they are not yet checked against a lab measurement.';
 const _rough = '$_front Treat this as a rough value.';
 const _estimate = 'An estimate from his height and the camera. It is not an exact measurement.';
 
@@ -211,7 +219,7 @@ class Metric {
 
   /// Below, inside or above the usual range shown; null when there is no range or no value.
   Flag? judge(String value) {
-    final v = double.tryParse(value.replaceAll('≈', '').trim());
+    final v = double.tryParse(value.replaceAll('≈', '').replaceAll('about', '').trim());
     if (v == null || usualLow == null || usualHigh == null) return null;
     if (v < usualLow!) return Flag.low;
     if (v > usualHigh!) return Flag.high;
@@ -241,7 +249,7 @@ class Metric {
   final List<(List<double>, String)>? ranges;
   final List<TrendSeries>? series; // the connected app: week, month, year on real dates
 
-  String get prefix => approx ? '≈ ' : '';
+  String get prefix => approx ? 'about ' : '';
 
   /// The same metric with what the server returned; everything explaining it stays.
   Metric withLive({
@@ -275,7 +283,7 @@ class Metric {
         bandStart: bandStart,
         bandWidth: bandWidth,
         approx: approx,
-        note: usual.startsWith('Still') ? 'Still learning the usual range' : note,
+        note: isLearning(usual) ? 'His usual range is not known yet' : note,
         ranges: ranges ?? this.ranges,
         series: series ?? this.series,
       );
@@ -313,7 +321,8 @@ const sampleSway = Metric(
   longUnit: '',
   pickerUnit: 'torso lengths',
   kind: MetricKind.band,
-  meaning: 'How far his hips move from side to side on a walk.',
+  meaning: 'How far his upper body moves from side to side on a walk, in torso lengths. Sway alerts use a separate check '
+      'that compares each walk with his own earlier walks.', // two measures, each named (docs/app-issues.md U24)
   usual: '0.12 to 0.15.',
   how: _front,
   week: [30, 26, 32, 28, 30, 26, 28],
@@ -368,7 +377,7 @@ const sampleStanceRight = Metric(
   pickerUnit: '%',
   kind: MetricKind.stance,
   meaning: 'How much of each step his right foot stays on the floor.',
-  usual: 'Still learning the usual range.',
+  usual: notKnownYetText,
   how: 'From the camera, the time the right foot is still on the floor in each step. Front-view values are '
       'rough (about 6-10 points off in the lab check).',
   week: [30, 28, 26, 30, 32, 28, 28],
@@ -380,11 +389,11 @@ const sampleLeftRight = Metric(
   icon: Icons.compare_arrows_rounded,
   today: '1.02',
   walk: '1.03',
-  unit: 'ratio',
-  longUnit: 'ratio',
-  pickerUnit: 'ratio',
+  unit: '',
+  longUnit: '',
+  pickerUnit: '',
   kind: MetricKind.leftRight,
-  meaning: 'Compares the time of his left and right steps.',
+  meaning: 'Compares the time of his left and right steps: 1.00 means both sides take the same time.',
   usual: '1.00 to 1.04.',
   how: _rough,
   week: [30, 28, 26, 30, 32, 28, 28],
@@ -500,7 +509,7 @@ List<Metric> get trendMetrics => [
   stepWidth,
 ];
 
-enum AlertKind { check, look, camera }
+enum AlertKind { check, look, camera, cameraBack } // cameraBack: the camera is in contact again (U44)
 
 class AlertItem {
   const AlertItem(
@@ -715,13 +724,13 @@ class Demo extends ChangeNotifier {
     if (!live) return sample;
     final m =
         _liveMetrics[sample.name] ??
-        sample.withLive(today: '–', week: const [28, 28], average: '–', usual: 'Still learning the usual range.');
+        sample.withLive(today: '–', week: const [28, 28], average: '–', usual: notKnownYetText);
     return m.withLive(today: _liveDayValues[homeDay]?[sample.name] ?? '–', week: m.week, average: m.average, usual: m.usual);
   }
 
   final Set<String> read = {};
   final Set<String> checked = {};
-  double textScale = 1;
+  double textScale = 1; // one of [textScales]
 
   String userName = 'Your name';
   String email = 'name@example.com';

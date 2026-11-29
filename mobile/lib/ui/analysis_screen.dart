@@ -8,11 +8,13 @@ import 'walk_screens.dart';
 import 'widgets.dart';
 
 /// The trend card's pill: the average judged against the usual range shown (docs/app-issues.md U32).
-(String, Color, Color) trendPill(Metric m, String average) => switch (m.judge(average)) {
+/// Null when the period has no value: no pill over "No walks in this period yet" (docs/app-issues.md U23).
+(String, Color, Color)? trendPill(Metric m, String average) =>
+    double.tryParse(average.replaceAll('about', '').replaceAll('≈', '').trim()) == null ? null : switch (m.judge(average)) {
   Flag.low => ('Lower than usual', C.yellowInk, C.yellowTint),
   Flag.high => ('Higher than usual', C.yellowInk, C.yellowTint),
   Flag.none => ('Usual range', C.greenInk, C.greenTint),
-  null when m.usual.startsWith('Still') => ('Still learning', C.greyInk, C.greyTint),
+  null when isLearning(m.usual) => (notKnownYet, C.greyInk, C.greyTint),
   null when m.usual.startsWith('This is an estimate') => ('Estimate', C.link, C.skyTint),
   null => ('Usual range', C.greenInk, C.greenTint), // sample data: the design's range
 };
@@ -161,13 +163,10 @@ class _AnalysisScreenState extends State<AnalysisScreen> {
                   ),
                 ),
               ),
-              if (m.kind != MetricKind.notAccurate)
-                Builder(builder: (_) {
-                  final (label, ink, tint) = trendPill(m, average);
-                  return Pill(label, color: ink, bg: tint);
-                })
-              else
-                const Pill('Not accurate', color: Color(0xFF6B5A1E), bg: Color(0xFFF6EED6)),
+              if (m.kind == MetricKind.notAccurate)
+                const Pill('Not accurate', color: Color(0xFF6B5A1E), bg: Color(0xFFF6EED6))
+              else if (trendPill(m, average) case (final label, final ink, final tint))
+                Pill(label, color: ink, bg: tint),
             ],
           ),
           const SizedBox(height: 12),
@@ -187,7 +186,7 @@ class _AnalysisScreenState extends State<AnalysisScreen> {
               series,
               key: ValueKey('${m.name} $_range'),
               digits: _digits(m.average),
-              unit: m.longUnit == 'ratio' ? '' : m.longUnit,
+              unit: m.longUnit,
             ),
             if (m.today != '–')
               Align(

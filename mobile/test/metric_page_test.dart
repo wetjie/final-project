@@ -29,7 +29,7 @@ void main() {
       today: '104',
       week: const [28, 28],
       average: '104',
-      usual: 'Still learning the usual range: 2 of 7 days.',
+      usual: 'Not known yet: his usual range appears after 7 days of walks (2 so far).',
       series: [
         trendSeries([(today, 104.0)], today, 0),
         trendSeries([(today, 104.0)], today, 1),
@@ -38,7 +38,7 @@ void main() {
     );
     await show(t, MetricScreen(m, value: '104'), size: const Size(390, 2000));
     expect(find.text('Usual range'), findsNothing);
-    expect(find.text('Still learning'), findsOneWidget);
+    expect(find.text('Not known yet'), findsOneWidget);
     expect(find.text('Today'), findsOneWidget);
   });
 }

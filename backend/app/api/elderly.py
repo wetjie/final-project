@@ -6,7 +6,7 @@ from werkzeug.exceptions import Conflict, Forbidden, NotFound
 
 from .. import camera_control
 from ..extensions import db
-from ..models import Account, Device, ElderlyUser, iso
+from ..models import Account, Device, ElderlyUser, Notification, iso
 from ..responses import fail, ok
 from ..security import elderly_for_current_user, new_device_key, require_auth, sha256
 from ..validation import EMAIL_RE, Fields, json_body
@@ -63,15 +63,25 @@ def update_elderly(elderly_id):
 @api_v1.delete("/elderly/<elderly_id>")
 @require_auth
 def delete_elderly(elderly_id):
-    """Deletes the profile and ALL its recordings, analyses and devices."""
+    """Removes the person from the requesting member's family (owner's decision, docs/app-issues.md U47).
+
+    While other family members are linked, only the requester's link and their own alerts about this person go;
+    the others keep everything. The last linked member's removal deletes the profile and ALL its recordings,
+    analyses and devices."""
     elderly = elderly_for_current_user(elderly_id)
+    me = g.family_member
+    if any(m.id != me.id for m in elderly.family_members):
+        elderly.family_members.remove(me)
+        Notification.query.filter_by(family_member_id=me.id, elderly_id=elderly.id).delete()
+        db.session.commit()
+        return ok({"unlinked": elderly_id, "scope": "your_link"})
     from ..analysis import delete_video_file
     for s in elderly.sessions:
         if s.video is not None:
             delete_video_file(s.video)
     db.session.delete(elderly)
     db.session.commit()
-    return ok({"deleted": elderly_id})
+    return ok({"deleted": elderly_id, "scope": "everything"})
 
 
 @api_v1.post("/elderly/<elderly_id>/members")

@@ -39,6 +39,8 @@ class HomeScreen extends StatelessWidget {
               ),
             ],
           ),
+        // on a past day the card below is still about now: say so (docs/app-issues.md U34)
+        if (!demo.homeIsToday) Text('Right now', style: body(13, weight: FontWeight.w700, color: C.muted)),
         // the banner cross-fades and the page below eases to its new height
         AnimatedSize(
           duration: const Duration(milliseconds: 280),
@@ -526,7 +528,9 @@ class _TodayWalks extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final walks = demo.walksOn(demo.homeDay).reversed.toList(); // oldest first
-    return CardBox(
+    return Tap(
+      onTap: () => go(context, WalksScreen(date: demo.homeDay)), // the whole card, not only See all (U35)
+      child: CardBox(
       padding: const EdgeInsets.all(18),
       child: Column(
         children: [
@@ -539,136 +543,65 @@ class _TodayWalks extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 12),
-          if (demo.live) _DayLine(walks) else LayoutBuilder(
-            builder: (context, box) {
-              // walks close in time are nudged apart so each stays visible
-              var last = -100.0;
-              final dots = <Widget>[];
-              for (final w in walks) {
-                last = math.max(box.maxWidth * w.dayPosition, last + 20);
-                dots.add(
-                  Positioned(
-                    left: last - 8,
-                    top: 6,
-                    child: Semantics(
-                      label: '${w.time} walk',
-                      child: Container(
-                        width: 16,
-                        height: 16,
-                        decoration: BoxDecoration(
-                          color: switch (w.tag) {
-                            WalkTag.noResult => const Color(0xFFA3AEBD),
-                            WalkTag.bigSway => C.redDot,
-                            _ => w.towards ? C.teal : C.brand,
-                          },
-                          shape: BoxShape.circle,
-                          border: Border.all(color: Colors.white, width: 2),
-                        ),
-                      ),
-                    ),
-                  ),
-                );
-              }
-              return SizedBox(
-                height: 28,
-                child: Stack(
-                  clipBehavior: Clip.none,
-                  alignment: Alignment.centerLeft,
-                  children: [
-                    Container(
-                      height: 6,
-                      decoration: BoxDecoration(color: const Color(0xFFEEF2F7), borderRadius: BorderRadius.circular(3)),
-                    ),
-                    Container(
-                      width: box.maxWidth * 0.46,
-                      height: 6,
-                      decoration: BoxDecoration(color: C.blueChipLine, borderRadius: BorderRadius.circular(3)),
-                    ),
-                    ...dots,
-                  ],
-                ),
-              );
-            },
-          ),
-          const SizedBox(height: 6),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              for (final t in demo.live ? const ['12 am', '6 am', 'Noon', '6 pm', '12 am'] : const ['6 am', 'Noon', '6 pm', 'Midnight'])
-                Text(t, style: body(11, color: C.muted)),
-            ],
-          ),
+          DayParts(dayParts(walks)),
         ],
       ),
+    ),
     );
   }
 }
 
-/// The whole day. Walks within half an hour share one dot with their number, however many there are.
-class _DayLine extends StatelessWidget {
-  const _DayLine(this.walks);
-  final List<Walk> walks; // oldest first
+/// One part of the day on the Today's walks card (docs/app-issues.md U31: four parts with a count replace the
+/// crowded bar of numbered dots and clock labels).
+class DayPart {
+  const DayPart(this.name, this.walks);
+  final String name;
+  final List<Walk> walks;
+  bool get sway => walks.any((w) => w.tag == WalkTag.bigSway);
+  bool get noneAnalysed => walks.isNotEmpty && walks.every((w) => w.tag == WalkTag.noResult);
+}
+
+/// Night 0:00-5:59, morning 6:00-11:59, afternoon 12:00-17:59, evening 18:00-23:59.
+List<DayPart> dayParts(List<Walk> walks) => [
+      for (final (i, name) in const ['Night', 'Morning', 'Afternoon', 'Evening'].indexed)
+        DayPart(name, [for (final w in walks) if (w.minutes ~/ 360 == i) w]),
+    ];
+
+class DayParts extends StatelessWidget {
+  const DayParts(this.parts, {super.key});
+  final List<DayPart> parts;
 
   @override
   Widget build(BuildContext context) {
-    final groups = <List<Walk>>[];
-    for (final w in walks) {
-      if (groups.isNotEmpty && w.minutes - groups.last.last.minutes <= 30) {
-        groups.last.add(w);
-      } else {
-        groups.add([w]);
-      }
-    }
-    return LayoutBuilder(
-      builder: (context, box) {
-        const size = 24.0;
-        var last = -size;
-        final dots = <Widget>[];
-        for (final g in groups) {
-          final middle = (g.first.minutes + g.last.minutes) / 2 / 1440;
-          final left = math.max(last + size + 2, (box.maxWidth * middle - size / 2).clamp(0.0, box.maxWidth - size));
-          last = left.toDouble();
-          final color = g.any((w) => w.tag == WalkTag.bigSway)
-              ? C.redDot
-              : g.every((w) => w.tag == WalkTag.noResult)
-              ? const Color(0xFFA3AEBD)
-              : C.teal;
-          dots.add(
-            Positioned(
-              left: last,
-              top: 0,
-              child: Semantics(
-                label: '${g.length} walks around ${g.first.time}',
-                child: Container(
-                  width: size,
-                  height: size,
-                  alignment: Alignment.center,
-                  decoration: BoxDecoration(
-                    color: color,
-                    shape: BoxShape.circle,
-                    border: Border.all(color: Colors.white, width: 2),
-                  ),
-                  child: Text('${g.length}', style: body(10, weight: FontWeight.w700, color: Colors.white)),
+    return Row(
+      children: [
+        for (final (i, p) in parts.indexed) ...[
+          if (i > 0) const SizedBox(width: 6),
+          Expanded(
+            child: Semantics(
+              label: '${p.name}: ${p.walks.isEmpty ? 'no walks' : '${p.walks.length} walks'}'
+                  '${p.sway ? ', one with big sway' : ''}',
+              excludeSemantics: true,
+              child: Container(
+                padding: const EdgeInsets.symmetric(vertical: 10),
+                decoration: BoxDecoration(
+                  color: p.sway ? C.redTint : const Color(0xFFF4F6FA),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Column(
+                  children: [
+                    Text(
+                      p.walks.isEmpty ? '–' : '${p.walks.length}',
+                      style: head(20, color: p.sway ? C.redAction : (p.noneAnalysed || p.walks.isEmpty ? C.muted : C.ink)),
+                    ),
+                    Text(p.name, style: body(12, color: C.muted)),
+                  ],
                 ),
               ),
             ),
-          );
-        }
-        return SizedBox(
-          height: 28,
-          child: Stack(
-            clipBehavior: Clip.hardEdge,
-            alignment: Alignment.centerLeft,
-            children: [
-              Container(
-                height: 6,
-                decoration: BoxDecoration(color: const Color(0xFFEEF2F7), borderRadius: BorderRadius.circular(3)),
-              ),
-              ...dots,
-            ],
           ),
-        );
-      },
+        ],
+      ],
     );
   }
 }
@@ -717,7 +650,7 @@ class _Assessment extends StatelessWidget {
             const SizedBox(height: 6),
             Align(
               alignment: Alignment.centerLeft,
-              child: Text('Model, for information: ${demo.homeResult}', style: body(12, color: C.muted)),
+              child: Text('Walking pattern check: ${demo.homeResult}', style: body(12, color: C.muted)),
             ),
           ],
           const SizedBox(height: 12),

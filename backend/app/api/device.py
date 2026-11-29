@@ -37,7 +37,12 @@ JPEG_START, JPEG_END = bytes([0xFF, 0xD8]), bytes([0xFF, 0xD9])   # SOI / EOI ma
 
 
 def _touch():
-    g.device.last_seen_at = utcnow()
+    d = g.device
+    before = d.last_seen_at
+    d.last_seen_at = utcnow()
+    if before is not None:
+        from ..alerts import camera_back
+        camera_back(d, before)   # "back on", only after a "Camera off" alert for that gap (docs/app-issues.md U44)
 
 
 def _burst_dir(session_id: str) -> str:

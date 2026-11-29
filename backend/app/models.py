@@ -119,7 +119,8 @@ class Setting(db.Model):
 
 # which switch covers which alert type (U48); unknown types follow notification_enabled only
 ALERT_KINDS = {"sway_change": "alert_sway", "gait_change": "alert_walking", "gait_pattern_flag": "alert_walking",
-               "gait_pattern_flag_repeated": "alert_walking", "device_offline": "alert_camera"}
+               "gait_pattern_flag_repeated": "alert_walking", "device_offline": "alert_camera",
+               "device_online": "alert_camera"}
 
 
 class PushToken(db.Model):

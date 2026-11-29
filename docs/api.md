@@ -31,7 +31,7 @@ Passwords are stored as scrypt hashes, refresh tokens and device keys as SHA-256
 | GET / PUT | `/me/settings` | `notification_enabled`, `language` (`en` / `zh`, the language of the app and of this member's alerts and pushes), `alert_sway`, `alert_walking`, `alert_camera` (push that kind of alert or not; off = inbox only; app-issues U48); PUT takes any of them. GET and PUT also return the server's `camera_offline_after_s` and `recording_retention_hours` (read only; U41) |
 | POST | `/me/password` | `current_password`, `new_password` (sign-up rule): changes the password, ends every other signed-in session and returns new `tokens` for this one (U49) |
 | GET / POST | `/elderly` | Elderly users linked to me / create one |
-| GET / PATCH / DELETE | `/elderly/{id}` | Profile; DELETE removes **all** its recordings, results and devices |
+| GET / PATCH / DELETE | `/elderly/{id}` | Profile. DELETE while other family members are linked only unlinks you and your alerts about them (`{unlinked, scope: "your_link"}`); the last linked member's DELETE removes **all** its recordings, results and devices (`{deleted, scope: "everything"}`) |
 | POST | `/elderly/{id}/members` | Share with another registered family member (by email) |
 | GET / POST | `/elderly/{id}/devices` | Cameras; POST returns `device_key` **once** |
 | PATCH / DELETE | `/elderly/{id}/devices/{device_id}` | Rename a camera, set `camera_vfov_deg` or switch `detection_wanted` / remove it |

@@ -24,7 +24,7 @@ class FakePicture {
   );
 }
 
-Future<void> openPicture(WidgetTester t, FakePicture f) async {
+Future<void> openPicture(WidgetTester t, FakePicture f, {bool online = true}) async {
   t.view.physicalSize = const Size(390, 1200);
   t.view.devicePixelRatio = 1;
   addTearDown(t.view.reset);
@@ -33,7 +33,7 @@ Future<void> openPicture(WidgetTester t, FakePicture f) async {
       home: Builder(
         builder: (c) => TextButton(
           onPressed: () => Navigator.of(c).push(
-            MaterialPageRoute<void>(builder: (_) => LivePictureScreen(title: 'Hall', picture: f.port)),
+            MaterialPageRoute<void>(builder: (_) => LivePictureScreen(title: 'Hall', picture: f.port, cameraOnline: online)),
           ),
           child: const Text('open'),
         ),
@@ -41,17 +41,55 @@ Future<void> openPicture(WidgetTester t, FakePicture f) async {
     ),
   );
   await t.tap(find.text('open'));
-  await t.pumpAndSettle();
+  await t.pump();
+  await t.pump(const Duration(milliseconds: 400)); // the spinner never settles: pump past the page transition
 }
 
 void main() {
   setUp(() => webFonts = false);
 
+  // docs/app-issues.md U27: after opening, nothing showed that the camera was being asked
+  testWidgets('while it waits for the first picture a spinner says it is turning on', (t) async {
+    final f = FakePicture();
+    await openPicture(t, f);
+    expect(find.byType(CircularProgressIndicator), findsOneWidget);
+    expect(find.text('Turning on the picture…'), findsOneWidget);
+    await t.tap(find.text('Close'));
+    await t.pumpAndSettle();
+  });
+
+  testWidgets('with no picture after 20 s it says so and what to check', (t) async {
+    final f = FakePicture();
+    await openPicture(t, f);
+    await t.pump(LivePictureScreen.noPictureAfter + const Duration(seconds: 1));
+    expect(find.byType(CircularProgressIndicator), findsNothing);
+    expect(find.textContaining('has not sent a picture'), findsOneWidget);
+    f.next = pixel; // a late picture still shows
+    await t.pump(const Duration(seconds: 1));
+    await t.pump();
+    expect(find.bySemanticsLabel('Camera picture'), findsOneWidget);
+    await t.tap(find.text('Close'));
+    await t.pumpAndSettle();
+  });
+
+  // docs/app-issues.md U43: an offline camera left the page waiting forever
+  testWidgets('an offline camera is not asked; the page says it is offline and how to bring it back', (t) async {
+    final f = FakePicture();
+    await openPicture(t, f, online: false);
+    expect(f.starts, 0);
+    expect(find.text('The camera is offline'), findsOneWidget);
+    expect(find.textContaining('plugged in'), findsOneWidget);
+    expect(find.byType(CircularProgressIndicator), findsNothing);
+    await t.tap(find.text('Close'));
+    await t.pumpAndSettle();
+    expect(f.stops, 0);
+  });
+
   testWidgets('it waits for the camera, then shows its picture', (t) async {
     final f = FakePicture();
     await openPicture(t, f);
     expect(f.starts, 1);
-    expect(find.text('Waiting for the camera…'), findsOneWidget);
+    expect(find.text('Turning on the picture…'), findsOneWidget);
     f.next = pixel;
     await t.pump(const Duration(seconds: 1));
     await t.pump();

@@ -1,6 +1,8 @@
 /// The trend chart in the style the owner pointed to (a gold-price app, 23 Nov 2026): value scale on the left with
 /// light horizontal lines, the area under the line filled, the first and last date underneath, and a touch shows
-/// that point's value and date. Days without walks stay empty (the line breaks there; docs/app-issues.md U14).
+/// that point's value and date. Days without walks stay empty: the real line breaks there (docs/app-issues.md U14)
+/// and a light dashed line bridges the gap (U29). A finger dragged along the chart shows the nearest day's value;
+/// only the sideways distance counts, so the dot need not be hit (U29).
 library;
 
 import 'dart:math' as math;
@@ -73,8 +75,9 @@ class TrendChart extends StatelessWidget {
             excludeSemantics: true,
             child: LineChart(
               LineChartData(
-                minX: 0,
-                maxX: (v.length - 1).toDouble(),
+                // half a slot of room each side, so the first and last day are not cut at the edge (U29)
+                minX: -0.5,
+                maxX: v.length - 0.5,
                 minY: lo,
                 maxY: hi,
                 clipData: const FlClipData.all(),
@@ -83,7 +86,14 @@ class TrendChart extends StatelessWidget {
                   horizontalInterval: scale.step,
                   getDrawingHorizontalLine: (_) => const FlLine(color: Color(0xFFE6E3F2), strokeWidth: 1),
                 ),
-                borderData: FlBorderData(show: false),
+                // the top and bottom scale labels get a line too, so they do not float (docs/app-issues.md U20)
+                borderData: FlBorderData(
+                  show: true,
+                  border: const Border(
+                    top: BorderSide(color: Color(0xFFE6E3F2)),
+                    bottom: BorderSide(color: Color(0xFFE6E3F2)),
+                  ),
+                ),
                 titlesData: FlTitlesData(
                   topTitles: const AxisTitles(),
                   rightTitles: const AxisTitles(),
@@ -101,6 +111,20 @@ class TrendChart extends StatelessWidget {
                   ),
                 ),
                 lineTouchData: LineTouchData(
+                  touchSpotThreshold: double.infinity,
+                  distanceCalculator: (touch, spot) => (touch.dx - spot.dx).abs(),
+                  getTouchedSpotIndicator: (bar, indexes) => [
+                    for (final _ in indexes)
+                      bar.dashArray != null
+                          ? null
+                          : TouchedSpotIndicatorData(
+                              const FlLine(color: C.violet, strokeWidth: 1, dashArray: [3, 3]),
+                              FlDotData(
+                                getDotPainter: (_, _, _, _) => FlDotCirclePainter(
+                                    radius: 5, color: _line, strokeColor: Colors.white, strokeWidth: 2),
+                              ),
+                            ),
+                  ],
                   touchTooltipData: LineTouchTooltipData(
                     getTooltipColor: (_) => C.violet,
                     tooltipBorderRadius: BorderRadius.circular(8),
@@ -108,7 +132,7 @@ class TrendChart extends StatelessWidget {
                     fitInsideVertically: true,
                     getTooltipItems: (spots) => [
                       for (final s in spots)
-                        LineTooltipItem(
+                        if (s.bar.dashArray != null) null else LineTooltipItem(
                           '${_value(s.y)}\n',
                           const TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 14),
                           children: [
@@ -122,6 +146,26 @@ class TrendChart extends StatelessWidget {
                   ),
                 ),
                 lineBarsData: [
+                  // the gap bridge: only the days with walks, joined, dashed and light; no dots; the area lies under it
+                  LineChartBarData(
+                    spots: [
+                      for (var i = 0; i < v.length; i++)
+                        if (v[i] != null) FlSpot(i.toDouble(), v[i]!),
+                    ],
+                    color: _line.withValues(alpha: 0.45),
+                    barWidth: 1.5,
+                    dashArray: const [4, 4],
+                    dotData: const FlDotData(show: false),
+                    // the area lies under this continuous line, not under the broken one: no vertical bands (U20)
+                    belowBarData: BarAreaData(
+                      show: true,
+                      gradient: LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        colors: [_line.withValues(alpha: 0.30), _line.withValues(alpha: 0.03)],
+                      ),
+                    ),
+                  ),
                   LineChartBarData(
                     spots: [
                       for (var i = 0; i < v.length; i++) v[i] == null ? FlSpot.nullSpot : FlSpot(i.toDouble(), v[i]!),
@@ -133,14 +177,7 @@ class TrendChart extends StatelessWidget {
                       getDotPainter: (_, _, _, _) =>
                           FlDotCirclePainter(radius: 3, color: Colors.white, strokeColor: _line, strokeWidth: 2),
                     ),
-                    belowBarData: BarAreaData(
-                      show: true,
-                      gradient: LinearGradient(
-                        begin: Alignment.topCenter,
-                        end: Alignment.bottomCenter,
-                        colors: [_line.withValues(alpha: 0.35), _line.withValues(alpha: 0.03)],
-                      ),
-                    ),
+                    belowBarData: BarAreaData(show: false),
                   ),
                 ],
               ),

@@ -310,6 +310,18 @@ def check_devices() -> list[Notification]:
 
 # ---------------------------------------------------------------- notifications
 
+def camera_back(d: Device, last_contact) -> list[Notification]:
+    """device_online, once, when a camera that was reported offline (device_offline for the gap after
+    `last_contact`) is in contact again (docs/app-issues.md U44). A gap that raised no offline alert raises nothing.
+    The caller commits."""
+    if Notification.query.filter_by(dedup_key=f"device_offline:{d.id}:{last_contact.isoformat()}").first() is None:
+        return []
+    return _notify(d.elderly, "device_online", (
+        "device_online", dict(name=d.elderly.full_name, camera=d.name, time=_local_time(d.last_seen_at))),
+        {"device_id": d.id, "offline_since": last_contact.isoformat()},
+        f"device_online:{d.id}:{last_contact.isoformat()}", None, d.is_simulated)
+
+
 def _notify(elderly, alert_type, text, details, dedup_key, session, simulated) -> list[Notification]:
     """`text` is (kind, values) in app.alert_texts: each member gets the message in their own language."""
     from .alert_texts import SIMULATED, language, render

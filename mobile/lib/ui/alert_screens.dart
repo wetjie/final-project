@@ -13,6 +13,7 @@ import 'widgets.dart';
   AlertKind.check => (C.red, C.redTint, const Color(0xFF5A1410), Icons.person_rounded),
   AlertKind.look => (C.yellow, C.yellowTint, C.yellowDeep, Icons.priority_high_rounded),
   AlertKind.camera => (C.grey, C.greyTint, C.greyInk, Icons.videocam_off_outlined),
+  AlertKind.cameraBack => (C.teal, C.tealTint, C.greenInk, Icons.videocam_outlined),
 };
 
 class NotificationsScreen extends StatelessWidget {
@@ -138,6 +139,7 @@ class _AlertDetailScreenState extends State<AlertDetailScreen> {
       AlertKind.check => (C.redInk, C.redSoft),
       AlertKind.look => (C.yellowInk, C.yellowInk),
       AlertKind.camera => (C.greyInk, C.greySoft),
+      AlertKind.cameraBack => (C.greenInk, C.greenInk),
     };
     final when = a.group == 'Today' || a.group == 'Yesterday' ? '${a.group}, ${a.when}' : a.when;
     final done = demo.checked.contains(a.id);
@@ -175,8 +177,9 @@ class _AlertDetailScreenState extends State<AlertDetailScreen> {
                 AlertKind.check => 'Call or visit him and ask how he feels.',
                 AlertKind.look => 'Ask him how he is feeling today.',
                 AlertKind.camera => 'Check that the camera is plugged in and the Wi-Fi is on.',
+                AlertKind.cameraBack => 'Nothing to do: walks are watched again.',
               }), style: body(14)),
-              if (a.kind != AlertKind.camera) ...[
+              if (a.kind != AlertKind.camera && a.kind != AlertKind.cameraBack) ...[
                 const SizedBox(height: 10),
                 Container(
                   padding: const EdgeInsets.all(12),
@@ -220,6 +223,7 @@ class _AlertDetailScreenState extends State<AlertDetailScreen> {
           ),
           AlertKind.look => SoftButton('See the walks', onTap: () => go(context, const WalksScreen())),
           AlertKind.camera => SoftButton('Get the camera back', onTap: () => go(context, const CameraHelpScreen())),
+          AlertKind.cameraBack => SoftButton('Close', onTap: () => Navigator.pop(context)),
         },
       ],
     );
@@ -373,6 +377,11 @@ class _SwayCard extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text('Sideways sway', style: head(17, weight: FontWeight.w700)),
+          // the connected app leads with the sentence; the numbers below are the sway check's (U24)
+          if (a.swayNote != null) ...[
+            const SizedBox(height: 8),
+            Text(say(a.swayNote!), style: body(14, weight: FontWeight.w600)),
+          ],
           const SizedBox(height: 12),
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -381,23 +390,20 @@ class _SwayCard extends StatelessWidget {
               Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text('This walk', style: body(12, color: C.muted)),
-                  Text(a.sway, style: head(28, color: C.redInk)),
+                  Text(a.swayNote == null ? 'This walk' : 'Sway check, this walk', style: body(12, color: C.muted)),
+                  Text(a.sway, style: head(a.swayNote == null ? 28 : 18, color: C.redInk)),
                 ],
               ),
               Column(
                 crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
-                  Text(say('His usual'), style: body(12, color: C.muted)),
-                  Text(a.swayUsual, style: head(20, weight: FontWeight.w700)),
+                  Text(a.swayNote == null ? say('His usual') : 'His highest before', style: body(12, color: C.muted)),
+                  Text(a.swayNote == null ? a.swayUsual : a.swayUsual.replaceFirst('up to ', ''),
+                      style: head(a.swayNote == null ? 20 : 18, weight: FontWeight.w700)),
                 ],
               ),
             ],
           ),
-          if (a.swayNote != null) ...[
-            const SizedBox(height: 8),
-            Text(say(a.swayNote!), style: body(12, color: C.muted)),
-          ],
           const SizedBox(height: 12),
           if (a.swayNote == null) // the sample picture; the connected app shows the real numbers above
           LayoutBuilder(

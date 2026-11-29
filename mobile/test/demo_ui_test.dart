@@ -161,7 +161,7 @@ void main() {
   testWidgets('estimates carry the approx sign and are never plain', (t) async {
     await show(t, const HomeScreen(), size: const Size(390, 2000));
     for (final m in [speed, strideLength, stepWidth]) {
-      expect(find.textContaining('≈ ${m.today}', findRichText: true), findsOneWidget);
+      expect(find.textContaining('about ${m.today}', findRichText: true), findsOneWidget);
     }
   });
 

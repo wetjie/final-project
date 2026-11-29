@@ -3,6 +3,7 @@ import 'dart:async';
 import 'auth_screens.dart' show LoginScreen, relations, serverCall;
 import 'live.dart';
 import 'package:flutter/material.dart';
+import '../src/api/api_client.dart' show ApiException;
 
 import 'alert_screens.dart';
 import 'camera_binding.dart';
@@ -78,7 +79,9 @@ class ProfileScreen extends StatelessWidget {
       gap: 16,
       children: [
         Text('Profile', style: head(26, color: C.violet)),
-        CardBox(
+        Tap(
+          onTap: () => go(context, const EditProfileScreen()), // the whole card, not only Edit (U35)
+          child: CardBox(
           child: Row(
             children: [
               _Avatar(_initials(demo.userName)),
@@ -110,6 +113,7 @@ class ProfileScreen extends StatelessWidget {
             ],
           ),
         ),
+        ),
         Section(
           'Who you look after',
           child: CardBox(
@@ -126,9 +130,9 @@ class ProfileScreen extends StatelessWidget {
             ),
           ),
         ),
-        if (live != null && live!.others.isNotEmpty)
+        if (live != null)
           Section(
-            'Switch person',
+            live!.others.isEmpty ? 'More people' : 'Switch person',
             child: RowsCard(
               rows: [
                 for (final e in live!.others)
@@ -137,6 +141,13 @@ class ProfileScreen extends StatelessWidget {
                     title: e.fullName,
                     onTap: () => serverCall(context, () => live!.switchTo(e)),
                   ),
+                RowTile(
+                  leading: const IconBox(Icons.person_add_alt_rounded, bg: C.lilac, color: C.violetLink),
+                  title: 'Add a person',
+                  color: C.violetLink,
+                  chevron: false,
+                  onTap: () => go(context, const EditElderScreen(adding: true)),
+                ),
               ],
             ),
           ),
@@ -170,7 +181,7 @@ class ProfileScreen extends StatelessWidget {
                 ),
               RowTile(
                 leading: const IconBox(Icons.person_add_alt_rounded, bg: C.lilac, color: C.violetLink, round: true),
-                title: 'Invite by email',
+                title: 'Add a family member',
                 color: C.violetLink,
                 chevron: false,
                 onTap: () => go(context, const InviteScreen()),
@@ -306,22 +317,58 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
 }
 
 class EditElderScreen extends StatefulWidget {
-  const EditElderScreen({super.key});
+  /// [adding]: a new person to look after, with empty fields (docs/app-issues.md U47).
+  const EditElderScreen({super.key, this.adding = false});
+  final bool adding;
 
   @override
   State<EditElderScreen> createState() => _EditElderScreenState();
 }
 
 class _EditElderScreenState extends State<EditElderScreen> {
-  late String _name = demo.elderName;
-  late String _age = demo.elderAge;
-  late String _gender = demo.elderGender;
-  late String _height = demo.elderHeight;
+  late String _name = widget.adding ? '' : demo.elderName;
+  late String _age = widget.adding ? '' : demo.elderAge;
+  late String _gender = widget.adding ? '' : demo.elderGender;
+  late String _height = widget.adding ? '' : demo.elderHeight;
+
+  Future<void> _add() async {
+    final name = _name.trim();
+    if (name.isEmpty) return toast(context, 'Enter a name.');
+    final l = live;
+    if (l == null) return;
+    final ok = await serverCall(context, () => l.addPerson(
+          name: name,
+          age: int.tryParse(_age.trim()),
+          gender: _gender.isEmpty ? null : _gender.toLowerCase(),
+          heightCm: int.tryParse(_height.trim()),
+        ));
+    if (!ok || !mounted) return;
+    toast(context, 'Added $name');
+    Navigator.pop(context);
+  }
+
+  Future<void> _remove() async {
+    final name = demo.elderName.isEmpty ? 'this person' : demo.elderName;
+    if (!await confirm(
+      context,
+      'Remove $name?',
+      'If other family members also look after $name, only you are removed and they keep everything. '
+          'If you are the only one, $name and all walks, alerts and cameras are deleted. This cannot be undone.',
+      'Remove',
+    )) {
+      return;
+    }
+    final l = live;
+    if (l == null || !mounted) return;
+    if (!await serverCall(context, l.removePerson) || !mounted) return;
+    toast(context, 'Removed $name');
+    Navigator.pop(context);
+  }
 
   @override
   Widget build(BuildContext context) {
     return SubPage(
-      title: 'Who you look after',
+      title: widget.adding ? 'Add a person' : 'Who you look after',
       children: [
         Field(
           label: 'Name',
@@ -365,7 +412,7 @@ class _EditElderScreenState extends State<EditElderScreen> {
           onChanged: (v) => _height = v,
         ),
         Text('Height lets the app estimate walking speed and stride length.', style: body(12, color: C.violetSoft)),
-        SoftButton(
+        if (widget.adding) SoftButton('Add', onTap: _add) else SoftButton(
           'Save',
           onTap: () async {
             // shown only once the server saved it; a refused value goes back (docs/app-issues.md U39)
@@ -390,6 +437,18 @@ class _EditElderScreenState extends State<EditElderScreen> {
             Navigator.pop(context);
           },
         ),
+        if (!widget.adding && live?.session.selected != null)
+          RowsCard(
+            rows: [
+              RowTile(
+                leading: const IconBox(Icons.person_remove_outlined, bg: C.redTint, color: C.redAction),
+                title: 'Remove from my family',
+                color: C.redAction,
+                chevron: false,
+                onTap: _remove,
+              ),
+            ],
+          ),
       ],
     );
   }
@@ -482,19 +541,20 @@ class _CameraScreenState extends State<CameraScreen> {
                 leading: const IconBox(Icons.directions_walk_rounded, bg: C.tealTint, color: C.teal),
                 title: 'Watch for walks',
                 subtitle: _detectionNote,
+                onTap: () => _setDetection(!camera.detectionWanted), // the whole row, not only the switch (U35)
                 trailing: Toggle(label: 'Watch for walks', value: camera.detectionWanted, onChanged: _setDetection),
               ),
               RowTile(
                 leading: const IconBox(Icons.bluetooth_rounded, bg: C.lilac, color: C.violetLink),
                 title: 'Bind again',
-                subtitle: 'New Wi-Fi or server',
+                subtitle: 'Move it to a new Wi-Fi',
                 onTap: _bindAgain,
               ),
               RowTile(
                 leading: const IconBox(Icons.videocam_outlined, bg: C.skyTint, color: C.link),
                 title: 'Live picture',
                 subtitle: 'To aim the camera',
-                onTap: () => go(context, LivePictureScreen(title: camera.name, picture: live!.picture(camera))),
+                onTap: () => go(context, LivePictureScreen(title: camera.name, picture: live!.picture(camera), cameraOnline: camera.online)),
               ),
             ],
           ),
@@ -625,15 +685,19 @@ class InviteScreen extends StatefulWidget {
 }
 
 class _InviteScreenState extends State<InviteScreen> {
-  String _name = '';
   String _email = '';
+  String? _problem; // stays on the page, unlike a toast (docs/app-issues.md U40)
 
   @override
   Widget build(BuildContext context) {
     return SubPage(
-      title: 'Invite by email',
+      title: 'Add a family member',
       children: [
-        Field(label: 'Name', icon: Icons.person_outline_rounded, hint: 'Their name', onChanged: (v) => _name = v),
+        Text(
+          'They need the GaitSafe AI app and their own account first. Enter the email they signed up with; '
+          'they will then see the walks and get the alerts too.',
+          style: body(13, color: C.violetSoft),
+        ),
         Field(
           label: 'Email',
           icon: Icons.mail_outline_rounded,
@@ -641,25 +705,40 @@ class _InviteScreenState extends State<InviteScreen> {
           keyboard: TextInputType.emailAddress,
           onChanged: (v) => _email = v,
         ),
+        if (_problem != null) Text(_problem!, style: body(13, weight: FontWeight.w600, color: C.redAction)),
         SoftButton(
           'Add to family',
           onTap: () async {
-            if (!_email.contains('@')) return toast(context, 'Enter an email address.');
-            final name = _name.trim().isEmpty ? _email.split('@').first : _name.trim();
+            final email = _email.trim();
+            if (!email.contains('@')) return setState(() => _problem = 'Enter an email address.');
             final l = live;
             if (l != null) {
-              if (!await serverCall(context, () => l.share(_email.trim()))) return;
+              try {
+                await l.share(email);
+              } on ApiException catch (e) {
+                if (mounted) setState(() => _problem = addMemberProblem(e, email));
+                return;
+              }
             } else {
-              demo.update(() => demo.family = [...demo.family, FamilyMember(name, _email.trim(), invited: true)]);
+              demo.update(() => demo.family = [...demo.family, FamilyMember(email.split('@').first, email, invited: true)]);
             }
-            if (context.mounted) Navigator.pop(context);
+            if (!context.mounted) return;
+            toast(context, 'Added to your family');
+            Navigator.pop(context);
           },
         ),
-        if (!demo.live) Text('No email is sent in this sample.', style: body(12, color: C.muted)),
+        if (!demo.live) Text('No one is added in this sample.', style: body(12, color: C.muted)),
       ],
     );
   }
 }
+
+/// The sentence for a refused Add a family member (U40).
+String addMemberProblem(ApiException e, String email) => switch (e.status) {
+      404 => '$email has no GaitSafe AI account yet. Ask them to install the app and sign up, then add them here.',
+      409 => 'They are already in your family.',
+      _ => e.describe(),
+    };
 
 class SettingsScreen extends StatelessWidget {
   const SettingsScreen({super.key});
@@ -814,6 +893,7 @@ class SettingsScreen extends StatelessWidget {
           trailing: e.key == demo.textScale ? const Icon(Icons.check_rounded, color: C.violetLink) : null,
           onTap: () {
             demo.update(() => demo.textScale = e.key);
+            live?.keepTextScale(); // kept for the next opening (U42)
             Navigator.pop(context);
           },
         ),
@@ -890,7 +970,7 @@ class _PrivacyScreen extends StatelessWidget {
     return InfoScreen(
       title: 'How your data is used',
       lines: [
-        'Each walk is recorded by the camera and analysed on our server.',
+        'Each walk is recorded by the camera and analysed online by GaitSafe AI.',
         'Walk recordings: ${demo.retentionText.toLowerCase()}.',
         'Only family on this account can see the results.',
       ],
@@ -908,7 +988,7 @@ class AboutScreen extends StatelessWidget {
       lines: [
         say('The app looks for changes in how he walks and tells you when it is worth checking on him.'),
         'It is not a diagnosis. It cannot detect, predict or rule out a stroke or a fall.',
-        'Numbers marked ≈ are estimates. Measuring from the front is still being tested.',
+        'Numbers that start with "about" are estimates. Values from the front camera are a guide, not an exact measurement.',
       ],
     );
   }

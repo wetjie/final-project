@@ -21,10 +21,10 @@ void main() {
     expect(find.text('24 Oct 2026'), findsOneWidget);
     expect(find.text('Today'), findsOneWidget);
     final chart = t.widget<LineChart>(find.byType(LineChart));
-    final spots = chart.data.lineBarsData.single.spots;
+    final spots = chart.data.lineBarsData.last.spots; // the real line; the first is the dashed gap bridge
     expect(spots.length, 30);
     expect(spots.where((p) => p.isNull()).length, 27); // days without walks stay empty
-    expect(chart.data.lineBarsData.single.belowBarData.show, isTrue);
+    expect(chart.data.lineBarsData.first.belowBarData.show, isTrue); // the area lies under the gap bridge (U20)
   });
 
   testWidgets('a period without walks says so', (t) async {

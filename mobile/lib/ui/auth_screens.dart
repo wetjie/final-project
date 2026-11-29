@@ -105,7 +105,30 @@ class LoginScreen extends StatelessWidget {
                   if (context.mounted) _enter(context);
                 },
               ),
-              const SizedBox(height: 26),
+              const SizedBox(height: 10),
+              Center(
+                child: TextButton(
+                  // no reset by email in this version (docs/app-issues.md U45): say so and whom to ask
+                  onPressed: () => showDialog<void>(
+                    context: context,
+                    builder: (context) => AlertDialog(
+                      backgroundColor: Colors.white,
+                      surfaceTintColor: Colors.transparent,
+                      title: Text('Forgot password?', style: head(18)),
+                      content: Text(
+                        'Resetting a password by email is not available yet. Ask the GaitSafe AI team to reset it '
+                        'for you. If you are still signed in on another phone, you can change it in Settings.',
+                        style: body(14, color: C.inkSoft),
+                      ),
+                      actions: [
+                        TextButton(onPressed: () => Navigator.pop(context), child: Text('OK', style: body(14, weight: FontWeight.w700, color: C.violet))),
+                      ],
+                    ),
+                  ),
+                  child: Text('Forgot password?', style: body(14, weight: FontWeight.w600, color: C.violetLink)),
+                ),
+              ),
+              const SizedBox(height: 16),
               _SwitchLine('New here? ', 'Create an account', () => go(context, const RegisterScreen())),
             ],
           ),

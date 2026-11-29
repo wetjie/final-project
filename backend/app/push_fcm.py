@@ -30,12 +30,14 @@ TITLES = {
         "sway_change": "Unusual side-to-side movement",
         "gait_pattern_flag": "Walking pattern flagged",
         "device_offline": "Camera offline",
+        "device_online": "Camera back on",
     },
     "zh": {
         "gait_change": "步行有变化",
         "sway_change": "左右摇晃比平时多",
         "gait_pattern_flag": "步态被标记，请留意",
         "device_offline": "摄像头离线",
+        "device_online": "摄像头已恢复",
     },
 }
 # The phone shows a short, self-contained text; the full message (with its context and advice) is in the app.
@@ -48,12 +50,14 @@ BODIES = {
         "sway_change": "{name} moved from side to side more than usual on a walk. {nd}{open}",
         "gait_pattern_flag": "{name}'s walks today were flagged for a closer look. {nd}{open}",
         "device_offline": "A camera stopped sending. Walks are not being monitored until it reconnects.",
+        "device_online": "A camera is back in contact. Walks are being monitored again.",
     },
     "zh": {
         "gait_change": "{name}的步行和平时的范围不一样。{nd}{open}",
         "sway_change": "{name}在一次行走中左右摇晃比平时多。{nd}{open}",
         "gait_pattern_flag": "{name}今天的行走被标记，需要多留意。{nd}{open}",
         "device_offline": "有一个摄像头停止发送。重新连接之前，行走不会被监测。",
+        "device_online": "有一个摄像头已恢复联系，行走监测已恢复。",
     },
 }
 DEFAULT_BODY = {"en": "New alert for {name}.{open}", "zh": "{name}有新的提醒。{open}"}

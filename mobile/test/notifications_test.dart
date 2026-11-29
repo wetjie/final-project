@@ -67,7 +67,7 @@ void main() {
     await show(t, const AlertDetailScreen(a), size: const Size(390, 2400));
     expect(find.textContaining('call 999'), findsWidgets);
     expect(find.text('18.73'), findsOneWidget);
-    expect(find.text('up to 18.71'), findsOneWidget);
+    expect(find.text('18.71'), findsOneWidget); // under "His highest before" (U24)
     expect(find.text('0.12 to 0.15'), findsNothing);
   });
 }

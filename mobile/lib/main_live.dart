@@ -44,6 +44,7 @@ Future<void> main() async {
   live = LiveData(session);
   pullToRefresh = live!.refresh;
   AppLifecycleListener(onResume: live!.resumed); // lives as long as the app
+  await live!.restoreTextScale(); // before the first frame, so the text does not jump (U42)
   runApp(const GaitSafeApp());
 }
 
@@ -64,14 +65,7 @@ class GaitSafeApp extends StatelessWidget {
           builders: {for (final p in TargetPlatform.values) p: const CupertinoPageTransitionsBuilder()},
         ),
       ),
-      builder: (context, child) => ListenableBuilder(
-        listenable: demo,
-        child: child,
-        builder: (context, child) => MediaQuery(
-          data: MediaQuery.of(context).copyWith(textScaler: TextScaler.linear(demo.textScale)),
-          child: child!,
-        ),
-      ),
+      builder: (context, child) => TextSizeScope(child: child!),
       home: const _Start(),
     );
   }

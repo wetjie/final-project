@@ -71,6 +71,15 @@ Walk walkFrom(api.RecordingSummary r, {bool sway = false}) {
 
 /// A day's colour: its alerts first; otherwise "No alert" only when at least one walk was analysed, else too few
 /// (docs/app-issues.md U33: a day of failed uploads said "No alert").
+/// The app's title and kind for a server alert type (docs/app-issues.md U44: device_online is calm news).
+(String, AlertKind) alertTitleKind(String type) => switch (type) {
+      'sway_change' => ('Check on him', AlertKind.check),
+      'gait_change' => ('Walking changed', AlertKind.look),
+      'device_offline' => ('Camera off', AlertKind.camera),
+      'device_online' => ('Camera back on', AlertKind.cameraBack),
+      _ => ('Please take a look', AlertKind.look),
+    };
+
 Day dayKind(String key, Map<String, Day> alertKinds, Map<String, List<Walk>> walksByDay) =>
     alertKinds[key] ?? ((walksByDay[key] ?? const []).any((w) => w.analysed) ? Day.clear : Day.tooFew);
 
@@ -125,9 +134,9 @@ String _fmt(double? v, int digits) => v == null ? dash : v.toStringAsFixed(digit
     return ('About $lo to $hi $unit.', double.tryParse(lo), double.tryParse(hi));
   }
   if (mine.baselineDays < mine.neededDays) {
-    return ('Still learning the usual range: ${mine.baselineDays} of ${mine.neededDays} days.', null, null);
+    return ('$notKnownYet: his usual range appears after ${mine.neededDays} days of walks (${mine.baselineDays} so far).', null, null);
   }
-  return ('Still learning the usual range: more full days of walking are needed.', null, null);
+  return (notKnownYetText, null, null);
 }
 
 class _Source {
@@ -258,7 +267,7 @@ class LiveData {
     final generation = ++_generation;
     final member = session.member;
     final d = demo;
-    if (!_picked && session.elderly.length > 1) await _openLatestPerson();
+    if (!_picked && session.elderly.length > 1) await _openLastPerson();
     _picked = true;
     final person = session.selected;
     if (member != null) {
@@ -428,7 +437,7 @@ class LiveData {
       today: dash,
       week: const [28, 28],
       average: dash,
-      usual: 'Still learning the usual range.',
+      usual: notKnownYetText,
     ),
   };
 
@@ -437,6 +446,16 @@ class LiveData {
   };
 
   /// With several people on the account, open the one with the newest recording.
+  /// The person this member looked at last, if still on the account; else the one with the newest walk (U46).
+  Future<void> _openLastPerson() async {
+    final member = session.member;
+    final last = member == null
+        ? null
+        : await session.api.client.tokens.readKept('last_person_${member.id}').catchError((Object _) => null);
+    if (last != null && session.elderly.any((e) => e.id == last)) return session.select(last);
+    await _openLatestPerson();
+  }
+
   Future<void> _openLatestPerson() async {
     DateTime? best;
     for (final e in session.elderly) {
@@ -497,12 +516,7 @@ class LiveData {
   Walk _walk(api.RecordingSummary r) => walkFrom(r, sway: _swaySessions.contains(r.id));
 
   AlertItem _alert(api.AlertItem a, DateTime now) {
-    final (title, kind) = switch (a.alertType) {
-      'sway_change' => ('Check on him', AlertKind.check),
-      'gait_change' => ('Walking changed', AlertKind.look),
-      'device_offline' => ('Camera off', AlertKind.camera),
-      _ => ('Please take a look', AlertKind.look),
-    };
+    final (title, kind) = alertTitleKind(a.alertType);
     final day = DateTime(a.createdAt.year, a.createdAt.month, a.createdAt.day);
     final age = DateTime(now.year, now.month, now.day).difference(day).inDays;
     final score = a.swayScore, limit = a.swayLimit;
@@ -518,8 +532,9 @@ class LiveData {
       swayUsual: limit == null ? dash : 'up to ${limit.toStringAsFixed(2)}',
       swayNote: score == null
           ? null
-          : 'Experimental sway score${a.swayAtS == null ? '' : ' at ${a.swayAtS!.toStringAsFixed(0)} s into the walk'}, '
-              'against ${a.swayWalks ?? 'his'} earlier walks. Not a diagnosis.',
+          : 'He swayed more on this walk${a.swayAtS == null ? '' : ' (${a.swayAtS!.toStringAsFixed(0)} s in)'} than on any of '
+              '${a.swayWalks == null ? 'his earlier' : 'his last ${a.swayWalks}'} walks. The sway check is new and can be wrong. '
+              'This is not a diagnosis.',
       summary: alertSummary(a),
       sessionId: a.sessionId,
     );
@@ -624,6 +639,40 @@ class LiveData {
       heightCm: int.tryParse(demo.elderHeight),
     );
     await session.reloadElderly();
+  }
+
+  /// The text size the family member picked, kept on the phone (docs/app-issues.md U42).
+  Future<void> keepTextScale() => session.api.client.tokens.writeKept('text_scale', '${demo.textScale}');
+
+  Future<void> restoreTextScale() async {
+    final kept = double.tryParse(await session.api.client.tokens.readKept('text_scale').catchError((Object _) => null) ?? '');
+    if (kept != null && textScales.contains(kept)) demo.update(() => demo.textScale = kept);
+  }
+
+  /// Another person to look after, shown at once (docs/app-issues.md U47).
+  Future<void> addPerson({required String name, int? age, String? gender, int? heightCm}) async {
+    final e = await session.api.createElderly(fullName: name, age: age, gender: gender, heightCm: heightCm);
+    await session.reloadElderly();
+    await switchTo(e);
+  }
+
+  /// Removes the shown person from this family member's list. The server unlinks only this member while others
+  /// look after them, and deletes everything when this member was the last (U47).
+  Future<void> removePerson() async {
+    final person = session.selected;
+    if (person == null) return;
+    await session.api.deleteElderly(person.id);
+    await session.reloadElderly();
+    if (session.selected == null) {
+      demo
+        ..elderName = ''
+        ..elderAge = ''
+        ..elderGender = ''
+        ..elderHeight = '';
+    }
+    _opened = false;
+    await load();
+    _opened = true;
   }
 
   /// Returns the device key, which the server shows only once.

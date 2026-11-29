@@ -88,7 +88,7 @@ def spec() -> dict:
                      "post": _op("Create an elderly profile (linked to me)", ok_status="201", body=_ref("Elderly"),
                                  errors=("401", "422"))},
         "/elderly/{elderly_id}": {"get": _op("Elderly profile"), "patch": _op("Update", body=_ref("Elderly")),
-                                  "delete": _op("Delete profile and ALL its recordings and devices")},
+                                  "delete": _op("Remove the person: only unlinks you while other family members are linked; the last member's delete removes ALL its recordings and devices")},
         "/elderly/{elderly_id}/members": {"post": _op("Share with another registered family member", ok_status="201",
                                                       body={"type": "object", "required": ["email"],
                                                             "properties": {"email": s}},

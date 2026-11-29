@@ -64,6 +64,10 @@ TEXTS = {
                "until it reconnects."),
         "zh": "{name}的摄像头「{camera}」自 {time} 起没有联系。重新连接之前，行走不会被监测。",
     },
+    "device_online": {
+        "en": "The camera '{camera}' for {name} is back in contact since {time}. Walks are being monitored again.",
+        "zh": "{name}的摄像头「{camera}」已于 {time} 恢复联系，行走监测已恢复。",
+    },
 }
 
 

@@ -24,7 +24,8 @@ def create_app(overrides: dict | None = None) -> Flask:
     if (overrides or {}).get("APP_ENV") != "test":
         load_dotenv(Path(__file__).resolve().parent.parent / ".env", override=False)
 
-    app = Flask(__name__, instance_relative_config=True)
+    # INSTANCE_DIR: a writable folder where the code folder is read-only (the Azure Function: docs/azure-functions.md)
+    app = Flask(__name__, instance_relative_config=True, instance_path=os.environ.get("INSTANCE_DIR") or None)
     app.config.update(load_config(app.instance_path, overrides))
 
     os.makedirs(app.instance_path, exist_ok=True)

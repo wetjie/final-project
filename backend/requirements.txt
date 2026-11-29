@@ -17,3 +17,7 @@ scikit-learn==1.5.2
 joblib>=1.4,<2
 # Push notifications (PUSH_PROVIDER=fcm): service-account sign-in for Firebase Cloud Messaging (Apache-2.0)
 google-auth>=2.29,<3
+# Azure Database for MySQL (DATABASE_URL=mysql+pymysql://...): pure-Python driver (MIT); as on feat/azure-deploy
+PyMySQL>=1.1,<2
+# ANALYSIS_MODE=queue: walks go to the Azure Function over an Azure Storage queue (MIT; docs/azure-functions.md)
+azure-storage-queue>=12.18,<13

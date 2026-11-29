@@ -102,8 +102,12 @@ def load_config(instance_path: str | os.PathLike, overrides: dict | None = None)
         "DEVICE_OFFLINE_AFTER_S": _int("DEVICE_OFFLINE_AFTER_S", 180, minimum=10),
         # A device session that has not been finished after this long is marked failed (upload_incomplete).
         "DEVICE_SESSION_TIMEOUT_MIN": _int("DEVICE_SESSION_TIMEOUT_MIN", 10, minimum=1),
-        # thread = background worker (uploads return 202); sync = analyse inside the request
+        # thread = background worker (uploads return 202); sync = analyse inside the request; queue = put the walk on
+        # an Azure Storage queue for the Azure Function, which also runs the sweep (docs/azure-functions.md)
         "ANALYSIS_MODE": os.environ.get("ANALYSIS_MODE", "thread").strip().lower(),
+        # queue mode: the storage account's connection string (a secret: app setting only) and the queue's name
+        "ANALYSIS_QUEUE_CONNECTION": os.environ.get("ANALYSIS_QUEUE_CONNECTION", "").strip(),
+        "ANALYSIS_QUEUE_NAME": os.environ.get("ANALYSIS_QUEUE_NAME", "").strip() or "walk-analysis",
         # Alerts (Milestone 8, docs/m8-protocol.md): design choices, not clinically validated thresholds.
         "LOCAL_TIMEZONE": os.environ.get("LOCAL_TIMEZONE", "").strip() or "Asia/Kuala_Lumpur",
         "ALERT_REPEAT_DAYS": _int("ALERT_REPEAT_DAYS", 2, minimum=2),
@@ -139,8 +143,10 @@ def load_config(instance_path: str | os.PathLike, overrides: dict | None = None)
         "JSON_SORT_KEYS": False,
     }
     config.update(overrides)
-    if config["ANALYSIS_MODE"] not in ("thread", "sync"):
-        raise ConfigError(f"ANALYSIS_MODE must be 'thread' or 'sync', got {config['ANALYSIS_MODE']!r}")
+    if config["ANALYSIS_MODE"] not in ("thread", "sync", "queue"):
+        raise ConfigError(f"ANALYSIS_MODE must be 'thread', 'sync' or 'queue', got {config['ANALYSIS_MODE']!r}")
+    if config["ANALYSIS_MODE"] == "queue" and not config["ANALYSIS_QUEUE_CONNECTION"]:
+        raise ConfigError("ANALYSIS_MODE=queue needs ANALYSIS_QUEUE_CONNECTION: the storage account's connection string.")
     if config["PUSH_PROVIDER"] not in ("none", "log", "fcm"):
         raise ConfigError(f"PUSH_PROVIDER must be 'none', 'log' or 'fcm', got {config['PUSH_PROVIDER']!r}")
     if config["PUSH_PROVIDER"] == "fcm" and not os.path.isfile(config["FCM_SERVICE_ACCOUNT_FILE"]):

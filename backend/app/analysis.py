@@ -96,10 +96,68 @@ def default_analyzer(path: str, origin: str, subject=None):
 
 
 def submit(app: Flask, session_id: str) -> None:
-    if app.config["ANALYSIS_MODE"] == "sync":
+    mode = app.config["ANALYSIS_MODE"]
+    if mode == "sync":
         process(app, session_id)
+    elif mode == "queue":
+        enqueue(app, session_id)
     else:
         _queue.put(session_id)
+
+
+# ---------------------------------------------------------------- ANALYSIS_MODE=queue (docs/azure-functions.md)
+# The Azure Function (functions/function_app.py) takes each session id from the queue and calls process(); one at a
+# time on one instance, so a repeated message only finds the walk done. Its timer calls periodic().
+REQUEUE_AFTER_MIN = 10
+
+
+def _queue_client(app: Flask):
+    client = app.extensions.get("analysis_queue")
+    if client is None:
+        from azure.storage.queue import QueueClient, TextBase64EncodePolicy   # the Functions trigger reads base64
+        client = QueueClient.from_connection_string(app.config["ANALYSIS_QUEUE_CONNECTION"],
+                                                    app.config["ANALYSIS_QUEUE_NAME"],
+                                                    message_encode_policy=TextBase64EncodePolicy())
+        app.extensions["analysis_queue"] = client
+    return client
+
+
+def enqueue(app: Flask, session_id: str) -> None:
+    """Send a walk to the Function. A failed send leaves it queued; the timer sends it again (requeue_waiting)."""
+    try:
+        _queue_client(app).send_message(session_id)
+    except Exception:
+        log.exception("Could not queue %s for analysis; the timer will send it again", session_id)
+
+
+def requeue_waiting(app: Flask) -> list[str]:
+    """Walks still 'queued' REQUEUE_AFTER_MIN after their session was opened go to the queue again (a lost message,
+    or the Function was down). A walk sent twice is analysed once: process() skips a walk that is done."""
+    cutoff = utcnow() - timedelta(minutes=REQUEUE_AFTER_MIN)
+    with app.app_context():
+        ids = [s.id for s in MonitoringSession.query.filter(MonitoringSession.status == "queued",
+                                                             MonitoringSession.created_at < cutoff)]
+    for sid in ids:
+        enqueue(app, sid)
+    return ids
+
+
+def periodic(app: Flask, started_at=None) -> dict:
+    """The Function's timer: the alert sweep the web app runs in thread mode, then housekeeping. One part failing
+    does not stop the others."""
+    from .alerts import sweep
+    from .api.device import expire_stale_device_sessions
+    out = {}
+    for name, job in (("sweep", lambda: sweep(started_at)), ("expired_uploads", expire_stale_device_sessions),
+                      ("purged_videos", purge_expired_videos)):
+        try:
+            with app.app_context():
+                out[name] = job()
+        except Exception:
+            log.exception("Timer job %s failed", name)
+            out[name] = "failed"
+    out["requeued"] = len(requeue_waiting(app))
+    return out
 
 
 def requeue_unfinished(app: Flask) -> list[str]:

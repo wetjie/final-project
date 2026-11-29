@@ -43,7 +43,7 @@ pio run -e ota -t upload --upload-port <board IP>
 | Live view | `ENABLE_PREVIEW`: MJPEG at `http://<board-ip>:81/stream` for the gait viewer, about 9 fps on the owner's board. It ends when a recording starts. | `STREAM_MAX_MS` |
 | Motion | PIR must stay HIGH for 200 ms (debounce) | `PIR_CONFIRM_MS` |
 | Burst | JPEG frames captured into PSRAM as fast as the camera allows, each with its capture time. The PIR only starts it (0.9); the camera ends it: when the picture has not differed from the empty room (taken from still idle frames) for 3 s, when nothing at all has moved for 8 s, after 45 s, or when the 6 MB buffer is full. `/detect` shows `empty_room`, `room_diff` and `last_stop`. | `STILL_STOP_MS`, `PRESENCE_MIN_PERMILLE`, `NO_MOVEMENT_STOP_MS`, `RECORD_MAX_MS`, `BURST_BUFFER_BYTES` |
-| Upload | **After** capture, so the frame rate stays steady: open session → chunks of 20 frames (PGB1 format) → finish. Each request is retried up to 3 times (1 / 2 / 4 s). If an upload fails, the burst is dropped and the server marks the session `upload_incomplete`. | `CHUNK_FRAMES`, `HTTP_RETRIES` |
+| Upload | **After** capture, so the frame rate stays steady: open session → chunks of 20 frames (PGB1 format) → finish. Each request is retried up to 3 times (1 / 2 / 4 s). From 0.9.9 a failed upload is kept and resumed from the failed chunk for up to 8 min (no new recording meanwhile; section "Upload resume" below); after that the burst is dropped and the server marks the session `upload_incomplete`. | `CHUNK_FRAMES`, `HTTP_RETRIES`, `UPLOAD_RESUME_WAIT_MS`, `UPLOAD_RESUME_WINDOW_MS` |
 | Cooldown | No new burst for 20 s | `COOLDOWN_MS` |
 | Heartbeat | Every 60 s and after each burst: firmware version, uptime, Wi-Fi RSSI, free heap/PSRAM, chip temperature, last burst frames and **measured fps**. The server shows the device `offline` after 180 s without contact. | `HEARTBEAT_MS` |
 | Preview | Optional MJPEG preview at `http://<board-ip>/` for aiming the camera. Set `ENABLE_PREVIEW 1`. Bursts are skipped while someone is watching. | `ENABLE_PREVIEW` |
@@ -89,3 +89,110 @@ See `docs/camera-control.md`.
   and saves them in flash (NVS) only if they work, then restarts (green). A board never bound uses `secrets.h`.
 - Not checked yet on the board: Bluetooth range and reliability, free memory and the recording buffer size with the
   BLE library linked (boot log `[psram] recording buffer ... KB` against the earlier value).
+
+## Upload resume after a lost connection (0.9.9, written 29 Nov 2026 before the code; issue F4 in `docs/app-issues.md`)
+
+Finding: all 4 board recordings sent to Azure on 23 Nov 2026 (board on the phone hotspot) ended `failed` /
+`upload_incomplete`: the session was opened, but the board never finished the chunks. Each chunk (20 frames, about
+220 KB at VGA) is one HTTPS POST tried 3 times (1 / 2 / 4 s apart, 15 s timeout); after the third failure the board
+dropped the whole recording. That evening 1 in 4 pings from a phone on a hotspot to the Azure front end were lost
+(`docs/mobile-performance.md`). **Where the upload stopped is not known**: there is no serial log of those uploads,
+and the server keeps nothing of a session it expires. So this change does two things, and does not change the chunk
+size or the timeouts until a log shows which request fails and how.
+
+Rule:
+1. **Keep the recording and resume.** When a request of the upload (open session, a chunk or finish) still fails
+   after its 3 tries, the board keeps the recording in PSRAM with its session id, chunk index and first frame, and
+   tries again from that chunk after 15 s, then 30 s, then every 60 s (`UPLOAD_RESUME_WAIT_MS`). Chunks already sent
+   are not sent again (the server replaces a chunk sent twice under the same index, so a repeat is harmless).
+2. **Stop in time.** It gives up 8 min after the session was opened (`UPLOAD_RESUME_WINDOW_MS`), or 8 min after the
+   recording ended if no session could be opened, so that it never sends to a session the server has already expired
+   (`DEVICE_SESSION_TIMEOUT_MIN`, 10 min from opening). A 4xx answer (session gone, expired, refused) also ends it:
+   retrying cannot help. Then the recording is discarded, as before.
+3. **No new recording while one waits.** The buffer holds the waiting recording, so no new walk is recorded until
+   it is sent or given up. Heartbeats, control calls and the BOOT button keep working between tries, so the server
+   does not see the board as offline.
+4. **Say where it stopped.** Each chunk is logged with its size, time and HTTP result, and the heartbeat reports the
+   last upload's outcome as `last_upload` (for example `chunk 3/9 failed -11, round 2` or `done, 9 chunks, 1 resume`),
+   which the server keeps with the heartbeat. So the next run on Azure shows where an upload stops without a USB
+   cable.
+
+Check on the board (all must hold, else the change is reported as failed):
+1. PC backend, normal Wi-Fi: a walk uploads in one round as before (`last_upload` `done`, no resume) and is analysed.
+2. PC backend, Wi-Fi cut during the upload (the PC's hotspot switched off for about 30 s after the first chunks,
+   then back on): the same session is finished after the link returns, no chunk is sent twice under a new index,
+   and the walk is analysed with every frame (`frame_count` equal to the burst's frames).
+3. Azure, the same hotspot as 23 Nov: at least 3 walks; reported whether each is analysed and, if not, the
+   `last_upload` line. Not a pass rule (the network is not under our control), but it answers where F4 stops.
+- 29 Nov 2026, check 3 (Azure, board on the "OPPO A93" hotspot, 0.9.9 flashed over USB, rebound from the app):
+  **2 walks recorded, both uploaded in full in the first round** (no resume needed). `55450a57`: 71 frames, 5.9 s,
+  11.8 fps, 4 chunks of 134-249 KB taking 3.3-10.1 s each. `d9dcabb8`: 169 frames, 15.1 s, 11.2 fps, 9 chunks, 3.3-10.6 s
+  each except chunk 7, which took **130 s**: its first try failed to connect (-1) and the second hung about two minutes
+  before it succeeded. That stall is longer than `HTTP_TIMEOUT_MS` (15 s), so the request timeout does not cover it
+  (the TLS handshake timeout of WiFiClientSecure defaults to 120 s). A few such stalls in one recording would pass the
+  server's 10 min and give `upload_incomplete`, which fits 23 Nov but is not shown by it. Between the two walks the
+  board restarted with a power-on reset (`rst:0x1 POWERON`, no crash message). During the same 10 min, the 5 s control
+  call (`CONTROL_TIMEOUT_MS` 3 s) failed every time it was logged (4 of 4, `start_ssl_client: -1`), while heartbeats
+  (5 s connect timeout) got 200; the TCP connection to Azure from the board often takes longer than 3 s.
+  Third walk, logged afterwards: `e98123b5`, 9 chunks (40-213 KB), **uploaded in full in the first round**; chunk 1 took
+  46 s, chunk 3 failed once while sending (-3, "Failed to send chunk") and went through on its second try, the others
+  2.3-14.8 s. So on Azure **3 of 3 walks uploaded in full**, about 2 min per 15 s walk, without needing a resume.
+
+## Control call on one kept connection (0.9.10, written 29 Nov 2026 before the code)
+
+Finding (0.9.9 on Azure, board on the "OPPO A93" hotspot): the control call (`POST /device/control`, every 5 s, every
+30 s while detecting) **never got an answer**: 16 of 16 logged calls failed, 15 with `start_ssl_client: -1` and 1 with
+-11. In this core, that -1 without another error line is the TCP connection not being set up within the call's 3 s
+(`CONTROL_TIMEOUT_MS`, also used as the connect timeout). Heartbeats (5 s connect timeout) got 200. The PC on the same
+hotspot connected to Azure in 0.05-0.16 s in 5 of 6 tries and 7.1 s in one. Every control call opens a new TCP and TLS
+connection. So the app's detection switch and live picture never reach a board on Azure.
+
+Change: the control call keeps **one connection open and reuses it** (HTTP/1.1 keep-alive, as the live picture already
+does). Azure keeps such a connection: two requests from curl went over one connection (`Reusing existing https:
+connection`). Only a new connection (the first call, or after the old one was closed) waits for the connection to be
+set up, for up to `CONTROL_CONNECT_TIMEOUT_MS` (8 s). The answer still has to come within 3 s. After a failed call
+the next one waits `CONTROL_RETRY_MS` (30 s) instead of 5 s, so a missing server blocks the board for at most 8 s in
+every 38 s. Certificate checking is unchanged (see the finding below).
+
+Check on the board (all must hold, else the change is reported as failed):
+1. Azure, same hotspot, detection off, 5 min of serial log: at least 90 % of the control calls get 200.
+2. The app's detection switch reaches the board on Azure: switched on and off 3 times, each change shows on the board
+   (`[switch]` line or the cyan light) within 15 s.
+3. Reported, not a pass rule: the live picture's frame rate on Azure.
+
+Finding recorded, not changed now: with `http.begin(url)` and no CA certificate, this core calls `setInsecure()`, so
+the board does **not check the server's certificate**. On a shared network someone could pose as the server and read
+the device key. Fixing it (Azure's root certificate or the CA bundle) is a separate change.
+- 29 Nov 2026, 0.9.10 flashed over USB, Azure, same hotspot, 5 min of serial log after a reset:
+  - Check 1: **1 failed control call logged** (-11) in 5 min, against 16 of 16 failing with 0.9.9. Successful calls
+    print nothing, so the share is estimated from the call interval (5 s while off, 30 s while on): about 20 or more
+    calls, so at least about 95 % answered. **Passes, with that estimate.**
+  - Check 2: the owner switched detection on and off 3 times each in the app, about 20 s apart. The board showed
+    **4 of the 6 changes** (`[switch]` on, off, on, off). The lines carry no time, so the delay was not measured.
+    **Not met as written.** Likely reason, not checked: while detection is on the board asks only every 30 s
+    (`CONTROL_DETECTING_MS`, so the PIR is not blinded more often), so a change undone within 20 s can be missed.
+    The 15 s limit of check 2 did not take that interval into account. Not changed after the result.
+  - One heartbeat try failed to connect (-1) and the retry got 200.
+
+## Faster switch while detecting, bounded upload stalls (0.9.11, written 29 Nov 2026 before the code; owner's choice)
+
+Findings (0.9.9 / 0.9.10 on Azure): (a) with detection on, the board asks for the app's switch every 30 s, so a change
+can take 30 s and one undone within that time is never seen (4 of 6 changes seen). (b) Upload requests open a new TCP
+and TLS connection each; one chunk hung 130 s, because in this core the TLS handshake has its own 120 s timeout that
+`HTTP_TIMEOUT_MS` does not cover; one failed with -3, because sending must progress within the connect timeout
+(default 5 s, also the TLS write timeout).
+
+Change:
+1. `CONTROL_DETECTING_MS` 30 s -> **10 s**. Cost, accepted by the owner: each call blinds the PIR for 3 s
+   (`PIR_IGNORE_AFTER_TX_MS`), so while detecting it is blind 30 % of the time instead of 10 %; a walk whose PIR rise
+   falls in that time is not recorded.
+2. Uploads (heartbeat, open, chunks, finish) use **one kept connection** with a **15 s TLS handshake timeout**
+   (`UPLOAD_HANDSHAKE_TIMEOUT_S`) and an **8 s connect and write timeout** (`UPLOAD_CONNECT_TIMEOUT_MS`). After a failed
+   try the connection is closed, so the next try starts a fresh one. Chunk size and retries are unchanged.
+   Certificate checking is unchanged (none).
+
+Check on the board (Azure, same hotspot):
+1. Switch changes in the app 20 s apart, detection on: 6 of 6 seen by the board.
+2. 3 walks: all uploaded in full, and no chunk takes longer than 60 s (3 tries x (15 s handshake + 8 s) would allow
+   more only if every try stalls).
+3. Reported: upload time per walk against 0.9.9 (about 2 min for 15 s of walking).

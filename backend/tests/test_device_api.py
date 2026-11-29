@@ -164,3 +164,15 @@ def test_heartbeat_keeps_recording_length_and_stop_reason(client, user, elderly,
     assert hb["last_burst_seconds"] == 41.3 and hb["last_stop_reason"] == "still"
     bad = client.post("/api/v1/device/heartbeat", json={"last_burst_seconds": "long"}, headers=dh)
     assert bad.status_code == 422
+
+
+def test_heartbeat_keeps_the_last_upload_outcome(client, user, elderly, device):
+    """firmware/README.md "Upload resume" rule 4: where an upload stopped is visible without a USB cable."""
+    d, dh = device()
+    r = client.post("/api/v1/device/heartbeat", json={"firmware_version": "0.9.9",
+                                                      "last_upload": "chunk 3/9 failed -11, round 2"}, headers=dh)
+    assert r.status_code == 200
+    hb = device_list(client, user, elderly)[0]["last_heartbeat"]
+    assert hb["last_upload"] == "chunk 3/9 failed -11, round 2"
+    too_long = client.post("/api/v1/device/heartbeat", json={"last_upload": "x" * 81}, headers=dh)
+    assert too_long.status_code == 422

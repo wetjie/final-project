@@ -16,6 +16,7 @@
 #include <ArduinoOTA.h>
 #include <HTTPClient.h>
 #include <WiFi.h>
+#include <WiFiClientSecure.h>
 
 #include <utility>
 
@@ -68,6 +69,7 @@ static int lastBurstFrames = 0;
 static float lastBurstFps = 0;
 static float lastBurstSeconds = 0;
 static const char* lastStopReason = "none";
+static String lastUpload;                 // where the last upload ended, sent with the heartbeat (README "Upload resume")
 static bool cameraOk = false;
 static Settings cfg;                      // Wi-Fi, backend and key: bound from the app, else secrets.h
 
@@ -198,21 +200,43 @@ static void connectWifi(uint32_t timeoutMs) {
 
 // ================= HTTP with retries =================
 // Returns the HTTP status (or a negative HTTPClient error) and fills `response`.
+// The kept connection for uploads (README 0.9.11): TLS for an https backend, plain TCP otherwise. The server's
+// certificate is not checked, as before (README "Control call on one kept connection", finding).
+static WiFiClient& uploadClient() {
+  static WiFiClientSecure tls;
+  static WiFiClient plain;
+  static bool setUp = false;
+  if (!setUp) {
+    tls.setInsecure();
+    tls.setHandshakeTimeout(UPLOAD_HANDSHAKE_TIMEOUT_S);
+    setUp = true;
+  }
+  if (cfg.api.startsWith("https://")) return tls;
+  return plain;
+}
+
 static int postWithRetry(const String& path, const char* contentType, const uint8_t* body, size_t len,
                          String* response) {
+  static HTTPClient http;
+  static bool reuseSet = false;
+  if (!reuseSet) {
+    http.setReuse(true);
+    reuseSet = true;
+  }
   int code = -1;
   for (int attempt = 1; attempt <= HTTP_RETRIES; attempt++) {
     if (WiFi.status() != WL_CONNECTED) connectWifi(WIFI_CONNECT_TIMEOUT_MS);
     if (WiFi.status() == WL_CONNECTED) {
-      HTTPClient http;
       http.setTimeout(HTTP_TIMEOUT_MS);
-      if (http.begin(cfg.api + path)) {
+      http.setConnectTimeout(UPLOAD_CONNECT_TIMEOUT_MS);
+      if (http.begin(uploadClient(), cfg.api + path)) {
         http.addHeader("X-Device-Key", cfg.key);
         http.addHeader("Content-Type", contentType);
         code = http.POST(const_cast<uint8_t*>(body), len);
         lastRadioMs = millis();
         if (response != nullptr) *response = code > 0 ? http.getString() : String();
-        http.end();
+        http.end();                          // keeps the connection open for the next request
+        if (code <= 0) uploadClient().stop();   // a failed try starts the next one on a fresh connection
         if (code >= 200 && code < 300) return code;
         if (code >= 400 && code < 500) {  // client error: retrying will not help
           Serial.printf("[http] %s -> %d\n", path.c_str(), code);
@@ -231,12 +255,19 @@ static int postJson(const String& path, const String& json, String* response) {
   return postWithRetry(path, "application/json", (const uint8_t*)json.c_str(), json.length(), response);
 }
 
-// One try, short timeout: for the frequent control and picture calls (docs/camera-control.md).
+// One try, short answer timeout: for the frequent control call (docs/camera-control.md). The connection is kept open
+// and reused (README "Control call on one kept connection"): only a new one waits CONTROL_CONNECT_TIMEOUT_MS to be set
+// up, which a board on Azure often needs more than 3 s for.
 static int postOnce(const String& path, const char* contentType, const uint8_t* body, size_t len, String* response) {
   if (WiFi.status() != WL_CONNECTED) return -1;
-  HTTPClient http;
+  static HTTPClient http;
+  static bool reuseSet = false;
+  if (!reuseSet) {
+    http.setReuse(true);
+    reuseSet = true;
+  }
   http.setTimeout(CONTROL_TIMEOUT_MS);
-  http.setConnectTimeout(CONTROL_TIMEOUT_MS);
+  http.setConnectTimeout(CONTROL_CONNECT_TIMEOUT_MS);
   if (!http.begin(cfg.api + path)) return -1;
   http.addHeader("X-Device-Key", cfg.key);
   http.addHeader("Content-Type", contentType);
@@ -277,6 +308,7 @@ static void sendHeartbeat() {
   if (lastBurstFrames > 1) json += ",\"last_burst_fps\":" + String(lastBurstFps, 2);
   if (lastBurstFrames > 1) json += ",\"last_burst_seconds\":" + String(lastBurstSeconds, 1);
   json += String(",\"last_stop_reason\":\"") + lastStopReason + "\"";
+  if (lastUpload.length() > 0) json += ",\"last_upload\":\"" + lastUpload + "\"";   // no quotes in it
   json += "}";
   int code = postJson("/api/v1/device/heartbeat", json, nullptr);
   Serial.printf("[heartbeat] %d\n", code);
@@ -486,34 +518,122 @@ static size_t buildChunk(int first, int count) {
   return pos;
 }
 
-static bool uploadBurst(int n) {
-  String resp;
-  int code = postJson("/api/v1/device/sessions", "{\"motion_detected\":true}", &resp);
-  String sid = jsonString(resp, "session_id");
-  if (code != 201 || sid.length() == 0) {
-    Serial.printf("[upload] could not open session (%d)\n", code);
-    return false;
-  }
-  int index = 0;
-  for (int first = 0; first < n; index++) {
+// ================= Upload with resume (README "Upload resume", issue F4) =================
+// A recording whose upload fails is kept in PSRAM with its session and the next chunk, and resumed from there.
+enum UploadStep { UPLOAD_DONE, UPLOAD_WAIT, UPLOAD_GAVE_UP };
+static struct {
+  bool active = false;
+  int frames = 0;          // frames of the recording being sent
+  int chunks = 0;          // chunks it needs
+  String sid;              // empty until the session is opened
+  int index = 0;           // next chunk to send
+  int first = 0;           // its first frame
+  int round = 0;           // upload rounds so far (1 = the first one)
+  uint32_t startMs = 0;    // recording ended, then session opened: the resume window runs from here
+  uint32_t nextMs = 0;     // when the next round may start
+} up;
+
+static bool clientError(int code) { return code >= 400 && code < 500; }   // retrying cannot help
+static bool windowOver() { return millis() - up.startMs >= UPLOAD_RESUME_WINDOW_MS; }
+
+static String failed(const String& what, int code) {
+  return what + " failed " + String(code) + ", round " + String(up.round);
+}
+
+static void startUpload(int n) {
+  up.active = true;
+  up.frames = n;
+  up.chunks = 0;
+  for (int first = 0; first < n; up.chunks++) {
     int count = framesThatFit(first, n);
-    size_t len = count > 0 ? buildChunk(first, count) : 0;
-    if (len == 0) {
-      Serial.println("[upload] chunk too large for buffer");
-      return false;
-    }
-    String path = "/api/v1/device/sessions/" + sid + "/frames?index=" + String(index);
-    code = postWithRetry(path, "application/octet-stream", chunkBuf, len, nullptr);
-    if (code != 200) {
-      // the server marks an unfinished session failed (upload_incomplete) after a timeout
-      Serial.printf("[upload] chunk %d failed (%d)\n", index, code);
-      return false;
-    }
+    if (count == 0) break;
     first += count;
   }
-  code = postJson("/api/v1/device/sessions/" + sid + "/finish", "{\"frames\":" + String(n) + "}", &resp);
-  Serial.printf("[upload] session %s finished (%d)\n", sid.c_str(), code);
-  return code == 202;
+  up.sid = "";
+  up.index = up.first = up.round = 0;
+  up.startMs = up.nextMs = millis();
+}
+
+// One round: open the session if needed, send the chunks from up.index on, then finish.
+static UploadStep uploadRound() {
+  up.round++;
+  String resp;
+  int code;
+  if (up.sid.length() == 0) {
+    code = postJson("/api/v1/device/sessions", "{\"motion_detected\":true}", &resp);
+    String sid = jsonString(resp, "session_id");
+    if (code != 201 || sid.length() == 0) {
+      lastUpload = failed("open", code);
+      Serial.printf("[upload] could not open session (%d)\n", code);
+      return clientError(code) ? UPLOAD_GAVE_UP : UPLOAD_WAIT;
+    }
+    up.sid = sid;
+    up.startMs = millis();   // the server's 10 min run from here
+  }
+  while (up.first < up.frames) {
+    if (windowOver()) {                     // the caller gives up
+      lastUpload = "chunk " + String(up.index + 1) + "/" + String(up.chunks) + " not sent, round " + String(up.round);
+      return UPLOAD_WAIT;
+    }
+    int count = framesThatFit(up.first, up.frames);
+    size_t len = count > 0 ? buildChunk(up.first, count) : 0;
+    if (len == 0) {
+      lastUpload = "chunk too large for buffer";
+      Serial.println("[upload] chunk too large for buffer");
+      return UPLOAD_GAVE_UP;
+    }
+    String path = "/api/v1/device/sessions/" + up.sid + "/frames?index=" + String(up.index);
+    uint32_t t0 = millis();
+    code = postWithRetry(path, "application/octet-stream", chunkBuf, len, nullptr);
+    Serial.printf("[upload] chunk %d/%d: %u KB, %lu ms, %d\n", up.index + 1, up.chunks, (unsigned)(len / 1024),
+                  (unsigned long)(millis() - t0), code);
+    if (code != 200) {
+      lastUpload = failed("chunk " + String(up.index + 1) + "/" + String(up.chunks), code);
+      return clientError(code) ? UPLOAD_GAVE_UP : UPLOAD_WAIT;
+    }
+    up.first += count;
+    up.index++;
+  }
+  code = postJson("/api/v1/device/sessions/" + up.sid + "/finish", "{\"frames\":" + String(up.frames) + "}", &resp);
+  Serial.printf("[upload] session %s finished (%d)\n", up.sid.c_str(), code);
+  // 409 "already queued/processing/done": an earlier finish reached the server but its answer was lost
+  bool finishedBefore = code == 409 && up.round > 1 && resp.indexOf("failed") < 0;
+  if (code == 202 || finishedBefore) {
+    lastUpload = "done, " + String(up.chunks) + " chunks, " + String(up.round - 1) + " resume";
+    return UPLOAD_DONE;
+  }
+  lastUpload = failed("finish", code);
+  return clientError(code) ? UPLOAD_GAVE_UP : UPLOAD_WAIT;
+}
+
+// Runs a round when one is due; between rounds the loop goes on (heartbeat, control, BOOT button).
+static void serviceUpload() {
+  if (!up.active || (int32_t)(millis() - up.nextMs) < 0) return;
+  light(UPLOADING);
+  UploadStep r = uploadRound();
+  if (r == UPLOAD_WAIT && windowOver()) {
+    r = UPLOAD_GAVE_UP;
+    lastUpload += ", window over";
+  }
+  if (r == UPLOAD_WAIT) {
+    uint32_t wait = (uint32_t)15000 << (up.round < 3 ? up.round - 1 : 2);   // 15 s, 30 s, then the cap
+    if (wait > UPLOAD_RESUME_WAIT_MS) wait = UPLOAD_RESUME_WAIT_MS;
+    up.nextMs = millis() + wait;
+    Serial.printf("[upload] %s; resuming from chunk %d in %lu s\n", lastUpload.c_str(), up.index + 1,
+                  (unsigned long)(wait / 1000));
+    light(OFF);
+    return;
+  }
+  up.active = false;
+  Serial.printf("[upload] %s\n", r == UPLOAD_DONE ? lastUpload.c_str() : (lastUpload + "; burst discarded").c_str());
+  if (r == UPLOAD_DONE) {
+    light(DONE);
+    delay(600);
+  }
+  light(OFF);
+  lastUploadDone = millis();
+  sendHeartbeat();  // report the measured frame rate and the upload's outcome straight away
+  lastHeartbeat = millis();
 }
 
 // ================= Camera standby =================
@@ -782,14 +902,14 @@ static bool detectionOn() {
 
 // ================= Camera control from the app (docs/camera-control.md) =================
 // Report detection and learn the family's switch and whether they are watching the live picture.
-static void controlCall(bool on) {
+static bool controlCall(bool on) {
   String body = String("{\"detection_on\":") + (on ? "true" : "false") +
                 (localChange ? ",\"local_change\":true}" : "}");
   String resp;
   int code = postOnce("/api/v1/device/control", "application/json", (const uint8_t*)body.c_str(), body.length(), &resp);
   if (code != 200) {
     Serial.printf("[control] %d\n", code);
-    return;
+    return false;
   }
   localChange = false;
   bool wanted = jsonBool(resp, "detection_wanted", on);
@@ -800,6 +920,7 @@ static void controlCall(bool on) {
     WiFi.setSleep(preview ? false : WIFI_MODEM_SLEEP);   // no modem sleep while frames stream (lower delay)
   }
   previewWanted = preview;
+  return true;
 }
 
 // One JPEG of the live picture; the reply also says whether to go on and carries the switch. Frames go one after
@@ -871,11 +992,13 @@ void loop() {
     lastHeartbeat = millis();
   }
   static uint32_t lastControl = 0, lastPreview = 0;
+  static bool controlFailed = false;           // the last call failed: wait CONTROL_RETRY_MS, even for a local change
   bool switchedOn = detectionWanted;
+  uint32_t controlEvery = controlFailed ? CONTROL_RETRY_MS : (switchedOn ? CONTROL_DETECTING_MS : CONTROL_IDLE_MS);
   if (!capturing && WiFi.status() == WL_CONNECTED) {
-    if (localChange || (!previewWanted && now - lastControl >= (switchedOn ? CONTROL_DETECTING_MS : CONTROL_IDLE_MS))) {
+    if ((localChange && !controlFailed) || (!previewWanted && now - lastControl >= controlEvery)) {
       lastControl = now;
-      controlCall(switchedOn);
+      controlFailed = !controlCall(switchedOn);
     } else if (previewWanted && cameraOk && now - lastPreview >= PREVIEW_EVERY_MS) {
       lastPreview = now;
       previewFrame(switchedOn);
@@ -920,7 +1043,8 @@ void loop() {
     }
   }
 
-  bool ready = detecting && burstBuf && frameRefs && chunkBuf &&
+  serviceUpload();                           // a waiting upload holds the buffer: no new recording until it ends
+  bool ready = detecting && burstBuf && frameRefs && chunkBuf && !up.active &&
                (lastUploadDone == 0 || now - lastUploadDone >= COOLDOWN_MS);
   // A trigger counts only if the PIR's latest rise was not just after this board
   // transmitted (radio interference); it then stays valid while the PIR is HIGH,
@@ -947,18 +1071,14 @@ void loop() {
       light(RECORDING);
       int n = captureBurst();
       if (n >= 2) {
-        light(UPLOADING);
-        bool ok = uploadBurst(n);
-        Serial.println(ok ? "[upload] done" : "[upload] failed; burst discarded");
-        if (ok) {
-          light(DONE);
-          delay(600);
-        }
+        startUpload(n);
+        serviceUpload();                     // first round now; a failed one resumes from the loop
+      } else {
+        light(OFF);
+        lastUploadDone = millis();
+        sendHeartbeat();  // report the measured frame rate straight away
+        lastHeartbeat = millis();
       }
-      light(OFF);
-      lastUploadDone = millis();
-      sendHeartbeat();  // report the measured frame rate straight away
-      lastHeartbeat = millis();
     }
   }
   delay(20);

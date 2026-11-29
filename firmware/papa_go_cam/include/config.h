@@ -2,7 +2,7 @@
 // the installed camera yet); change them here, not in main.cpp.
 #pragma once
 
-#define FIRMWARE_VERSION      "0.9.8"
+#define FIRMWARE_VERSION      "0.9.11"
 
 // ---- On/off switch ----
 // The board starts with detection OFF, so plugging it in records nothing. The BOOT button turns
@@ -73,6 +73,15 @@
 #define CHUNK_FRAMES          20       // frames per POST (server allows up to 60)
 #define HTTP_TIMEOUT_MS       15000
 #define HTTP_RETRIES          3        // per request, with 1 s / 2 s / 4 s back-off
+// Upload requests share one kept connection (README 0.9.11): a TLS handshake may take at most this long (the core's
+// default is 120 s), and connecting and each write must progress within UPLOAD_CONNECT_TIMEOUT_MS.
+#define UPLOAD_HANDSHAKE_TIMEOUT_S 15
+#define UPLOAD_CONNECT_TIMEOUT_MS  8000
+// An upload that still fails after its retries is kept and resumed from the failed chunk (README "Upload resume"):
+// 15 s, then 30 s, then every UPLOAD_RESUME_WAIT_MS, until UPLOAD_RESUME_WINDOW_MS after the session was opened
+// (the server expires an unfinished session 10 min after opening: DEVICE_SESSION_TIMEOUT_MIN).
+#define UPLOAD_RESUME_WAIT_MS   60000
+#define UPLOAD_RESUME_WINDOW_MS 480000
 
 // ---- Status light (so you can see when it records) ----
 // ESP32-S3-CAM boards (Freenove pin map) usually have an RGB LED on GPIO 48 and
@@ -88,8 +97,10 @@
 // Camera control from the app (docs/camera-control.md): the board asks the server for the family's switch.
 // Each call blinds the PIR for PIR_IGNORE_AFTER_TX_MS, so it asks less often while detecting.
 #define CONTROL_IDLE_MS       5000     // detection off: follow the app within about 5 s
-#define CONTROL_DETECTING_MS  30000    // detection on: 3 s of 30 s blind (10 %)
-#define CONTROL_TIMEOUT_MS    3000     // one try only; a missing server never stalls the board
+#define CONTROL_DETECTING_MS  10000    // detection on: 3 s of 10 s blind (30 %); owner chose speed (0.9.11)
+#define CONTROL_TIMEOUT_MS    3000     // one try only; the answer must come within this
+#define CONTROL_CONNECT_TIMEOUT_MS 8000 // a NEW connection only (it is kept and reused): on Azure it often takes > 3 s
+#define CONTROL_RETRY_MS      30000    // after a failed call: a missing server blocks at most 8 s in every 38 s
 #define PREVIEW_EVERY_MS      50       // live picture: the next JPEG right after the last (short gap for the buttons)
 
 // ---- Binding from the app over Bluetooth (docs/camera-control.md, B1-B6) ----

@@ -77,6 +77,7 @@ def heartbeat():
          .integer("free_psram", minimum=0, maximum=10**10)
          .integer("last_burst_frames", minimum=0, maximum=100000)
          .string("last_stop_reason", max_len=24)      # firmware 0.8: still / max_time / buffer_full / max_frames
+         .string("last_upload", max_len=80)           # firmware 0.9.9: where the last upload ended (F4)
          .done())
     body = request.get_json()
     for name in ("last_burst_fps", "last_burst_seconds", "temperature_c"):   # floats reported by the device

@@ -196,3 +196,37 @@ Check on the board (Azure, same hotspot):
 2. 3 walks: all uploaded in full, and no chunk takes longer than 60 s (3 tries x (15 s handshake + 8 s) would allow
    more only if every try stalls).
 3. Reported: upload time per walk against 0.9.9 (about 2 min for 15 s of walking).
+
+## Modem sleep off while uploading (0.9.12, written 29 Nov 2026 before the code; owner: "上传时关省电测速度")
+
+Finding: on Azure the board uploads at about 30 KB/s (0.9.9-0.9.11: 28 chunks, median 23 KB/s, middle half 17-37 KB/s,
+retries included). In this core lwIP's TCP send buffer is 5760 bytes (`CONFIG_LWIP_TCP_SND_BUF_DEFAULT`, compiled in), so
+TCP can send at most 5760 bytes per round trip: 0.2 s gives 29 KB/s. The PC on the same hotspot reaches Azure in
+0.05-0.10 s. Assumption to test: Wi-Fi modem sleep (`WIFI_MODEM_SLEEP` true) makes the board's round trip longer, because
+the radio wakes only at the access point's beacons.
+
+Change: modem sleep is off from the start of an upload round to its end, then back to the usual setting (off while
+the app watches the live picture, else `WIFI_MODEM_SLEEP`).
+
+Check, written before it is run: test build `env:sleepab` alternates modem sleep per chunk in one upload (chunk 1, 3,
+5 ... off; 2, 4, 6 ... on), so both halves see the same network. One walk of at least 15 s (at least 8 chunks).
+Throughput = chunk size / time, chunks that succeeded on their first try only. **Kept if the median throughput with
+sleep off is at least 1.5 x the median with sleep on.** Reported: both medians, chip temperature in the next heartbeat.
+
+Literature checked before the run (29 Nov 2026):
+- Espressif, "Wi-Fi Performance and Power Save" / "Low Power Mode in Wi-Fi Scenarios" (ESP-IDF docs): with Modem-sleep
+  (default `WIFI_PS_MIN_MODEM`) the delay in receiving Wi-Fi data can be up to the AP's DTIM period; turning it off
+  costs power but minimises that delay. The same guide says throughput depends mostly on memory settings (TCP window,
+  Wi-Fi buffers), so sleep off may only remove part of the limit.
+- esp32.com "esp_http_client extremely slow upload speed compared to iperf": the same symptom (about 25 kB/s uploads to
+  a cloud service; Wireshark showed small bursts with waits for ACKs), and the send buffer was named as the limit.
+- esp32.com "Why are WebSockets so painfully slow?": a few hundred ms packet latency with power save, about 15 ms without.
+- So the expected gain from this change is real but bounded by the 5760-byte send buffer; a larger buffer needs a
+  rebuilt ESP-IDF configuration (not possible with the precompiled Arduino core used here) and is not tried now.
+- 29 Nov 2026 18:2x MYT, result (`env:sleepab`, Azure, "OPPO A96" hotspot, RSSI -63 dBm so full 20 dBm power): one walk,
+  287 frames, 14.0 s, 15 chunks, every chunk on its first try. Sleep off (8 chunks): 56.5, 84.2, 84.9, 88.0, 92.4, 94.0,
+  96.1, 102.9 KB/s, **median 90.2**; sleep on (7 chunks): 42.5, 48.5, 55.9, 78.2, 79.1, 85.6, 93.2 KB/s, **median 78.2**.
+  Ratio **1.15 < 1.5: not kept**; the firmware stays at 0.9.11 (test env and the sleep change removed). Finding: both
+  halves ran 3-4 x faster than the 23 KB/s of 0.9.9-0.9.11 on the "OPPO A93" hotspot at 8.5 dBm, and this 14 s walk
+  uploaded in about 40 s. So the earlier slowness came mainly from the network path or the lowered transmit power, not
+  from modem sleep; which of the two was not separated (both changed between the runs).

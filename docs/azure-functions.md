@@ -89,3 +89,8 @@ them itself; the share stays mounted, so their frames are still found.
   "Corridor test"): **analysed by the Function in 32.5 s, no error**; the app then showed its cadence 86 /min, stride
   time 1.40 s, stance left 67 % (that these appear as real values is issue F5). The web app stays on
   `ANALYSIS_MODE=queue`.
+- 29 Nov 2026 21:16 MYT, the two failed board walks: with the owner's consent a temporary MySQL firewall rule for the
+  PC's address (added 13:16, removed 13:17 UTC) let a one-off script reset them from `failed / analysis_error` to
+  `queued` (attempts 0). The Function's timer then sent both to the queue (`requeued: 2` at 13:20 UTC) and analysed them
+  one after the other: `9a3b75e5` in 11.8 s, `b127ce50` in 23.5 s, both succeeded. This also exercised the
+  requeue path of `periodic()` for real.

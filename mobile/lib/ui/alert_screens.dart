@@ -14,6 +14,7 @@ import 'widgets.dart';
   AlertKind.look => (C.yellow, C.yellowTint, C.yellowDeep, Icons.priority_high_rounded),
   AlertKind.camera => (C.grey, C.greyTint, C.greyInk, Icons.videocam_off_outlined),
   AlertKind.cameraBack => (C.teal, C.tealTint, C.greenInk, Icons.videocam_outlined),
+  AlertKind.info => (C.link, C.skyTint, C.link, Icons.insights_rounded),
 };
 
 class NotificationsScreen extends StatelessWidget {
@@ -140,6 +141,7 @@ class _AlertDetailScreenState extends State<AlertDetailScreen> {
       AlertKind.look => (C.yellowInk, C.yellowInk),
       AlertKind.camera => (C.greyInk, C.greySoft),
       AlertKind.cameraBack => (C.greenInk, C.greenInk),
+      AlertKind.info => (C.ink, C.inkSoft),
     };
     final when = a.group == 'Today' || a.group == 'Yesterday' ? '${a.group}, ${a.when}' : a.when;
     final done = demo.checked.contains(a.id);
@@ -178,8 +180,9 @@ class _AlertDetailScreenState extends State<AlertDetailScreen> {
                 AlertKind.look => 'Ask him how he is feeling today.',
                 AlertKind.camera => 'Check that the camera is plugged in and the Wi-Fi is on.',
                 AlertKind.cameraBack => 'Nothing to do: walks are watched again.',
+                AlertKind.info => "Nothing to do. This is the day's result, for your information.",
               }), style: body(14)),
-              if (a.kind != AlertKind.camera && a.kind != AlertKind.cameraBack) ...[
+              if (a.kind == AlertKind.check || a.kind == AlertKind.look) ...[
                 const SizedBox(height: 10),
                 Container(
                   padding: const EdgeInsets.all(12),
@@ -224,6 +227,7 @@ class _AlertDetailScreenState extends State<AlertDetailScreen> {
           AlertKind.look => SoftButton('See the walks', onTap: () => go(context, const WalksScreen())),
           AlertKind.camera => SoftButton('Get the camera back', onTap: () => go(context, const CameraHelpScreen())),
           AlertKind.cameraBack => SoftButton('Close', onTap: () => Navigator.pop(context)),
+          AlertKind.info => SoftButton('See the walks', onTap: () => go(context, const WalksScreen())),
         },
       ],
     );

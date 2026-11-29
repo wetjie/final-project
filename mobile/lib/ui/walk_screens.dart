@@ -202,9 +202,9 @@ class _WalkTile extends StatelessWidget {
                     fit: BoxFit.scaleDown,
                     child: Text.rich(
                       TextSpan(
-                        text: '${m.prefix}$value',
-                        style: head(20),
-                        children: [if (m.unit.isNotEmpty) TextSpan(text: ' ${m.unit}', style: body(12, color: C.muted))],
+                        children: [
+                          ...aboutSpans(m), // small and grey (owner, 30 Nov 2026)
+                          TextSpan(text: value, style: head(20)),if (m.unit.isNotEmpty) TextSpan(text: ' ${m.unit}', style: body(12, color: C.muted))],
                       ),
                     ),
                   ),
@@ -264,9 +264,9 @@ class MetricScreen extends StatelessWidget {
                   Flexible(
                     child: Text.rich(
                       TextSpan(
-                        text: '${m.prefix}$value',
-                        style: head(34),
                         children: [
+                          ...aboutSpans(m), // small and grey (owner, 30 Nov 2026)
+                          TextSpan(text: value, style: head(34)),
                           if (m.longUnit.isNotEmpty) TextSpan(text: ' ${m.longUnit}', style: body(14, color: C.muted)),
                         ],
                       ),

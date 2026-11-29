@@ -88,7 +88,7 @@ class _AnalysisScreenState extends State<AnalysisScreen> {
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       Text(
-                        '${m.prefix}${m.name}',
+                        m.name,
                         style: body(13, weight: FontWeight.w600, color: C.violetText),
                       ),
                       const SizedBox(width: 4),
@@ -152,9 +152,9 @@ class _AnalysisScreenState extends State<AnalysisScreen> {
               Expanded(
                 child: Text.rich(
                   TextSpan(
-                    text: '${m.prefix}$average ',
-                    style: head(28),
-                    children: [
+                        children: [
+                          ...aboutSpans(m), // small and grey (owner, 30 Nov 2026)
+                          TextSpan(text: '$average ', style: head(28)),
                       TextSpan(
                         text: '${m.pickerUnit.split(',').first}, average',
                         style: body(13, color: C.muted),
@@ -269,7 +269,7 @@ class _AnalysisScreenState extends State<AnalysisScreen> {
                       children: [
                         Expanded(
                           child: Text(
-                            '${m.prefix}${m.name}',
+                            m.name,
                             style: body(14, weight: m.name == _name ? FontWeight.w700 : FontWeight.w500),
                           ),
                         ),

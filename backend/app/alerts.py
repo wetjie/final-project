@@ -243,6 +243,23 @@ def check_session(session: MonitoringSession) -> list[Notification]:
 
 
 def check_day(row) -> list[Notification]:
+    """The day's alerts, then the day's result as plain information (owner, 30 Nov 2026: "虽然没提醒，但还是要普通通知
+    结果"): flagged or no_flag_raised, once per person, view and day; not_assessed days send nothing. After the
+    alerts, so an alert is pushed first. Commits."""
+    created = _check_day_alerts(row)
+    if row.outcome in ("flagged", "no_flag_raised"):
+        from .models import ElderlyUser
+        elderly = db.session.get(ElderlyUser, row.elderly_id)
+        created += _notify(elderly, "day_result", (
+            "day_result_flagged" if row.outcome == "flagged" else "day_result_clear",
+            dict(name=elderly.full_name, date=row.day, walks=row.walks)),
+            {"date": row.day.isoformat(), "view": row.view, "outcome": row.outcome, "walks": row.walks},
+            f"day_result:{row.elderly_id}:{row.view}:{row.day.isoformat()}", None, row.simulated)
+        db.session.commit()
+    return created
+
+
+def _check_day_alerts(row) -> list[Notification]:
     """Alerts from a FINAL day assessment (docs/m4-daily-protocol.md): gait_pattern_flag once per person,
     view and day, and the repeated-flag rule over final days; the asymmetry alert on any final day.
     Idempotent (dedup keys). Commits."""

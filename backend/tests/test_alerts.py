@@ -71,7 +71,8 @@ def test_flag_notifies_every_linked_member_once_per_day(client, user, elderly):
     assert n.details["reasons"] == ["cadence 80 is lower than 95 % of healthy people"]
     assert n.details["view"] == "side" and n.details["strides"] == 14
     body = client.get("/api/v1/notifications", headers=auth(other)).get_json()
-    assert body["meta"]["unread"] == 1 and body["data"][0]["alert_type"] == "gait_pattern_flag"
+    kinds = [n["alert_type"] for n in body["data"]]
+    assert body["meta"]["unread"] == 2 and sorted(kinds) == ["day_result", "gait_pattern_flag"]   # alert + plain result
 
 
 def test_a_flagged_walk_no_longer_alerts(client, user, elderly):
@@ -82,7 +83,7 @@ def test_a_flagged_walk_no_longer_alerts(client, user, elderly):
 def test_no_flag_no_notification(client, user, elderly):
     walk(elderly["id"])
     final_day(elderly["id"], flagged=False)
-    assert notes() == []
+    assert [n for n in notes() if n.alert_type != "day_result"] == []   # no alert; the plain day result is apart
 
 
 def test_repeated_flags_on_two_days_alert_once_per_window(client, user, elderly):
@@ -275,7 +276,7 @@ def test_read_all(client, user, elderly):
     final_day(elderly["id"], days_ago=2)
     final_day(elderly["id"], days_ago=1)
     r = client.post("/api/v1/notifications/read-all", headers=user["h"]).get_json()["data"]
-    assert r["marked_read"] == 3                                     # 2 flags + 1 repeated
+    assert r["marked_read"] == 5                                     # 2 flags + 1 repeated + 2 day results
     assert client.get("/api/v1/notifications", headers=user["h"]).get_json()["meta"]["unread"] == 0
 
 

@@ -119,12 +119,14 @@ def fcm(app, tmp_path):
 def test_push_reaches_every_registered_phone(client, user, elderly, fcm):
     for t in (TOKEN, TOKEN + "2"):
         client.post("/api/v1/me/push-token", json={"token": t, "platform": "android"}, headers=user["h"])
-    session = fcm(FakeResponse(200, {"name": "m1"}), FakeResponse(200, {"name": "m2"}))
+    session = fcm(*[FakeResponse(200, {"name": f"m{i}"}) for i in range(4)])   # the alert, then the day's result
     final_day(elderly["id"])
     n = notes("gait_pattern_flag")[0]
     assert n.push_status == "sent" and n.sent_at is not None
-    assert [c["json"]["message"]["token"] for c in session.calls] == [TOKEN, TOKEN + "2"]
-    call = session.calls[0]
+    calls = [c for c in session.calls if c["json"]["message"]["data"]["alert_type"] == "gait_pattern_flag"]
+    assert [c["json"]["message"]["token"] for c in calls] == [TOKEN, TOKEN + "2"]
+    assert session.calls[:2] == calls                            # the alert is pushed before the plain day result
+    call = calls[0]
     assert call["url"] == SEND_URL.format(project="gaitsafe-test")
     assert call["headers"]["Authorization"] == "Bearer fake-access-token" and call["timeout"]
     msg = call["json"]["message"]
@@ -153,7 +155,9 @@ def test_unregistered_phone_is_forgotten(client, user, elderly, fcm):
 def test_server_error_is_retried_and_keeps_the_token(client, user, elderly, fcm):
     from app.alerts import retry_pushes
     client.post("/api/v1/me/push-token", json={"token": TOKEN, "platform": "android"}, headers=user["h"])
-    fcm(FakeResponse(503, {"error": {"status": "UNAVAILABLE"}}), FakeResponse(200, {"name": "m1"}))
+    # the alert fails, the plain day result goes, then the alert's retry goes
+    fcm(FakeResponse(503, {"error": {"status": "UNAVAILABLE"}}), FakeResponse(200, {"name": "m0"}),
+        FakeResponse(200, {"name": "m1"}))
     final_day(elderly["id"])
     n = notes("gait_pattern_flag")[0]
     assert n.push_status == "failed" and PushToken.query.count() == 1
@@ -169,7 +173,8 @@ def test_muted_member_gets_no_push(client, user, elderly, fcm):
     assert notes("gait_pattern_flag")[0].push_status == "muted" and session.calls == []
 
 
-@pytest.mark.parametrize("alert_type", ["gait_change", "sway_change", "gait_pattern_flag", "device_offline", "new"])
+@pytest.mark.parametrize("alert_type", ["gait_change", "sway_change", "gait_pattern_flag", "device_offline", "device_online",
+                                        "day_result", "new"])
 def test_push_texts_never_diagnose_and_mark_simulated(app, tmp_path, alert_type):
     from types import SimpleNamespace as S
     key = tmp_path / "k.json"
@@ -182,7 +187,7 @@ def test_push_texts_never_diagnose_and_mark_simulated(app, tmp_path, alert_type)
             assert len(note["body"]) <= 240 and "stroke" not in note["body"].lower()
             assert "normal" not in note["body"].lower() and "x x" not in note["body"]   # not the in-app text
             assert note["body"].startswith("[Simulated] ") == simulated
-            if alert_type != "device_offline":
+            if alert_type not in ("device_offline", "device_online"):   # camera notes name no one, as before
                 assert "Your family member" in note["body"] or "Open GaitSafe AI" in note["body"]
             if alert_type == "new":
                 assert note["title"] == "GaitSafe AI"

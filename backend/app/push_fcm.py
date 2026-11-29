@@ -31,6 +31,7 @@ TITLES = {
         "gait_pattern_flag": "Walking pattern flagged",
         "device_offline": "Camera offline",
         "device_online": "Camera back on",
+        "day_result": "Daily walking check",
     },
     "zh": {
         "gait_change": "步行有变化",
@@ -38,6 +39,7 @@ TITLES = {
         "gait_pattern_flag": "步态被标记，请留意",
         "device_offline": "摄像头离线",
         "device_online": "摄像头已恢复",
+        "day_result": "每日步态检查",
     },
 }
 # The phone shows a short, self-contained text; the full message (with its context and advice) is in the app.
@@ -51,6 +53,7 @@ BODIES = {
         "gait_pattern_flag": "{name}'s walks today were flagged for a closer look. {nd}{open}",
         "device_offline": "A camera stopped sending. Walks are not being monitored until it reconnects.",
         "device_online": "A camera is back in contact. Walks are being monitored again.",
+        "day_result": "{name}'s daily walking check is ready. This is information only.{open}",
     },
     "zh": {
         "gait_change": "{name}的步行和平时的范围不一样。{nd}{open}",
@@ -58,6 +61,7 @@ BODIES = {
         "gait_pattern_flag": "{name}今天的行走被标记，需要多留意。{nd}{open}",
         "device_offline": "有一个摄像头停止发送。重新连接之前，行走不会被监测。",
         "device_online": "有一个摄像头已恢复联系，行走监测已恢复。",
+        "day_result": "{name}的每日步态检查结果已出，这只是信息。{open}",
     },
 }
 DEFAULT_BODY = {"en": "New alert for {name}.{open}", "zh": "{name}有新的提醒。{open}"}

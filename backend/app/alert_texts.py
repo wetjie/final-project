@@ -64,6 +64,17 @@ TEXTS = {
                "until it reconnects."),
         "zh": "{name}的摄像头「{camera}」自 {time} 起没有联系。重新连接之前，行走不会被监测。",
     },
+    # the day's walking check as plain information, with or without an alert (owner, 30 Nov 2026)
+    "day_result_clear": {
+        "en": ("Walking pattern check for {name} on {date}: no flag raised ({walks} walks). This is information only, "
+               "not an alert. {nd}"),
+        "zh": "{name} {date} 的步态检查：没有标记（{walks} 次行走）。这只是信息，不是警告。{nd}",
+    },
+    "day_result_flagged": {
+        "en": ("Walking pattern check for {name} on {date}: flagged for a closer look ({walks} walks). This is "
+               "information only, not an alert: his usual walking has not changed enough for one. {nd}"),
+        "zh": "{name} {date} 的步态检查：被标记，建议留意（{walks} 次行走）。这只是信息，不是警告：他平时的走路还没有足够的变化。{nd}",
+    },
     "device_online": {
         "en": "The camera '{camera}' for {name} is back in contact since {time}. Walks are being monitored again.",
         "zh": "{name}的摄像头「{camera}」已于 {time} 恢复联系，行走监测已恢复。",

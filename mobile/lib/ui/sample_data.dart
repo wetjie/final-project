@@ -263,8 +263,10 @@ class Metric {
     double? usualHigh,
   }) =>
       Metric(
-        usualLow: usualLow,
-        usualHigh: usualHigh,
+        // kept unless given: Demo.metric re-applies the day's value and must not drop the range (owner's phone,
+        // 30 Nov 2026: 112 against 96 to 106 said "Usual range")
+        usualLow: usualLow ?? this.usualLow,
+        usualHigh: usualHigh ?? this.usualHigh,
         name: name,
         icon: icon,
         today: today,
@@ -509,7 +511,8 @@ List<Metric> get trendMetrics => [
   stepWidth,
 ];
 
-enum AlertKind { check, look, camera, cameraBack } // cameraBack: the camera is in contact again (U44)
+// cameraBack: the camera is in contact again (U44); info: the day's walking check, information only (30 Nov 2026)
+enum AlertKind { check, look, camera, cameraBack, info }
 
 class AlertItem {
   const AlertItem(

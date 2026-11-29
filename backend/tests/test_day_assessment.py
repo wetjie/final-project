@@ -152,7 +152,7 @@ def test_deleting_a_person_removes_their_days_and_notifications(client, user, el
     yesterday = local_date(utcnow()) - timedelta(days=1)
     short_walk(elderly["id"], yesterday, n_strides=12, step=0.65)
     finalize(now=_utc_range(yesterday)[1] + timedelta(hours=1))
-    assert DayAssessment.query.count() == 1 and Notification.query.count() == 1
+    assert DayAssessment.query.count() == 1 and Notification.query.count() == 2   # the alert + the plain day result
     assert client.delete(f"/api/v1/elderly/{elderly['id']}", headers=user["h"]).status_code == 200
     assert DayAssessment.query.count() == 0 and Notification.query.count() == 0
 

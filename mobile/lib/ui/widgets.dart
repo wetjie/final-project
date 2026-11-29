@@ -2,7 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
-import 'sample_data.dart' show demo;
+import 'sample_data.dart' show Metric, demo;
 import 'tokens.dart';
 
 /// The lilac page with the two soft waves at the top.
@@ -744,3 +744,7 @@ class TextSizeScope extends StatelessWidget {
     );
   }
 }
+
+/// "about " before an estimate's number: small and grey, so the number stands out (owner, 30 Nov 2026: too large).
+List<InlineSpan> aboutSpans(Metric m) =>
+    m.approx ? [TextSpan(text: 'about ', style: body(13, weight: FontWeight.w600, color: C.muted))] : const [];

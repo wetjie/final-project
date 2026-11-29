@@ -17,6 +17,16 @@ void main() {
     expect(alertTitleKind('device_online'), ('Camera back on', AlertKind.cameraBack));
     expect(alertTitleKind('device_offline'), ('Camera off', AlertKind.camera));
     expect(alertTitleKind('sway_change').$2, AlertKind.check);
+    // the day's result as plain information (owner, 30 Nov 2026)
+    expect(alertTitleKind('day_result'), ('Daily walking check', AlertKind.info));
+  });
+
+  testWidgets('a daily walking check is information: nothing to do, no emergency box', (t) async {
+    const a = AlertItem('day-1', 'Daily walking check', '00:05', 'no flag raised (7 walks)', AlertKind.info, 'Today');
+    await show(t, const AlertDetailScreen(a), size: const Size(390, 1400));
+    expect(find.textContaining('information'), findsWidgets);
+    expect(find.textContaining('call 999'), findsNothing);
+    expect(find.text('See the walks'), findsOneWidget);
   });
 
   testWidgets('a back-on alert says walks are watched again and asks for nothing', (t) async {

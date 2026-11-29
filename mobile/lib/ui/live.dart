@@ -77,6 +77,7 @@ Walk walkFrom(api.RecordingSummary r, {bool sway = false}) {
       'gait_change' => ('Walking changed', AlertKind.look),
       'device_offline' => ('Camera off', AlertKind.camera),
       'device_online' => ('Camera back on', AlertKind.cameraBack),
+      'day_result' => ('Daily walking check', AlertKind.info),
       _ => ('Please take a look', AlertKind.look),
     };
 

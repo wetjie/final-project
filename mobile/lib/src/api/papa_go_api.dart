@@ -209,8 +209,11 @@ class PapaGoApi {
 
   // ---------------------------------------------------------------- trends, baseline, alerts
 
+  /// Real walks only: simulated ones never show as a person's values (docs/app-issues.md F5).
   Future<Trend> trend(String elderlyId, String metric, int days) async => Trend.fromJson(
-    (await client.get('/elderly/$elderlyId/trends', query: {'metric': metric, 'days': '$days'})).data as Json,
+    (await client.get('/elderly/$elderlyId/trends', query: {'metric': metric, 'days': '$days', 'simulated': 'false'}))
+            .data
+        as Json,
   );
 
   Future<BaselineReport> baseline(String elderlyId, {required String view, required bool simulated}) async =>

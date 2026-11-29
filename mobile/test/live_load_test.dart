@@ -31,6 +31,7 @@ String _day(int ago) {
 /// One person with a walk today; trends answer only when the test lets them.
 class Server {
   final trendDays = <String>[];
+  final trendSimulated = <String?>[];
   Completer<void> trendsGo = Completer<void>()..complete();
 
   late final http.Client client = MockClient((req) async {
@@ -63,6 +64,7 @@ class Server {
       case '/elderly/e1/trends':
         final days = req.url.queryParameters['days']!;
         trendDays.add(days);
+        trendSimulated.add(req.url.queryParameters['simulated']);
         await trendsGo.future;
         return _ok({
           'metric': req.url.queryParameters['metric'],
@@ -174,6 +176,13 @@ void main() {
     await LiveData(s).load();
     await s.signOut();
     expect(cache.isEmpty, isTrue);
+  });
+
+  test('the trends ask for real walks only, never simulated ones (docs/app-issues.md F5)', () async {
+    await data.load();
+    await demo.loadYear!();
+    expect(server.trendSimulated, isNotEmpty);
+    expect(server.trendSimulated.toSet(), {'false'});
   });
 
   test('a reload asks for the year again only when it is shown again', () async {

@@ -41,7 +41,7 @@ Passwords are stored as scrypt hashes, refresh tokens and device keys as SHA-256
 | GET / DELETE | `/recordings/{id}` | Full result / delete |
 | GET | `/recordings/{id}/burst` | The kept frames of a camera walk (PGB1, real capture times) to watch an alert's walk; 404 `no_recording` when not kept |
 | POST | `/recordings/{id}/retry` | Retry a failed analysis (only while the video is still stored) |
-| GET | `/elderly/{id}/trends?metric=&days=` | Per-walk values and daily pooled values |
+| GET | `/elderly/{id}/trends?metric=&days=&simulated=` | Per-walk values and daily pooled values; `simulated=false` real walks only, `true` simulated only, absent both (the app asks for real walks: issue F5) |
 | GET | `/elderly/{id}/baseline?view=side\|front&simulated=` | Today's pooled values against the person's own baseline (M8; only cadence can alert) |
 | GET | `/elderly/{id}/day-assessments?days=` | The gait model on each day's walks pooled: `today` (provisional, never alerts) and final past `days` (docs/m4-daily-protocol.md) |
 | GET | `/notifications`; POST `/notifications/{id}/read`, `/notifications/read-all` | Alert inbox with push status (M8, docs/m8-protocol.md) |
@@ -68,7 +68,7 @@ The camera authenticates with `X-Device-Key: <device_key>`. That's the key retur
 
 | Step | Request | Notes |
 | --- | --- | --- |
-| Heartbeat | `POST /device/heartbeat` JSON `{firmware_version, uptime_s, rssi_dbm, free_heap, free_psram, last_burst_frames, last_burst_fps, temperature_c}` (all optional) | Stored as `last_heartbeat` on the device |
+| Heartbeat | `POST /device/heartbeat` JSON `{firmware_version, uptime_s, rssi_dbm, free_heap, free_psram, last_burst_frames, last_burst_fps, last_burst_seconds, last_stop_reason, last_upload, temperature_c}` (all optional; `last_upload`, firmware 0.9.9, at most 80 characters: where the last upload ended, e.g. `chunk 3/9 failed -11, round 2`) | Stored as `last_heartbeat` on the device |
 | Control | `POST /device/control` `{detection_on, local_change?}` every 5 s → `{detection_wanted, preview}` | `local_change: true` (switched on the board) makes the board's state the setting |
 | Picture | `POST /device/preview`, body one JPEG (≤ 300 KB), about every second while `preview` | Kept only as the latest frame; 409 `preview_off` once nobody watches |
 | PIR fired | `POST /device/sessions` `{"motion_detected": true}` → `201 {session_id, chunk_max_frames: 60, frame_max_bytes, session_max_frames: 1800}` | Creates a recording with status `receiving` |

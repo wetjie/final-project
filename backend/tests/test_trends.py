@@ -87,3 +87,23 @@ def test_strides_are_returned_with_the_recording(client, user, elderly, analyzer
     a = client.get(f"/api/v1/recordings/{rec['id']}", headers=user["h"]).get_json()["data"]["analysis"]
     assert a["strides"] == [{"side": "left", "start_s": 1.0, "duration_s": 1.0, "stance_pct": 61.0},
                             {"side": "right", "start_s": 2.0, "duration_s": 1.05, "stance_pct": None}]
+
+
+def test_trends_can_be_limited_to_real_or_simulated_walks(client, user, elderly, analyzer):
+    """docs/app-issues.md F5: the app's Today's assessment showed a simulated walk's cadence as a real value."""
+    analyzer.result = fake_result(cycles=12, cadence=86.0, origin="simulated")
+    client.post(f"/api/v1/elderly/{elderly['id']}/recordings", data=video_upload(origin="simulated"), headers=user["h"])
+    analyzer.result = fake_result(cycles=12, cadence=100.0, origin="local_video")
+    client.post(f"/api/v1/elderly/{elderly['id']}/recordings", data=video_upload(origin="local_video"), headers=user["h"])
+    url = f"/api/v1/elderly/{elderly['id']}/trends?metric=cadence"
+
+    def get(q=""):
+        return client.get(url + q, headers=user["h"])
+
+    real = get("&simulated=false").get_json()["data"]
+    assert [p["value"] for p in real["points"]] == [100.0] and real["daily"][0]["value"] == 100.0
+    assert real["simulated_points"] == 0
+    sim = get("&simulated=true").get_json()["data"]
+    assert [p["value"] for p in sim["points"]] == [86.0] and sim["daily"][0]["value"] == 86.0
+    assert len(get().get_json()["data"]["points"]) == 2                 # no filter: both, as before
+    assert get("&simulated=maybe").status_code == 422

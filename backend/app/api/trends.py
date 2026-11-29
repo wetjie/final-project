@@ -31,11 +31,16 @@ def trends(elderly_id):
         raise ValidationError({"metric": f"Must be one of: {', '.join(POOLABLE + POINT_ONLY)}."})
     days = int_arg("days", 30, 1, 365)
     since = utcnow() - timedelta(days=days)
+    # simulated=false: real walks only; true: simulated only; absent: both, as before (docs/app-issues.md F5)
+    raw = request.args.get("simulated")
+    if raw is not None and raw.lower() not in ("true", "false"):
+        raise ValidationError({"simulated": "Must be true or false."})
+    simulated = None if raw is None else raw.lower() == "true"
 
-    rows = metric_rows(elderly.id, metric, since)
+    rows = metric_rows(elderly.id, metric, since, simulated=simulated)
     unit = rows[0][2].unit if rows else None
     points = [{"session_id": s.id, "captured_at": iso(s.captured_at), "value": m.value, "cycles": a.cycles_detected,
                "view": a.view, "origin": s.origin, "status": m.status, "note": m.note} for s, a, m in rows]
-    daily = daily_values(elderly.id, metric, since, rows=rows if metric in POOLABLE else None)
+    daily = daily_values(elderly.id, metric, since, simulated=simulated, rows=rows if metric in POOLABLE else None)
     return ok({"metric": metric, "unit": unit, "days": days, "points": points, "daily": daily,
                "simulated_points": sum(1 for p in points if p["origin"] == "simulated")})

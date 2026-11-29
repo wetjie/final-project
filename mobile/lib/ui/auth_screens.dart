@@ -11,6 +11,15 @@ void _enter(BuildContext context) => fadeTo(context, const LoadingScreen());
 
 String _email = '';
 String _password = '';
+String _signUpName = '';
+
+/// What is wrong with Create account step 1, or null (docs/app-issues.md U39: it went on with every field empty).
+String? signUpProblem(String name, String email, String password) {
+  if (name.trim().isEmpty) return 'Enter your name.';
+  if (!RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(email.trim())) return 'Enter a valid email address.';
+  if (password.length < 8) return 'Use at least 8 characters for the password.';
+  return null;
+}
 
 /// Runs a server call; a failure becomes a message on the page.
 Future<bool> serverCall(BuildContext context, Future<void> Function() call) async {
@@ -18,7 +27,7 @@ Future<bool> serverCall(BuildContext context, Future<void> Function() call) asyn
     await call();
     return true;
   } on ApiException catch (e) {
-    if (context.mounted) toast(context, e.message);
+    if (context.mounted) toast(context, e.describe()); // which field is wrong and why, not just "Invalid input." (U39)
     return false;
   }
 }
@@ -190,7 +199,10 @@ class RegisterScreen extends StatelessWidget {
             label: 'Your name',
             icon: Icons.person_outline_rounded,
             hint: 'Full name',
-            onChanged: (v) => demo.userName = v,
+            onChanged: (v) {
+              demo.userName = v;
+              _signUpName = v;
+            },
           ),
           Field(
             label: 'Email',
@@ -223,7 +235,11 @@ class RegisterScreen extends StatelessWidget {
             password: true,
             onChanged: (v) => _password = v,
           ),
-          SoftButton('Next', onTap: () => go(context, const RegisterElderScreen())),
+          SoftButton('Next', onTap: () {
+            final problem = signUpProblem(_signUpName, _email, _password);
+            if (problem != null) return toast(context, problem);
+            go(context, const RegisterElderScreen());
+          }),
           _SwitchLine('Already have an account? ', 'Log in', () => Navigator.pop(context)),
         ],
       ),

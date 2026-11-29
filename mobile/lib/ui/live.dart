@@ -19,18 +19,60 @@ LiveData? live;
 
 /// The days the person's alerts mark: a sway check outranks a walking change. Simulated alerts (tests, demo devices)
 /// stay in the inbox only and never colour a real day (found 20 Nov 2026, after the simulated push test).
+/// A model day flag (`gait_pattern_flag`, sent with MODEL_FLAG_ALERTS=with_baseline_change when the model and the
+/// personal baseline both fire; owner, 29 Nov 2026) is a walking change too; it is sent when the day is finalised,
+/// after midnight, so it marks the day it is about (`details.date`).
 Map<String, Day> dayKindsFrom(Iterable<api.AlertItem> inbox) {
   final kinds = <String, Day>{};
   for (final a in inbox.where((a) => !a.isSimulated)) {
-    final key = _dayLabel.format(a.createdAt);
+    final assessed = a.alertType == 'gait_pattern_flag' ? DateTime.tryParse('${a.details?['date'] ?? ''}') : null;
+    final key = _dayLabel.format(assessed ?? a.createdAt);
     if (a.alertType == 'sway_change') {
       kinds[key] = Day.check;
-    } else if (a.alertType == 'gait_change' && kinds[key] != Day.check) {
+    } else if ((a.alertType == 'gait_change' || a.alertType == 'gait_pattern_flag') && kinds[key] != Day.check) {
       kinds[key] = Day.look;
     }
   }
   return kinds;
 }
+
+/// Short labels of the gait engine's quality issue codes; the walk's page shows the engine's own sentence.
+const _issueLabels = {
+  'too_short': 'Too short',
+  'too_long': 'Too long',
+  'low_frame_rate': 'Low frame rate',
+  'no_person': 'No one seen',
+  'body_not_in_frame': 'Body out of view',
+  'low_pose_coverage': 'Body unclear',
+  'low_leg_visibility': 'Legs unclear',
+  'unsupported_view': 'No clear view',
+  'too_dark': 'Too dark',
+  'too_bright': 'Too bright',
+};
+
+/// One recording as a walk of the day. A walk without a measured result says why (docs/app-issues.md U22): still
+/// being analysed, not received in full, could not be analysed, or the quality check's own reason.
+Walk walkFrom(api.RecordingSummary r, {bool sway = false}) {
+  final time = _time.format(r.capturedAt);
+  if (r.qualityPassed == true) {
+    return Walk(time, true, sway ? WalkTag.bigSway : WalkTag.asUsual, strides: r.cycles ?? 0, id: r.id, view: r.view);
+  }
+  final (reason, note) = switch (r.status) {
+    'receiving' || 'queued' || 'processing' => ('Analysing', 'This walk is still being received or analysed.'),
+    'failed' when r.errorCode == 'upload_incomplete' => (
+      'Not received',
+      'The camera did not send this walk in full, so it could not be analysed.',
+    ),
+    'failed' => ('Not analysed', 'This walk could not be analysed.'),
+    _ => (_issueLabels[r.issueCode] ?? 'Not measured', r.issueMessage ?? 'This walk did not pass the quality check.'),
+  };
+  return Walk(time, true, WalkTag.noResult, strides: 0, id: r.id, reason: reason, note: note);
+}
+
+/// A day's colour: its alerts first; otherwise "No alert" only when at least one walk was analysed, else too few
+/// (docs/app-issues.md U33: a day of failed uploads said "No alert").
+Day dayKind(String key, Map<String, Day> alertKinds, Map<String, List<Walk>> walksByDay) =>
+    alertKinds[key] ?? ((walksByDay[key] ?? const []).any((w) => w.analysed) ? Day.clear : Day.tooFew);
 
 /// The model's day result in words; a day not assessed says why (docs/app-issues.md U10: one walk gave too few
 /// whole steps per foot and too few steady strides, and the app only said "Not assessed").
@@ -71,6 +113,22 @@ final _dayLabel = DateFormat('EEE d MMM');
 final _time = DateFormat('HH:mm');
 
 String _fmt(double? v, int digits) => v == null ? dash : v.toStringAsFixed(digits);
+
+/// A measure's usual range in words and the numbers it is judged against (docs/app-issues.md U32, U37). Only the
+/// measure's own baseline entry counts: an estimate has none and is never given another measure's days.
+(String, double?, double?) usualFrom(api.BaselineReport report, String apiName, String unit, int digits) {
+  final mine = report.metrics.where((m) => m.metric == apiName).firstOrNull;
+  if (mine == null) return ('This is an estimate, so it is not compared with his usual.', null, null);
+  if (mine.mean != null) {
+    final sd = mine.sd ?? 0;
+    final (lo, hi) = (_fmt(mine.mean! - sd, digits), _fmt(mine.mean! + sd, digits));
+    return ('About $lo to $hi $unit.', double.tryParse(lo), double.tryParse(hi));
+  }
+  if (mine.baselineDays < mine.neededDays) {
+    return ('Still learning the usual range: ${mine.baselineDays} of ${mine.neededDays} days.', null, null);
+  }
+  return ('Still learning the usual range: more full days of walking are needed.', null, null);
+}
 
 class _Source {
   const _Source(this.base, this.apiName, this.digits);
@@ -221,15 +279,15 @@ class LiveData {
     final inboxF = _api.alerts(limit: 100);
     final devicesF = _api.devices(person.id);
     final baselineF = _api.baseline(person.id, view: 'front', simulated: false);
-    final pushF = _api.notificationsEnabled();
+    final settingsF = _api.settings();
     final assessedF = _api.dayAssessments(person.id, days: 30);
-    await Future.wait<Object>([detailF, recordingsF, inboxF, devicesF, baselineF, pushF, assessedF]);
+    await Future.wait<Object>([detailF, recordingsF, inboxF, devicesF, baselineF, settingsF, assessedF]);
     if (generation != _generation) return; // a newer load is on its way
     final detail = await detailF;
     final devices = await devicesF;
     final assessed = await assessedF;
     _baseline = await baselineF;
-    d.toggles['push'] = await pushF;
+    _applySettings(await settingsF);
     final recordings = (await recordingsF).items.where((r) => !r.isSimulated).toList();
     final inbox = (await inboxF).items.where((a) => a.elderlyId == person.id).toList();
 
@@ -274,7 +332,7 @@ class LiveData {
     for (var i = 0; i < 30; i++) {
       final date = DateTime(now.year, now.month, now.day - i);
       final key = _dayLabel.format(date);
-      final kind = dayKinds[key] ?? (byDay.containsKey(key) ? Day.clear : Day.tooFew);
+      final kind = dayKind(key, dayKinds, byDay);
       days.add(DayRow(i == 0 ? 'Today, $key' : key, kind));
     }
 
@@ -402,15 +460,7 @@ class LiveData {
   /// [t] covers 90 days; [year] the whole year once the Year chart asked for it.
   Metric _metric(_Source s, api.Trend t, api.Trend? year, String todayKey, api.BaselineReport report) {
     final isToday = t.daily.where((d) => d.date.toIso8601String().startsWith(todayKey) && d.value != null);
-    final mine = report.metrics.where((m) => m.metric == s.apiName).firstOrNull;
-    final any = mine ?? report.metrics.firstOrNull;
-    final String usual;
-    if (mine?.mean != null) {
-      final sd = mine!.sd ?? 0;
-      usual = 'About ${_fmt(mine.mean! - sd, s.digits)} to ${_fmt(mine.mean! + sd, s.digits)} ${s.base.longUnit}.';
-    } else {
-      usual = 'Still learning the usual range: ${any?.baselineDays ?? 0} of ${any?.neededDays ?? 7} days.';
-    }
+    final (usual, low, high) = usualFrom(report, s.apiName, s.base.longUnit, s.digits);
     (List<double>, String) range(int days, api.Trend t) {
       final since = DateTime.now().subtract(Duration(days: days));
       final v = [
@@ -430,6 +480,8 @@ class LiveData {
       usual: usual,
       ranges: ranges,
       series: [for (var r = 0; r < 3; r++) trendSeries(points(r == 2 ? year ?? t : t), now, r)],
+      usualLow: low,
+      usualHigh: high,
     );
   }
 
@@ -442,17 +494,7 @@ class LiveData {
     return [for (final x in v) 44 - (x - lo) / (hi - lo) * 32];
   }
 
-  Walk _walk(api.RecordingSummary r) => Walk(
-    _time.format(r.capturedAt),
-    true,
-    r.qualityPassed != true
-        ? WalkTag.tooShort
-        : _swaySessions.contains(r.id)
-        ? WalkTag.bigSway
-        : WalkTag.asUsual,
-    strides: r.cycles ?? 0,
-    id: r.id,
-  );
+  Walk _walk(api.RecordingSummary r) => walkFrom(r, sway: _swaySessions.contains(r.id));
 
   AlertItem _alert(api.AlertItem a, DateTime now) {
     final (title, kind) = switch (a.alertType) {
@@ -499,8 +541,36 @@ class LiveData {
   Future<void> _read(String id) => session.api.markAlertRead(id);
   Future<void> _readAll() => session.api.markAllAlertsRead();
 
+  /// Settings switch -> the server's field (docs/app-issues.md U48).
+  static const _switchFields = {
+    'push': 'notification_enabled',
+    'red': 'alert_sway',
+    'yellow': 'alert_walking',
+    'grey': 'alert_camera',
+  };
+
+  void _applySettings(api.MemberSettings s) {
+    demo.toggles
+      ..['push'] = s.pushOn
+      ..['red'] = s.sway
+      ..['yellow'] = s.walking
+      ..['grey'] = s.camera
+      // recordings are kept on the server for retentionHours: the alert's recording can be watched (U41)
+      ..['clips'] = (s.retentionHours ?? 0) > 0;
+    demo
+      ..cameraOfflineAfterS = s.cameraOfflineAfterS
+      ..retentionHours = s.retentionHours;
+  }
+
   Future<void> _toggle(String key, bool on) async {
-    if (key == 'push') await session.api.setNotificationsEnabled(on);
+    final field = _switchFields[key];
+    if (field == null) return;
+    try {
+      _applySettings(await session.api.updateSettings({field: on}));
+      demo.update(() {});
+    } catch (_) {
+      demo.update(() => demo.toggles[key] = !on); // not saved: the switch goes back
+    }
   }
 
   /// One walk's values for Walk detail, by metric name.

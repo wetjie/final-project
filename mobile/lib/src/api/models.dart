@@ -91,7 +91,16 @@ class RecordingSummary {
       view = j['view'] as String?,
       cycles = j['cycles_detected'] as int?,
       swayPeak = _num(j['sway_peak']),
-      outcome = j['assessment_outcome'] as String?;
+      outcome = j['assessment_outcome'] as String?,
+      errorCode = j['error_code'] as String?,
+      issueCode = (j['quality_issue'] as Json?)?['code'] as String?,
+      issueMessage = (j['quality_issue'] as Json?)?['message'] as String?;
+
+  /// Why there is no result (docs/app-issues.md U22): the failure's code, e.g. `upload_incomplete`, or the first
+  /// quality issue of a walk that did not pass, e.g. `low_frame_rate`, with the engine's own sentence.
+  final String? errorCode;
+  final String? issueCode;
+  final String? issueMessage;
 
   final String id;
 
@@ -284,6 +293,21 @@ class BaselineReport {
   final String alertMetric;
   final List<BaselineMetric> metrics;
   final String note;
+}
+
+/// GET/PUT /me/settings: the member's switches, and the server's real camera-offline time and recording retention.
+class MemberSettings {
+  MemberSettings.fromJson(Json j)
+    : pushOn = j['notification_enabled'] as bool,
+      sway = j['alert_sway'] as bool? ?? true,
+      walking = j['alert_walking'] as bool? ?? true,
+      camera = j['alert_camera'] as bool? ?? true,
+      cameraOfflineAfterS = (j['camera_offline_after_s'] as num?)?.toInt(),
+      retentionHours = (j['recording_retention_hours'] as num?)?.toInt();
+
+  final bool pushOn, sway, walking, camera;
+  final int? cameraOfflineAfterS;
+  final int? retentionHours;
 }
 
 class AlertItem {

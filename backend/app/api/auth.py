@@ -1,12 +1,12 @@
 """Accounts: register, login, refresh, logout, profile and settings."""
 from __future__ import annotations
 
-from flask import g
+from flask import current_app, g
 from sqlalchemy.exc import IntegrityError
 from werkzeug.exceptions import Conflict, Unauthorized
 
 from ..extensions import db
-from ..models import Account, FamilyMember, PushToken, Setting, utcnow
+from ..models import Account, FamilyMember, PushToken, RefreshToken, Setting, utcnow
 from ..responses import ok
 from ..security import find_refresh_token, hash_password, issue_tokens, require_auth, verify_password
 from ..alert_texts import LANGUAGES
@@ -77,6 +77,28 @@ def logout():
     return ok({"logged_out": True})
 
 
+@api_v1.post("/me/password")
+@require_auth
+def change_password():
+    """Change the password (docs/app-issues.md U49). The current one must be right; the new one follows the sign-up
+    rule and is hashed the same way. Every refresh token of the account is ended, so other signed-in phones must sign
+    in again; this request's access token stays valid until it expires."""
+    v = (Fields(json_body())
+         .string("current_password", required=True, max_len=128)
+         .string("new_password", required=True, min_len=PASSWORD_MIN, max_len=128)
+         .done())
+    account = g.account
+    if not verify_password(account.password_hash, v["current_password"]):
+        raise Unauthorized("The current password is not right.")
+    account.password_hash = hash_password(v["new_password"])
+    now = utcnow()
+    for row in RefreshToken.query.filter_by(account_id=account.id, revoked_at=None):
+        row.revoked_at = now
+    tokens = issue_tokens(account)                 # this phone stays signed in with new tokens
+    db.session.commit()
+    return ok({"changed": True, "tokens": tokens})
+
+
 @api_v1.get("/me")
 @require_auth
 def me():
@@ -96,27 +118,38 @@ def update_me():
     return ok(g.family_member.to_dict())
 
 
+def _settings_out():
+    """The member's settings, plus what the server really does, so the app can say it (docs/app-issues.md U41)."""
+    return {**g.family_member.setting.to_dict(),
+            "camera_offline_after_s": current_app.config["DEVICE_OFFLINE_AFTER_S"],
+            "recording_retention_hours": current_app.config["FRAME_RETENTION_HOURS"]}
+
+
 @api_v1.get("/me/settings")
 @require_auth
 def get_settings():
-    return ok(g.family_member.setting.to_dict())
+    return ok(_settings_out())
+
+
+SWITCHES = ("notification_enabled", "alert_sway", "alert_walking", "alert_camera")
 
 
 @api_v1.put("/me/settings")
 @require_auth
 def put_settings():
-    """Either setting or both; the other one is kept."""
+    """Any of the settings; the others are kept."""
     body = json_body()
-    v = Fields(body).boolean("notification_enabled").string("language", choices=LANGUAGES).done()
+    f = Fields(body)
+    for name in SWITCHES:
+        f = f.boolean(name)
+    v = f.string("language", choices=LANGUAGES).done()
     if not v:
-        raise ValidationError({"body": "Send notification_enabled and/or language."})
+        raise ValidationError({"body": f"Send at least one of: {', '.join(SWITCHES)}, language."})
     setting = g.family_member.setting
-    if "notification_enabled" in v:
-        setting.notification_enabled = v["notification_enabled"]
-    if "language" in v:
-        setting.language = v["language"]
+    for name, value in v.items():
+        setattr(setting, name, value)
     db.session.commit()
-    return ok(g.family_member.setting.to_dict())
+    return ok(_settings_out())
 
 
 PUSH_PLATFORMS = ("android", "ios")

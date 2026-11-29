@@ -557,7 +557,7 @@ class _TodayWalks extends StatelessWidget {
                         height: 16,
                         decoration: BoxDecoration(
                           color: switch (w.tag) {
-                            WalkTag.tooShort => const Color(0xFFA3AEBD),
+                            WalkTag.noResult => const Color(0xFFA3AEBD),
                             WalkTag.bigSway => C.redDot,
                             _ => w.towards ? C.teal : C.brand,
                           },
@@ -630,7 +630,7 @@ class _DayLine extends StatelessWidget {
           last = left.toDouble();
           final color = g.any((w) => w.tag == WalkTag.bigSway)
               ? C.redDot
-              : g.every((w) => w.tag == WalkTag.tooShort)
+              : g.every((w) => w.tag == WalkTag.noResult)
               ? const Color(0xFFA3AEBD)
               : C.teal;
           dots.add(
@@ -673,6 +673,21 @@ class _DayLine extends StatelessWidget {
   }
 }
 
+/// The day assessment's pill: today's alert state, or the picked day's own result; a day without an analysed walk
+/// never says "No alert" (docs/app-issues.md U33).
+(String, Color, Color) assessmentPill(HomeState state, {required bool isToday, Day? day, bool checked = false}) {
+  if (isToday && state == HomeState.yellow) return ('Please take a look', C.yellowInk, C.yellowTint);
+  if (isToday && state == HomeState.red) {
+    return checked ? ('Checked', C.greenInk, C.greenTint) : (say('Check on him'), C.redInk, C.redTint);
+  }
+  return switch (day) {
+    Day.check when !isToday => (say('Check on him'), C.redInk, C.redTint),
+    Day.look when !isToday => ('Please take a look', C.yellowInk, C.yellowTint),
+    Day.tooFew => ('Too few walks', C.greyInk, C.greyTint),
+    _ => ('No alert', const Color(0xFF334E68), const Color(0xFFE8EEF5)),
+  };
+}
+
 class _Assessment extends StatelessWidget {
   const _Assessment(this.state, this.checked);
   final HomeState state;
@@ -682,12 +697,8 @@ class _Assessment extends StatelessWidget {
   Widget build(BuildContext context) {
     final look = state == HomeState.yellow;
     final red = state == HomeState.red;
-    final (pill, ink, tint) = switch (demo.homeIsToday ? state : HomeState.green) {
-      HomeState.yellow => ('Please take a look', C.yellowInk, C.yellowTint),
-      HomeState.red when checked => ('Checked', C.greenInk, C.greenTint),
-      HomeState.red => (say('Check on him'), C.redInk, C.redTint),
-      _ => ('No alert', const Color(0xFF334E68), const Color(0xFFE8EEF5)),
-    };
+    final (pill, ink, tint) = assessmentPill(state, isToday: demo.homeIsToday, day: demo.dayKindOn(demo.homeDay),
+        checked: checked);
     return CardBox(
       child: Column(
         children: [

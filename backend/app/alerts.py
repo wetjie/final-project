@@ -335,7 +335,7 @@ def _notify(elderly, alert_type, text, details, dedup_key, session, simulated) -
 
 def _push(n: Notification, member) -> None:
     """Push channel. The inbox row exists whatever happens here."""
-    if member.setting is not None and not member.setting.notification_enabled:
+    if member.setting is not None and not member.setting.pushes(n.alert_type):   # all alerts, or this kind (U48)
         n.push_status = "muted"
         return
     provider = _cfg("PUSH_PROVIDER")

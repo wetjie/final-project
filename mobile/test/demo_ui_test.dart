@@ -135,7 +135,7 @@ void main() {
       expect(walks.where((w) => w.tag == WalkTag.bigSway).isNotEmpty, s == HomeState.red);
       expect(demo.alerts.any((a) => a.group == 'Today'), s != HomeState.green);
     }
-    expect(demo.walksOn('Mon 26 Oct').single.tag, WalkTag.tooShort);
+    expect(demo.walksOn('Mon 26 Oct').single.tag, WalkTag.noResult);
     expect(demo.walksOn('Sat 3 Jan'), isEmpty);
   });
 

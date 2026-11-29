@@ -52,18 +52,41 @@ const _earlierDays = [
   DayRow('Tue 20 Oct', Day.look),
 ];
 
-enum WalkTag { asUsual, tooShort, bigSway }
+/// noResult: no measured result (still being analysed, not received, not analysed, or a failed quality check;
+/// `Walk.reason` says which, docs/app-issues.md U22).
+enum WalkTag { asUsual, noResult, bigSway }
 
 class Walk {
-  const Walk(this.time, this.towards, this.tag, {this.strides = 7, this.alert, this.id});
+  const Walk(
+    this.time,
+    this.towards,
+    this.tag, {
+    this.strides = 7,
+    this.alert,
+    this.id,
+    this.view,
+    this.reason,
+    this.note,
+  });
   final String time;
   final bool towards;
   final WalkTag tag;
   final int strides;
   final String? alert; // id of the alert this walk raised
   final String? id; // the recording, in the connected app
+  final String? view; // connected app: 'front' | 'side' | null (no view decided)
+  final String? reason; // short label of a walk without a result, e.g. 'Analysing', 'Low frame rate'
+  final String? note; // one sentence saying why, from the server where it has one
 
-  String get direction => id != null ? 'Front view' : (towards ? 'Towards camera' : 'Away from camera');
+  bool get analysed => tag != WalkTag.noResult;
+
+  String get direction => id == null
+      ? (towards ? 'Towards camera' : 'Away from camera')
+      : switch (view) {
+          'front' => 'Front view',
+          'side' => 'Side view',
+          _ => '',
+        };
 
   /// Minutes after midnight.
   int get minutes {
@@ -82,7 +105,7 @@ const _todayWalks = [
   Walk('10:42', true, WalkTag.asUsual),
   Walk('10:20', false, WalkTag.asUsual),
   Walk('09:51', false, WalkTag.asUsual),
-  Walk('09:18', true, WalkTag.tooShort, strides: 2),
+  Walk('09:18', true, WalkTag.noResult, strides: 2),
   Walk('07:50', true, WalkTag.asUsual),
   Walk('07:20', false, WalkTag.asUsual),
 ];
@@ -177,7 +200,23 @@ class Metric {
     this.note = 'Inside his usual range',
     this.ranges,
     this.series,
+    this.usualLow,
+    this.usualHigh,
   });
+
+  /// The connected app: the usual range shown in words ("About 96 to 102"), so a value can be judged against it
+  /// (docs/app-issues.md U32). Null while the range is not known.
+  final double? usualLow;
+  final double? usualHigh;
+
+  /// Below, inside or above the usual range shown; null when there is no range or no value.
+  Flag? judge(String value) {
+    final v = double.tryParse(value.replaceAll('≈', '').trim());
+    if (v == null || usualLow == null || usualHigh == null) return null;
+    if (v < usualLow!) return Flag.low;
+    if (v > usualHigh!) return Flag.high;
+    return Flag.none;
+  }
   final String name;
   final IconData icon;
   final String today; // Home tile
@@ -212,8 +251,12 @@ class Metric {
     required String usual,
     List<(List<double>, String)>? ranges,
     List<TrendSeries>? series,
+    double? usualLow,
+    double? usualHigh,
   }) =>
       Metric(
+        usualLow: usualLow,
+        usualHigh: usualHigh,
         name: name,
         icon: icon,
         today: today,
@@ -719,6 +762,25 @@ class Demo extends ChangeNotifier {
         : 'Since ${clockOrDate(t, now)}. Walks after that are not seen.';
   }
   bool get clipsOn => toggles['clips']!;
+
+  /// What the server really does (docs/app-issues.md U41); the sample design uses the same values as Azure.
+  int? cameraOfflineAfterS = 180;
+  int? retentionHours = 168;
+
+  String get cameraOffAfterText {
+    final s = cameraOfflineAfterS;
+    if (s == null) return 'When the camera stops sending';
+    final m = (s / 60).round();
+    return s < 60 ? 'No contact for $s seconds' : (m == 1 ? 'No contact for 1 minute' : 'No contact for $m minutes');
+  }
+
+  String get retentionText {
+    final h = retentionHours;
+    if (h == null) return 'Kept for a short time, then deleted';
+    if (h == 0) return 'Deleted after each walk is analysed';
+    final d = (h / 24).round();
+    return h < 48 ? 'Kept for $h hours, then deleted' : 'Kept for $d days, then deleted';
+  }
   bool get redChecked => checked.contains(bannerId);
   String get bannerId => live ? (banner?.id ?? '') : 'today-red';
 
@@ -730,6 +792,12 @@ class Demo extends ChangeNotifier {
 
   /// Newest first; the first seven are this week.
   List<DayRow> get days => live ? _liveDays : [DayRow('Today, $today', todayDay), ..._earlierDays];
+
+  /// The result of one day of the list ("Mon 23 Nov" or "Today, Sun 29 Nov"); null when it is not in the list.
+  Day? dayKindOn(String label) {
+    final d = label.replaceFirst('Today, ', '');
+    return days.where((r) => r.date.replaceFirst('Today, ', '') == d).firstOrNull?.day;
+  }
 
   List<AlertItem> get alerts => live ? _liveAlerts : _sampleAlerts;
 
@@ -752,7 +820,7 @@ class Demo extends ChangeNotifier {
       if (home != HomeState.red) return _todayWalks;
       return [const Walk('10:42', true, WalkTag.bigSway, alert: 'today-red'), ..._todayWalks.skip(1)];
     }
-    if (d == 'Mon 26 Oct') return const [Walk('08:12', true, WalkTag.tooShort, strides: 2)];
+    if (d == 'Mon 26 Oct') return const [Walk('08:12', true, WalkTag.noResult, strides: 2)];
     if (d == 'Fri 23 Oct') return const [Walk('16:05', true, WalkTag.bigSway, alert: 'red-23'), ..._usualDay];
     return _earlierDays.any((r) => r.date == d) ? _usualDay : const [];
   }

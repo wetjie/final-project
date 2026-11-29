@@ -32,12 +32,15 @@ def test_language_defaults_to_english_and_can_be_changed(client, user):
     assert client.get(SETTINGS, headers=user["h"]).get_json()["data"]["language"] == "en"
     chinese(client, user["h"])
     data = client.get(SETTINGS, headers=user["h"]).get_json()["data"]
-    assert data == {"notification_enabled": True, "language": "zh"}   # the other setting is unchanged
+    assert {k: data[k] for k in ("notification_enabled", "language")} == {"notification_enabled": True, "language": "zh"}
+    assert data["alert_sway"] is True                                   # the other settings are unchanged
 
 
 def test_settings_accept_either_field_and_validate(client, user):
     r = client.put(SETTINGS, json={"notification_enabled": False}, headers=user["h"])
-    assert r.get_json()["data"] == {"notification_enabled": False, "language": "en"}
+    data = r.get_json()["data"]          # plus the alert kinds and server facts since 29 Nov (app-issues U41, U48)
+    assert {k: data[k] for k in ("notification_enabled", "language")} == {"notification_enabled": False, "language": "en"}
+    assert {"alert_sway", "alert_walking", "alert_camera", "camera_offline_after_s"} <= set(data)
     for body in ({"language": "fr"}, {"language": ""}, {}):
         r = client.put(SETTINGS, json=body, headers=user["h"])
         assert r.status_code == 422 and r.get_json()["error"]["code"] == "validation_error"

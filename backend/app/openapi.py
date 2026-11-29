@@ -70,6 +70,11 @@ def spec() -> dict:
                 "patch": _op("Update name / phone / relationship", body=_ref("FamilyMemberUpdate"), errors=("401", "422"))},
         "/me/settings": {"get": _op("Settings", errors=("401",)),
                          "put": _op("Update settings", body=_ref("Settings"), errors=("401", "422"))},
+        "/me/password": {
+            "post": _op("Change the password; other signed-in sessions end, this one gets new tokens",
+                        body={"type": "object", "required": ["current_password", "new_password"],
+                              "properties": {"current_password": s, "new_password": {"type": "string", "minLength": 8}}},
+                        errors=("401", "422"))},
         "/me/push-token": {
             "post": _op("Register this phone for push notifications (Firebase Cloud Messaging token); a token already "
                         "registered to another account moves to this one",
@@ -220,8 +225,11 @@ def spec() -> dict:
                 "RefreshBody": {"type": "object", "required": ["refresh_token"], "properties": {"refresh_token": s}},
                 "FamilyMemberUpdate": {"type": "object", "properties": {"full_name": s, "phone_number": s,
                                                                          "relationship": s}},
-                "Settings": {"type": "object", "required": ["notification_enabled"],
-                             "properties": {"notification_enabled": {"type": "boolean"}}},
+                "Settings": {"type": "object",       # any of them; the others are kept (app-issues U48)
+                             "properties": {"notification_enabled": {"type": "boolean"},
+                                            "language": {"type": "string", "enum": ["en", "zh"]},
+                                            "alert_sway": {"type": "boolean"}, "alert_walking": {"type": "boolean"},
+                                            "alert_camera": {"type": "boolean"}}},
                 "Elderly": {"type": "object", "properties": {"full_name": s, "age": {"type": "integer", "minimum": 0,
                                                                                       "maximum": 130},
                                                               "gender": {"type": "string",

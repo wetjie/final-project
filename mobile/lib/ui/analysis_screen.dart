@@ -7,6 +7,16 @@ import 'trend_chart.dart';
 import 'walk_screens.dart';
 import 'widgets.dart';
 
+/// The trend card's pill: the average judged against the usual range shown (docs/app-issues.md U32).
+(String, Color, Color) trendPill(Metric m, String average) => switch (m.judge(average)) {
+  Flag.low => ('Lower than usual', C.yellowInk, C.yellowTint),
+  Flag.high => ('Higher than usual', C.yellowInk, C.yellowTint),
+  Flag.none => ('Usual range', C.greenInk, C.greenTint),
+  null when m.usual.startsWith('Still') => ('Still learning', C.greyInk, C.greyTint),
+  null when m.usual.startsWith('This is an estimate') => ('Estimate', C.link, C.skyTint),
+  null => ('Usual range', C.greenInk, C.greenTint), // sample data: the design's range
+};
+
 class AnalysisScreen extends StatefulWidget {
   const AnalysisScreen({super.key});
 
@@ -152,7 +162,10 @@ class _AnalysisScreenState extends State<AnalysisScreen> {
                 ),
               ),
               if (m.kind != MetricKind.notAccurate)
-                Pill(m.usual.startsWith('Still') ? 'Still learning' : 'Usual range', color: C.greenInk, bg: C.greenTint)
+                Builder(builder: (_) {
+                  final (label, ink, tint) = trendPill(m, average);
+                  return Pill(label, color: ink, bg: tint);
+                })
               else
                 const Pill('Not accurate', color: Color(0xFF6B5A1E), bg: Color(0xFFF6EED6)),
             ],

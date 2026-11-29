@@ -76,6 +76,19 @@ class PapaGoApi {
   Future<bool> notificationsEnabled() async =>
       ((await client.get('/me/settings')).data as Json)['notification_enabled'] as bool;
 
+  /// Change the password (docs/app-issues.md U49); other signed-in phones must sign in again.
+  Future<void> changePassword(String current, String next) async {
+    final data = (await client.post('/me/password', {'current_password': current, 'new_password': next})).data as Json;
+    if (data['tokens'] != null) await client.saveTokens(data['tokens'] as Json); // this phone stays signed in
+  }
+
+  /// All of this member's settings, with what the server really does (docs/app-issues.md U41, U48).
+  Future<MemberSettings> settings() async => MemberSettings.fromJson((await client.get('/me/settings')).data as Json);
+
+  /// Change some settings (e.g. {'alert_camera': false}); returns all of them as saved.
+  Future<MemberSettings> updateSettings(Json changes) async =>
+      MemberSettings.fromJson((await client.put('/me/settings', changes)).data as Json);
+
   Future<bool> setNotificationsEnabled(bool on) async =>
       ((await client.put('/me/settings', {'notification_enabled': on})).data as Json)['notification_enabled'] as bool;
 

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import 'tokens.dart';
@@ -233,18 +235,42 @@ class ChipBtn extends StatelessWidget {
 }
 
 /// The light gradient button. Never a dark solid one.
-class SoftButton extends StatelessWidget {
+/// The main button. When [onTap] returns a Future (it waits for the server), the button shows a spinner and ignores
+/// more taps until it ends, so the user sees the tap worked (docs/app-issues.md U26).
+class SoftButton extends StatefulWidget {
   const SoftButton(this.text, {super.key, required this.onTap, this.icon});
   final String text;
-  final VoidCallback onTap;
+  final FutureOr<void> Function() onTap;
   final IconData? icon;
+
+  @override
+  State<SoftButton> createState() => _SoftButtonState();
+}
+
+class _SoftButtonState extends State<SoftButton> {
+  bool _busy = false;
+
+  Future<void> _tap() async {
+    if (_busy) return;
+    final result = widget.onTap();
+    if (result is! Future) return;
+    setState(() => _busy = true);
+    try {
+      await result;
+    } catch (_) {
+      // the action reports its own errors; the button only stops waiting
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
     return Semantics(
       button: true,
+      label: _busy ? '${widget.text}, please wait' : null,
       child: Tap(
-        onTap: onTap,
+        onTap: _tap,
         child: Container(
           height: 52,
           alignment: Alignment.center,
@@ -252,8 +278,18 @@ class SoftButton extends StatelessWidget {
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              if (icon != null) ...[Icon(icon, size: 20, color: C.violet), const SizedBox(width: 8)],
-              Text(text, style: head(16, weight: FontWeight.w700, color: C.violet)),
+              if (_busy) ...[
+                const SizedBox(
+                  width: 18,
+                  height: 18,
+                  child: CircularProgressIndicator(strokeWidth: 2.4, color: C.violet),
+                ),
+                const SizedBox(width: 10),
+              ] else if (widget.icon != null) ...[
+                Icon(widget.icon, size: 20, color: C.violet),
+                const SizedBox(width: 8),
+              ],
+              Text(widget.text, style: head(16, weight: FontWeight.w700, color: _busy ? C.violetSoft : C.violet)),
             ],
           ),
         ),
@@ -524,7 +560,8 @@ class DropField extends StatefulWidget {
 }
 
 class _DropFieldState extends State<DropField> {
-  late String? _value = widget.initial;
+  // an empty or unknown starting value shows the hint instead of breaking the menu (e.g. a person with no gender)
+  late String? _value = widget.options.contains(widget.initial) ? widget.initial : null;
 
   @override
   Widget build(BuildContext context) {

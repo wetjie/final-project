@@ -20,6 +20,8 @@ from __future__ import annotations
 import uuid
 from datetime import datetime, timezone
 
+import sqlalchemy as sa
+
 from .extensions import db
 
 
@@ -99,10 +101,25 @@ class Setting(db.Model):
     notification_enabled = db.Column(db.Boolean, nullable=False, default=True)
     # en | zh: the app's language and the language of this member's alerts and pushes (docs/language-protocol.md)
     language = db.Column(db.String(8), nullable=False, default="en", server_default="en")
+    # push each kind of alert to this member's phone (docs/app-issues.md U48); off = inbox only
+    alert_sway = db.Column(db.Boolean, nullable=False, default=True, server_default=sa.true())
+    alert_walking = db.Column(db.Boolean, nullable=False, default=True, server_default=sa.true())
+    alert_camera = db.Column(db.Boolean, nullable=False, default=True, server_default=sa.true())
     family_member = db.relationship("FamilyMember", back_populates="setting")
 
     def to_dict(self):
-        return {"notification_enabled": self.notification_enabled, "language": self.language}
+        return {"notification_enabled": self.notification_enabled, "language": self.language,
+                "alert_sway": self.alert_sway, "alert_walking": self.alert_walking, "alert_camera": self.alert_camera}
+
+    def pushes(self, alert_type: str) -> bool:
+        """Whether this member wants a push for this kind of alert."""
+        kind = ALERT_KINDS.get(alert_type)
+        return self.notification_enabled and (kind is None or getattr(self, kind))
+
+
+# which switch covers which alert type (U48); unknown types follow notification_enabled only
+ALERT_KINDS = {"sway_change": "alert_sway", "gait_change": "alert_walking", "gait_pattern_flag": "alert_walking",
+               "gait_pattern_flag_repeated": "alert_walking", "device_offline": "alert_camera"}
 
 
 class PushToken(db.Model):
@@ -219,6 +236,10 @@ class MonitoringSession(db.Model):
             "cycles_detected": None if a is None else a.cycles_detected,
             "sway_peak": None if a is None else a.sway_peak,
             "assessment_outcome": None if a is None or a.assessment is None else a.assessment.outcome,
+            # why a walk has no result (docs/app-issues.md U22): the failure's code, or the first quality issue
+            "error_code": self.error_code,
+            "quality_issue": (None if a is None or a.quality_passed or not a.quality_issues
+                              else {k: a.quality_issues[0].get(k) for k in ("code", "message")}),
         }
 
 

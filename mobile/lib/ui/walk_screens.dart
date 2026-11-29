@@ -6,9 +6,10 @@ import 'sample_data.dart';
 import 'tokens.dart';
 import 'widgets.dart';
 
-(String, Color, Color) walkTag(WalkTag t) => switch (t) {
+/// A walk's pill: a walk without a result shows why (docs/app-issues.md U22); sample walks keep 'Too short'.
+(String, Color, Color) walkTag(Walk w) => switch (w.tag) {
   WalkTag.asUsual => ('Analysed', C.greenInk, C.greenTint),
-  WalkTag.tooShort => ('Too short', C.muted, C.divider),
+  WalkTag.noResult => (w.reason ?? 'Too short', C.muted, C.divider),
   WalkTag.bigSway => ('Big sway', C.redInk, C.redTint),
 };
 
@@ -51,15 +52,15 @@ class _WalkRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final (tag, ink, tint) = walkTag(w.tag);
+    final (tag, ink, tint) = walkTag(w);
     final bg = switch (w.tag) {
       WalkTag.bigSway => C.redTint,
-      WalkTag.tooShort => C.divider,
+      WalkTag.noResult => C.divider,
       _ => w.towards ? C.tealTint : C.skyTint,
     };
     final fg = switch (w.tag) {
       WalkTag.bigSway => C.redInk,
-      WalkTag.tooShort => C.muted,
+      WalkTag.noResult => C.muted,
       _ => w.towards ? C.teal : C.link,
     };
     return InkWell(
@@ -81,7 +82,7 @@ class _WalkRow extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(w.time, style: head(16)),
-                  Text(w.direction, style: body(13, color: C.muted)),
+                  if (w.direction.isNotEmpty) Text(w.direction, style: body(13, color: C.muted)),
                 ],
               ),
             ),
@@ -110,7 +111,7 @@ class WalkDetailScreen extends StatelessWidget {
   }
 
   Widget _build(BuildContext context, Map<String, String>? values) {
-    final (tag, ink, tint) = walkTag(walk.tag);
+    final (tag, ink, tint) = walkTag(walk);
     return SubPage(
       title: '${walk.time} walk',
       children: [
@@ -129,8 +130,12 @@ class WalkDetailScreen extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(walk.direction, style: body(15, weight: FontWeight.w600)),
-                    Text('$date, ${walk.strides} strides', style: body(13, color: C.muted)),
+                    Text(
+                      walk.direction.isEmpty ? date : walk.direction,
+                      style: body(15, weight: FontWeight.w600),
+                    ),
+                    if (walk.direction.isNotEmpty)
+                      Text(walk.analysed ? '$date, ${walk.strides} strides' : date, style: body(13, color: C.muted)),
                   ],
                 ),
               ),
@@ -138,8 +143,8 @@ class WalkDetailScreen extends StatelessWidget {
             ],
           ),
         ),
-        if (walk.tag == WalkTag.tooShort)
-          CardBox(child: Text('Too short to measure.', style: body(14, color: C.inkSoft)))
+        if (walk.tag == WalkTag.noResult)
+          CardBox(child: Text(walk.note ?? 'Too short to measure.', style: body(14, color: C.inkSoft)))
         else
           CardBox(
             padding: const EdgeInsets.all(14),
@@ -232,6 +237,8 @@ class MetricScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final inline = m.kind == MetricKind.estimate || m.kind == MetricKind.notAccurate;
+    // the value judged against the usual range shown, never a fixed "inside" (docs/app-issues.md U32)
+    final flag = this.flag != Flag.none ? this.flag : (m.judge(value) ?? Flag.none);
     final (chip, ink, tint) = switch (m.kind) {
       _ when flag == Flag.low => ('Lower than usual', C.yellowInk, C.yellowTint),
       _ when flag == Flag.high => ('Higher than usual', C.yellowInk, C.yellowTint),

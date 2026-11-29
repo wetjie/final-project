@@ -278,16 +278,26 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
         SoftButton(
           'Save',
           onTap: () async {
-            demo.update(() {
-              demo
-                ..userName = _name.trim().isEmpty ? demo.userName : _name.trim()
-                ..email = _email.trim()
-                ..phone = _phone.trim()
-                ..relation = _relation;
-            });
+            // shown only once the server saved it; a refused value goes back (docs/app-issues.md U39)
+            final before = (demo.userName, demo.email, demo.phone, demo.relation);
+            demo
+              ..userName = _name.trim().isEmpty ? demo.userName : _name.trim()
+              ..email = _email.trim()
+              ..phone = _phone.trim()
+              ..relation = _relation;
             final l = live;
-            if (l != null && !await serverCall(context, l.saveMember)) return;
-            if (context.mounted) Navigator.pop(context);
+            if (l != null && !await serverCall(context, l.saveMember)) {
+              demo.update(() => demo
+                ..userName = before.$1
+                ..email = before.$2
+                ..phone = before.$3
+                ..relation = before.$4);
+              return;
+            }
+            demo.update(() {});
+            if (!context.mounted) return;
+            toast(context, 'Saved');
+            Navigator.pop(context);
           },
         ),
       ],
@@ -358,16 +368,26 @@ class _EditElderScreenState extends State<EditElderScreen> {
         SoftButton(
           'Save',
           onTap: () async {
-            demo.update(() {
-              demo
-                ..elderName = _name.trim().isEmpty ? demo.elderName : _name.trim()
-                ..elderAge = _age.trim()
-                ..elderGender = _gender
-                ..elderHeight = _height.trim();
-            });
+            // shown only once the server saved it; a refused value goes back (docs/app-issues.md U39)
+            final before = (demo.elderName, demo.elderAge, demo.elderGender, demo.elderHeight);
+            demo
+              ..elderName = _name.trim().isEmpty ? demo.elderName : _name.trim()
+              ..elderAge = _age.trim()
+              ..elderGender = _gender
+              ..elderHeight = _height.trim();
             final l = live;
-            if (l != null && !await serverCall(context, l.saveElder)) return;
-            if (context.mounted) Navigator.pop(context);
+            if (l != null && !await serverCall(context, l.saveElder)) {
+              demo.update(() => demo
+                ..elderName = before.$1
+                ..elderAge = before.$2
+                ..elderGender = before.$3
+                ..elderHeight = before.$4);
+              return;
+            }
+            demo.update(() {});
+            if (!context.mounted) return;
+            toast(context, 'Saved');
+            Navigator.pop(context);
           },
         ),
       ],
@@ -669,7 +689,7 @@ class SettingsScreen extends StatelessWidget {
                   sw('push', Icons.notifications_none_rounded, C.lilac, C.violetLink, 'Alerts on this phone'),
                   sw('red', Icons.person_rounded, C.redTint, C.redInk, say('Check on him'), 'Big sway on a walk'),
                   sw('yellow', Icons.priority_high_rounded, C.yellowTint, C.yellowInk, 'Walking changed', 'Daily check'),
-                  sw('grey', Icons.videocam_off_outlined, C.greyTint, C.greyInk, 'Camera off', 'No contact for 1 hour'),
+                  sw('grey', Icons.videocam_off_outlined, C.greyTint, C.greyInk, 'Camera off', demo.cameraOffAfterText),
                 ],
               ),
             ),
@@ -693,13 +713,11 @@ class SettingsScreen extends StatelessWidget {
               'Privacy',
               child: RowsCard(
                 rows: [
-                  sw(
-                    'clips',
-                    Icons.videocam_outlined,
-                    C.greenTint,
-                    C.greenInk,
-                    'Keep alert recordings',
-                    'Only the walk that raised an alert, for 7 days. Other videos are deleted after analysis.',
+                  // recordings follow the server's retention, the same for every walk (docs/app-issues.md U41)
+                  RowTile(
+                    leading: const IconBox(Icons.videocam_outlined, bg: C.greenTint, color: C.greenInk),
+                    title: 'Walk recordings',
+                    subtitle: demo.retentionText,
                   ),
                   row(Icons.shield_outlined, C.greenTint, C.greenInk, 'How your data is used', () {
                     go(context, const _PrivacyScreen());
@@ -843,11 +861,19 @@ class _ChangePasswordScreenState extends State<ChangePasswordScreen> {
         ),
         SoftButton(
           'Change password',
-          onTap: () {
+          onTap: () async {
             if (_old.isEmpty) return toast(context, 'Enter your current password.');
             if (_new.length < 8) return toast(context, 'Use at least 8 characters.');
             if (_new != _again) return toast(context, 'The two new passwords do not match.');
-            toast(context, demo.live ? 'Changing the password is not available yet.' : 'Nothing is saved in this sample.');
+            final l = live;
+            if (l == null) {
+              toast(context, 'Nothing is saved in this sample.');
+              return Navigator.pop(context);
+            }
+            // docs/app-issues.md U49: really changed on the server now
+            if (!await serverCall(context, () => l.session.api.changePassword(_old, _new))) return;
+            if (!context.mounted) return;
+            toast(context, 'Password changed');
             Navigator.pop(context);
           },
         ),
@@ -861,11 +887,11 @@ class _PrivacyScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return const InfoScreen(
+    return InfoScreen(
       title: 'How your data is used',
       lines: [
-        'Videos of walks are analysed, then deleted.',
-        'If you turn on alert recordings, only the walk that raised an alert is kept, for 7 days.',
+        'Each walk is recorded by the camera and analysed on our server.',
+        'Walk recordings: ${demo.retentionText.toLowerCase()}.',
         'Only family on this account can see the results.',
       ],
     );

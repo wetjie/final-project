@@ -88,7 +88,7 @@ def test_simulated_alerts_are_marked_in_chinese(client, user, elderly):
 def test_every_alert_text_has_both_languages_and_the_safety_lines(kind):
     v = {"name": "Grandpa", "today": 90, "cycles": 12, "mean": 100, "sd": 1.3, "days": 7, "time": "19 Nov 10:00",
          "score": 4.2, "limit": 3.1, "walks": 9, "date": "19 Nov", "view": "front", "value": 1.31, "strides": 14,
-         "flag_days": 2, "window": 7, "camera": "Corridor"}
+         "flag_days": 2, "window": 7, "camera": "Corridor", "at": 4}
     en, zh = render(kind, "en", **v), render(kind, "zh", **v)
     assert en != zh and "Grandpa" in zh
     assert ("This is not a diagnosis." in en) == ("这不是诊断。" in zh)

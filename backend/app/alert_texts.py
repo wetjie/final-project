@@ -64,6 +64,14 @@ TEXTS = {
                "until it reconnects."),
         "zh": "{name}的摄像头「{camera}」自 {time} 起没有联系。重新连接之前，行走不会被监测。",
     },
+    # experimental fall alert, shipped below its validation bar on the owner's decision (30 Nov 2026)
+    "possible_fall": {
+        "en": ("Possible fall: the camera saw {name} lying down at {time} ({at} s into the recording). Check on {name} "
+               "now. This alert is experimental: in tests it found about 7 of 10 staged falls and wrongly alerted on "
+               "about 1 in 8 other movements, so a fall can be missed. {nd} {fast}"),
+        "zh": ("可能跌倒：摄像头在 {time} 看到{name}躺下（录像第 {at} 秒）。请马上联系或去看{name}。这个提醒是实验功能："
+               "测试中约 10 次模拟跌倒能发现 7 次，其他动作约每 8 次误报 1 次，所以可能漏掉跌倒。{nd}{fast}"),
+    },
     # the day's walking check as plain information, with or without an alert (owner, 30 Nov 2026)
     "day_result_clear": {
         "en": ("Walking pattern check for {name} on {date}: no flag raised ({walks} walks). This is information only, "

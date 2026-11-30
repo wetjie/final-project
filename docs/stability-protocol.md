@@ -112,3 +112,22 @@ A clip with fewer than 3 posed frames gets no alert.
 - 1 Nov 2026, **Toronto, other timing metrics vs Xsens** (for information; `training/evaluation/toronto_compare.py`, `results/toronto_compare.json`; 11 people, whole-walk values, engine 0.3.3). Stride time 1.13 vs 1.26 s (accuracy 0.904); step time 0.56 vs 0.63 s (0.904); stance % 57.8 / 57.1 vs 68.1 / 67.3 (0.848, 10 points low). Stride-time variability 11.1 % against 3.6 % for Xsens without turn strides (median +- 3 MAD), about 3 times too high. Xsens with all strides gives 32.3 % because its turns are included, so that row is not a fair reference. The engine's front-view variability should not be read as real gait variability.
 
 - 1 Nov 2026 correction: `docs/front-older-protocol.md` found that the Xsens whole-walk mean includes turn strides. Against steady Xsens strides the current front cadence error is 3.8 steps/min, not 10.1.
+
+## 5. Owner's decision: the fall alert ships below the bar (30 Nov 2026)
+
+The owner's supervisor asked for falls to be detected, and the owner decided the fall alert must go live although no
+detector passed the 0.90 / 0.90 rule above. What ships, and how it is labelled:
+
+- The detector is §2's, unchanged (`gait_engine.stability.detect_fall`, frozen 26 Oct): its only test result is
+  **sensitivity 0.72 (18/25), specificity 0.88 (22/25)** on CAUCAFall's even subjects (staged falls by young adults onto
+  mats). Nothing was tuned for shipping.
+- It runs on every recording with poses, including walks that fail the gait checks (engine schema 10,
+  `GaitResult.fall`), and the server sends `possible_fall` once per recording when `FALL_ALERT` is on.
+- Every message says the alert is experimental, gives these numbers in plain words ("about 7 of 10 staged falls",
+  "about 1 in 8 other movements"), says a fall can be missed and that it is not a diagnosis. The app's About page says
+  the same. Nothing says the app "detects falls".
+- It arrives only after the recording is uploaded and analysed (about 1-2 minutes); it is not an emergency call.
+- The known limits of §2 stand: no real falls of older people were tested; a person lying in the dark, or lost by the
+  pose model, is missed; kneeling or picking something up can raise a false alert.
+- On-board (immediate) detection is a separate spike: `docs/fall-edge-spike.md`.
+

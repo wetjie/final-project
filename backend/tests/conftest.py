@@ -32,7 +32,8 @@ def client(app):
     return app.test_client()
 
 
-def fake_result(passed=True, cycles=12, cadence=104.5, origin="simulated", view="side", speed=None, strides=()):
+def fake_result(passed=True, cycles=12, cadence=104.5, origin="simulated", view="side", speed=None, strides=(),
+                fall=None):
     """A GaitResult built with the real contract (SIMULATED test data, not a measurement)."""
     load_engine()
     from gait_engine.schemas import (METRIC_UNITS, DataOrigin, GaitResult, Measurement, MeasurementStatus,
@@ -48,7 +49,7 @@ def fake_result(passed=True, cycles=12, cadence=104.5, origin="simulated", view=
     from gait_engine.schemas import StrideRecord
     records = tuple(StrideRecord(side, 1.0 + i, d, pct) for i, (side, d, pct) in enumerate(strides))
     return GaitResult(DataOrigin(origin), quality, metrics, cycles if passed else 0,
-                      {"gait_engine": "test"}, ("test warning",) if passed else (), strides=records)
+                      {"gait_engine": "test"}, ("test warning",) if passed else (), strides=records, fall=fall)
 
 
 @pytest.fixture()

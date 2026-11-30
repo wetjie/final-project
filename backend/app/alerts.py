@@ -210,6 +210,30 @@ def sway_limit(value: float | None, earlier: list[float]) -> dict:
 # ---------------------------------------------------------------- alert rules
 
 def check_session(session: MonitoringSession) -> list[Notification]:
+    """Alert rules for one analysed walk, then the possible-fall alert (any recording, see _check_fall)."""
+    created = _check_walk(session)
+    created += _check_fall(session)
+    return created
+
+
+def _check_fall(session: MonitoringSession) -> list[Notification]:
+    """possible_fall, once per recording, when FALL_ALERT is on and the engine saw a fallen posture: also for a walk
+    that failed the gait checks; never for a late upload. Experimental (owner's decision, 30 Nov 2026): the message
+    states the detector's measured accuracy (docs/stability-protocol.md). Commits."""
+    a = session.analysis
+    late = session.created_at is not None and session.created_at - session.captured_at > LATE_UPLOAD
+    if not _cfg("FALL_ALERT") or session.status != "done" or a is None or a.fall_at_s is None or late:
+        return []
+    created = _notify(session.elderly, "possible_fall", (
+        "possible_fall", dict(name=session.elderly.full_name, time=_local_time(session.captured_at),
+                              at=round(a.fall_at_s))),
+        {"fall": {"time_s": a.fall_at_s, "reason": a.fall_reason}}, f"possible_fall:{session.id}", session,
+        session.origin == SIMULATED)
+    db.session.commit()
+    return created
+
+
+def _check_walk(session: MonitoringSession) -> list[Notification]:
     """Alert rules for one analysed walk. Idempotent (dedup keys). Commits. A walk uploaded later than
     LATE_UPLOAD after it was filmed (an older video with captured_at) still counts in every baseline and in its
     day's assessment, but sends no per-walk alert: those tell the family to check in now."""

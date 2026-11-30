@@ -168,7 +168,11 @@ class _AlertDetailScreenState extends State<AlertDetailScreen> {
             ],
           ),
         ),
-        if (a.kind == AlertKind.check) ...[_recording(context, a), _SwayCard(a)],
+        if (a.kind == AlertKind.check) ...[
+          _recording(context, a),
+          // a fall alert has no sway numbers: no sway card (the sample shows its picture)
+          if (!demo.live || a.swayNote != null) _SwayCard(a),
+        ],
         CardBox(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -202,7 +206,7 @@ class _AlertDetailScreenState extends State<AlertDetailScreen> {
                 ),
                 const SizedBox(height: 10),
                 Text(
-                  'This is not a diagnosis. The app cannot detect a stroke or a fall.',
+                  'This is not a diagnosis. The app cannot detect a stroke, and its fall alert can miss falls.',
                   style: body(12, color: C.muted),
                 ),
               ],

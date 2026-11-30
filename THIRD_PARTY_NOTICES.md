@@ -42,6 +42,7 @@ This repository is published as open access. Only components whose licences allo
 
 | Source | Licence | What was copied |
 | --- | --- | --- |
+| [espressif/esp-dl](https://github.com/espressif/esp-dl) `examples/yolo11_pose` and the `espressif/coco_pose` 0.4.2 component (yolo11n-pose model, int8 for ESP32-S3) from the Espressif component registry | MIT, © Espressif Systems (Shanghai) Co., Ltd. | `firmware/fall_spike/`: the example's `app_main.cpp` (timing added), `bus.jpg`, partition table and sdkconfig defaults, for the speed spike in `docs/fall-edge-spike.md`. The model and ESP-DL are fetched at build time, not committed. |
 | [taufeeque9/HumanFallDetection](https://github.com/taufeeque9/HumanFallDetection) commit `0f9fa00` | MIT, © 2020 Mohammad Taufeeque and Samad Koita (licence kept in `training/evaluation/hfd_port/LICENSE`) | Fall features, tracking and decision code and the trained LSTM weights (converted to NumPy), in `training/evaluation/hfd_port/`; evaluation only (`docs/stability-protocol.md` §3). Its OpenPifPaf pose stage (AGPL) is not used. The weights were trained on UP-Fall, whose terms for derived models are unclear. |
 
 ## Datasets (not redistributed)

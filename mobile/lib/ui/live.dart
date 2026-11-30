@@ -27,7 +27,7 @@ Map<String, Day> dayKindsFrom(Iterable<api.AlertItem> inbox) {
   for (final a in inbox.where((a) => !a.isSimulated)) {
     final assessed = a.alertType == 'gait_pattern_flag' ? DateTime.tryParse('${a.details?['date'] ?? ''}') : null;
     final key = _dayLabel.format(assessed ?? a.createdAt);
-    if (a.alertType == 'sway_change') {
+    if (a.alertType == 'sway_change' || a.alertType == 'possible_fall') { // red (possible_fall: 30 Nov 2026)
       kinds[key] = Day.check;
     } else if ((a.alertType == 'gait_change' || a.alertType == 'gait_pattern_flag') && kinds[key] != Day.check) {
       kinds[key] = Day.look;
@@ -74,6 +74,7 @@ Walk walkFrom(api.RecordingSummary r, {bool sway = false}) {
 /// The app's title and kind for a server alert type (docs/app-issues.md U44: device_online is calm news).
 (String, AlertKind) alertTitleKind(String type) => switch (type) {
       'sway_change' => ('Check on him', AlertKind.check),
+      'possible_fall' => ('Possible fall', AlertKind.check), // experimental (owner's decision, 30 Nov 2026)
       'gait_change' => ('Walking changed', AlertKind.look),
       'device_offline' => ('Camera off', AlertKind.camera),
       'device_online' => ('Camera back on', AlertKind.cameraBack),

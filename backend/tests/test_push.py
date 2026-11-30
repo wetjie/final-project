@@ -174,7 +174,7 @@ def test_muted_member_gets_no_push(client, user, elderly, fcm):
 
 
 @pytest.mark.parametrize("alert_type", ["gait_change", "sway_change", "gait_pattern_flag", "device_offline", "device_online",
-                                        "day_result", "new"])
+                                        "day_result", "possible_fall", "new"])
 def test_push_texts_never_diagnose_and_mark_simulated(app, tmp_path, alert_type):
     from types import SimpleNamespace as S
     key = tmp_path / "k.json"

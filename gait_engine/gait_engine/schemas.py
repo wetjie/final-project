@@ -15,11 +15,12 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass, field
 from enum import Enum
 
-ENGINE_SCHEMA_VERSION = "9"   # 2: QualityReport.view; 3: symmetry ratios; 4: distances may be ESTIMATED;
+ENGINE_SCHEMA_VERSION = "10"  # 2: QualityReport.view; 3: symmetry ratios; 4: distances may be ESTIMATED;
                               # 5: GaitResult.strides (per-stride records) and Measurement.interval;
                               # 6: step_time_symmetry_ratio; 7: GaitResult.sway (front view, experimental);
                               # 8: GaitResult.steady_strides (front view, for the day's variability);
                               # 9: GaitResult.sway_windows (front view, personal sway anomaly, experimental)
+                              # 10: GaitResult.fall (any recording with poses, experimental)
 
 DISCLAIMER = (
     "Prototype for abnormal-gait awareness only. It does not diagnose, predict "
@@ -174,6 +175,17 @@ class Sway:
 
 
 @dataclass(frozen=True)
+class PossibleFall:
+    """EXPERIMENTAL: the recording shows a fallen posture for at least a second (gait_engine.stability.detect_fall,
+    frozen 26 Oct 2026). On its test (CAUCAFall, staged falls by young adults) it found 18 of 25 falls (sensitivity
+    0.72) and alerted on 3 of 25 other activities (specificity 0.88), below the 0.90 / 0.90 bar of
+    docs/stability-protocol.md; shipped on the owner's decision of 30 Nov 2026 with these numbers stated. Not a
+    diagnosis, and no fall here never means the person did not fall."""
+    time_s: float               # start of the first second spent in a fallen posture
+    reason: str                 # which posture: lying across the picture, or head lower than the hips
+
+
+@dataclass(frozen=True)
 class GaitResult:
     origin: DataOrigin
     quality: QualityReport
@@ -188,6 +200,7 @@ class GaitResult:
     # front view: 1 s feature windows for the personal sway anomaly score (gait_engine.sway_anomaly), each
     # {"t", "hip_range", "trunk_lean", "foot_spread", "hip_speed"}; experimental (docs/sway-anomaly-protocol.md)
     sway_windows: tuple[dict, ...] = ()
+    fall: PossibleFall | None = None     # any recording with poses, even one that failed the gait checks
 
     def __post_init__(self):
         unknown = set(self.metrics) - set(METRIC_UNITS)

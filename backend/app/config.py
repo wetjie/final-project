@@ -118,6 +118,9 @@ def load_config(instance_path: str | os.PathLike, overrides: dict | None = None)
         "BASELINE_ASYMMETRY_ALERT": _bool("BASELINE_ASYMMETRY_ALERT", False),
         # docs/sway-alert-protocol.md: per-walk sudden-sway alert, experimental, off until its home test passes
         "SWAY_ALERT": _bool("SWAY_ALERT", False),
+        # experimental possible-fall alert, shipped below its validation bar on the owner's decision (30 Nov 2026;
+        # docs/stability-protocol.md); off unless set
+        "FALL_ALERT": _bool("FALL_ALERT", False),
         # device IDs (comma-separated) whose walks form ONE sway baseline although they are different cameras; empty =
         # every camera placement has its own baseline (docs/sway-anomaly-protocol.md rule 2)
         "SWAY_SHARED_BASELINE_DEVICES": [d.strip() for d in os.environ.get("SWAY_SHARED_BASELINE_DEVICES", "").split(",")

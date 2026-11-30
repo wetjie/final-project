@@ -1,0 +1,3 @@
+## The pose model and ESP-DL from Espressif's component registry (MIT; THIRD_PARTY_NOTICES.md)
+dependencies:
+  espressif/coco_pose: "0.4.2"

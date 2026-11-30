@@ -13,6 +13,8 @@ Every number below is a **design choice**, set by configuration, not a clinicall
 | `gait_change` | Today's pooled **cadence** is lower than the person's own baseline by more than 3 baseline SDs **and** by more than the engine's measurement error. At most one per person per local day. | Change from one's own baseline (UC6, and the research gap in FYP1 §2.4.6: trends over time rather than single classifications). |
 | `device_offline` | A camera that had been in contact stops (no heartbeat for `DEVICE_OFFLINE_AFTER_S`). Once per offline episode. | A person living alone is not monitored while the camera is down; the family should know. |
 | `device_online` | A camera that was reported offline (`device_offline` for that gap) is in contact again. Once per episode; a gap that raised no offline alert raises nothing (docs/app-issues.md U44, 30 Nov 2026). | The family knows monitoring has resumed and need not keep checking the camera |
+| `possible_fall` | Experimental (owner's decision, 30 Nov 2026; `FALL_ALERT`): the engine saw a fallen posture for at least 1 s in any recording, even one that failed the gait checks. Once per recording; not for late uploads. | Found 18/25 staged falls and alerted on 3/25 other activities in its only test (docs/stability-protocol.md §5); the message says so, says a fall can be missed and that it is not a diagnosis |
+| `day_result` | Every assessed final day (`flagged` or `no_flag_raised`), after any alert of that day; days not assessed send nothing (owner, 30 Nov 2026). | Information only: never an alert, never "normal" |
 
 ### Personal baseline (`gait_change`)
 

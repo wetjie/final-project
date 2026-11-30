@@ -294,6 +294,10 @@ class GaitAnalysis(db.Model):
     # front view only, experimental (docs/sway-anomaly-protocol.md): 1 s feature windows for the personal sway
     # anomaly score; None before engine schema 9
     sway_windows = db.Column(db.JSON)
+    # any recording with poses, experimental (owner's decision 30 Nov 2026; docs/stability-protocol.md): the start
+    # (s into the recording) and the posture of a possible fall; None = no fall seen, never "did not fall"
+    fall_at_s = db.Column(db.Float)
+    fall_reason = db.Column(db.String(120))
     session = db.relationship("MonitoringSession", back_populates="analysis")
     metrics = db.relationship("GaitMetric", back_populates="analysis", cascade="all, delete-orphan",
                               order_by="GaitMetric.name")
@@ -317,6 +321,7 @@ class GaitAnalysis(db.Model):
                 "unit": "torso lengths",
                 # the project rules: front-view values carry FRONT_NOTE (sway uses that detector's strides)
                 "note": f"{_front_note()}; experimental sideways hip sway measure, not yet validated"},
+            "fall": None if self.fall_at_s is None else {"time_s": self.fall_at_s, "reason": self.fall_reason},
             "warnings": self.warnings,
             "engine_versions": self.engine_versions,
             "analysed_at": iso(self.analysed_at),

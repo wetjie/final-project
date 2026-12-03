@@ -297,5 +297,121 @@ def cache_essex():
         print(mp4.name, len(seq.frames), "frames", int((~np.isnan(lm).all(axis=(1, 2))).sum()), "posed")
 
 
+GMD = HERE.parent / "data" / "gmdcsa24"
+GMD_CACHE = GMD / "pose_cache"
+FALLVISION = HERE.parent / "data" / "fallvision"
+OWNER_CLIP = HERE.parents[1] / "backend" / "instance" / "kept_videos" / "azure_30nov_0930" / "4d220f03.mp4"
+COCO_TO_MP = {"Nose": 0, "Left Shoulder": 11, "Right Shoulder": 12, "Left Hip": 23, "Right Hip": 24, "Left Knee": 25,
+              "Right Knee": 26, "Left Ankle": 27, "Right Ankle": 28}
+FALLVISION_FPS = 30.0            # protocol: the article says "a minimum frame rate of 30 fps"
+
+
+def _pose_npz(video: Path, out: Path) -> None:
+    from dataclasses import replace
+    from gait_engine.config import EngineConfig
+    from gait_engine.pipeline import check_recording
+    from gait_engine.video_input import open_video
+    cfg = EngineConfig.from_env()
+    cfg = replace(cfg, limits=replace(cfg.limits, max_duration_s=900.0, max_frames=12000))
+    seq = check_recording(lambda: open_video(str(video), cfg.limits), cfg).pose
+    if seq is None:
+        print(video.name, "unreadable")
+        return
+    lm = np.full((len(seq.frames), 33, 4), np.nan)
+    for i, f in enumerate(seq.frames):
+        if f.landmarks is not None:
+            lm[i] = f.landmarks
+    np.savez_compressed(out, landmarks=lm, timestamps_ms=np.array([f.timestamp_ms for f in seq.frames]),
+                        fps=seq.source.fps, width=seq.source.width, height=seq.source.height)
+
+
+def cache_gmd():
+    GMD_CACHE.mkdir(exist_ok=True)
+    for mp4 in sorted(GMD.glob("*/Subject */*/*.mp4")):
+        out = GMD_CACHE / f"{mp4.parent.parent.name.replace(' ', '')}_{mp4.parent.name}_{mp4.stem}.npz"
+        if not out.exists():
+            _pose_npz(mp4, out)
+    print("cached", len(list(GMD_CACHE.glob("*.npz"))))
+
+
+def fallvision_series(csv_path: Path) -> dict | None:
+    rows = list(csv.DictReader(open(csv_path, encoding="utf-8")))
+    if not rows:
+        return None
+    n = max(int(float(r["Frame"])) for r in rows) + 1
+    lm = np.full((n, 33, 4), np.nan)
+    for r in rows:
+        j = COCO_TO_MP.get(r["Keypoint"].strip())
+        if j is None:
+            continue
+        i = int(float(r["Frame"]))
+        if np.isnan(lm[i]).all():
+            lm[i, :, :] = np.nan
+        lm[i, j, X], lm[i, j, Y], lm[i, j, VIS] = float(r["X"]), float(r["Y"]), float(r["Confidence"])
+    # pixel coordinates: w = h = 1 keeps them as they are; unseen joints of a posed frame get visibility 0
+    posed = ~np.isnan(lm[:, :, X]).all(axis=1)
+    for i in np.flatnonzero(posed):
+        miss = np.isnan(lm[i, :, X])
+        lm[i, miss, VIS] = 0.0
+    a = {"lm": lm, "t": np.arange(n) / FALLVISION_FPS, "w": 1, "h": 1, "fps": FALLVISION_FPS}
+    return series(a)
+
+
+def test(L: float, H: float, U: float | None):
+    rep = {"frozen": {"L": L, "H": H, "U": U}}
+    # GMDCSA24: the pass rule
+    y, p, p2, keys = [], [], [], []
+    for npz in sorted(GMD_CACHE.glob("*.npz")):
+        s = series(load(npz))
+        y.append("_Fall_" in npz.name)
+        p.append(len(fires(s, L, H, U)) > 0)
+        p2.append(len(s2_fires(s)) > 0)
+        keys.append(npz.stem)
+    y, p, p2 = map(np.array, (y, p, p2))
+    se, sp = rates(y, p)
+    se2, sp2 = rates(y, p2)
+    rep["gmdcsa24"] = {"videos": len(y), "falls": int(y.sum()), "sensitivity": round(se, 3),
+                       "specificity": round(sp, 3), "passes": bool(se >= 0.9 and sp >= 0.9),
+                       "shipped_s2": {"sensitivity": round(se2, 3), "specificity": round(sp2, 3)},
+                       "missed": [k for k, a, b in zip(keys, y, p) if a and not b],
+                       "false_alerts": [k for k, a, b in zip(keys, y, p) if b and not a]}
+    # the owner's corridor fall, on its own
+    owner = OWNER_CLIP.with_suffix(".npz")
+    if not owner.exists():
+        _pose_npz(OWNER_CLIP, owner)
+    s = series(load(owner))
+    t = fires(s, L, H, U)
+    rep["owner_corridor_fall"] = {"detected": bool(len(t)), "first_s": None if not len(t) else round(float(t[0]), 1),
+                                  "shipped_s2": bool(len(s2_fires(s)))}
+    # FallVision keypoints: a separate robustness check
+    fy, fp = [], []
+    by_cat = {}
+    for c in sorted(FALLVISION.glob("*_keypoints_csv/*.csv")):
+        s = fallvision_series(c)
+        if s is None:
+            continue
+        fall = c.parent.name.startswith("f_")
+        hit = len(fires(s, L, H, U)) > 0
+        fy.append(fall)
+        fp.append(hit)
+        cat = c.parent.name.split("_keypoints")[0].rsplit("_", 1)[0]
+        by_cat.setdefault(cat, [0, 0])
+        by_cat[cat][0] += int(hit)
+        by_cat[cat][1] += 1
+    fy, fp = np.array(fy), np.array(fp)
+    fse, fsp = rates(fy, fp)
+    rep["fallvision"] = {"videos": len(fy), "falls": int(fy.sum()), "sensitivity": round(fse, 3),
+                         "specificity": round(fsp, 3), "alerted_by_category": by_cat}
+    (RESULTS / "fall_v4_test.json").write_text(json.dumps(rep, indent=1), encoding="utf-8")
+    print(json.dumps({k: (v if k != "gmdcsa24" else {kk: vv for kk, vv in v.items()
+                                                    if kk not in ("missed", "false_alerts")})
+                      for k, v in rep.items()}, indent=1))
+
+
 if __name__ == "__main__":
-    {"dev": dev, "check-s2": check_s2, "cache-essex": cache_essex}[sys.argv[1]]()
+    cmd = sys.argv[1]
+    if cmd == "test":
+        L, H, U = float(sys.argv[2]), float(sys.argv[3]), None if sys.argv[4] == "off" else float(sys.argv[4])
+        test(L, H, U)
+    else:
+        {"dev": dev, "check-s2": check_s2, "cache-essex": cache_essex, "cache-gmd": cache_gmd}[cmd]()

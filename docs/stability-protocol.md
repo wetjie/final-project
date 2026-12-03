@@ -188,6 +188,16 @@ are Essex rows where the actor sits or lies down on purpose (66 of 74); the post
 **Known limits.** All falls are staged by adults who are not frail; one camera; sitting down on purpose on the floor
 (to play with a child, to pray) looks like this posture and will alert.
 
+**Test result (4 Dec 2026, run once with L 0.2, H 1 s, U off; `training/evaluation/results/fall_v4_test.json`).**
+- GMDCSA24 (160 videos, 79 falls): **sensitivity 0.924, specificity 0.605: does NOT pass** (0.90 / 0.90). The shipped
+  §2 detector on the same videos: 0.861 / 0.704 (does not pass either).
+- The owner's corridor fall `4d220f03`: detected at 19.3 s (sitting on the floor); the shipped detector missed it.
+- FallVision keypoints (robustness only; another pose model, hand-held phones): 4,962 videos, sensitivity 0.416,
+  specificity 0.978.
+- Reading: the new posture catches more falls (including ones that end sitting) at the cost of more false alerts.
+  By §6 the owner decides which detector ships; the accuracy shown to families must change to these GMDCSA24 numbers
+  either way.
+
 ## 7. Fifth candidate: a MediaPipe object detector trained on fall frames (fixed 4 Dec 2026, before any training)
 
 **Why.** The owner asked for an object-detection model ("like YOLO") next to the pose rules. Ultralytics YOLO is

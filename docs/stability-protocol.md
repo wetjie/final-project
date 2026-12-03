@@ -182,3 +182,30 @@ test result either way, and no threshold is changed after the test.
 **Known limits.** All falls are staged by adults who are not frail; one camera; sitting down on purpose on the floor
 (to play with a child, to pray) looks like this posture and will alert.
 
+## 7. Fifth candidate: a MediaPipe object detector trained on fall frames (fixed 4 Dec 2026, before any training)
+
+**Why.** The owner asked for an object-detection model ("like YOLO") next to the pose rules. Ultralytics YOLO is
+AGPL-3.0 and excluded by the project's licence rule, so the model is **MediaPipe Model Maker's object detector**
+(Apache-2.0), trained on Google Colab (GPU) in the owner's account; nothing personal is uploaded.
+
+**Training data.** CAUCAFall's own per-frame labels (about 20,000 frames, one box per frame, YOLO format: class 0
+"nofall", class 1 "fall"; CC BY 4.0), downloaded by the notebook from Mendeley (version 4). Subjects 1-7 train;
+subjects 8-10 are the validation split Model Maker reports on. Classes in the model: `upright` (nofall) and `fallen`
+(fall). Model: the Model Maker default MobileNet-V2 spec, its default hyper-parameters, 30 epochs; exported as
+float TFLite. Notebook: `training/colab/fall_detector.ipynb`.
+
+**Decision per recording** (so it can be compared with the pose rules): a fall when a `fallen` box with score >= s
+appears in every sampled frame of `H` seconds, frames sampled at 5 per second. s in {0.3, 0.4, 0.5, 0.6, 0.7}, H in
+{0.6, 1.0, 2.0}; chosen to maximise min(sensitivity, specificity), ties by balanced accuracy, on CAUCAFall subjects
+8-10 (whole clips, as in §2) plus the Essex labelled rows (as in §6). Frozen here before the test.
+
+**Test, once**, the same as §6 and on the same day: GMDCSA24 (pass rule 0.90 / 0.90) and the owner's corridor fall
+`4d220f03` on its own. FallVision is keypoints only and cannot be used for a detector.
+
+**Comparison.** The §6 pose candidate and this detector are reported side by side on the same test videos. Only a
+candidate that passes on GMDCSA24 replaces the shipped detector; if both pass, the one with the higher
+min(sensitivity, specificity) does.
+
+**Known limits.** One training dataset of 10 young adults in one room and one camera height; boxes say nothing about
+who the person is; a person sitting on the floor on purpose may be boxed as `fallen`.
+

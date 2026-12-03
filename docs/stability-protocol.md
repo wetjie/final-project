@@ -179,6 +179,12 @@ min(sensitivity, specificity), ties broken by balanced accuracy, then by the lar
 the shipped detector. On a fail, the owner decides as on 30 Nov; the numbers shown to families are updated to the new
 test result either way, and no threshold is changed after the test.
 
+**Development result and freeze (4 Dec 2026, before GMDCSA24 or FallVision was opened).** 445 rows (82 falls, 363
+activities: CAUCAFall's 100 clips and 345 Essex rows; `training/evaluation/results/fall_v4_dev.json`).
+Leave-one-subject-out: **sensitivity 0.756, specificity 0.796**. The shipped §2 detector on the same rows: 0.707 /
+0.824. Chosen on all development data and **frozen: L = 0.2, H = 1.0 s, U = off** (0.780 / 0.777). Most false alerts
+are Essex rows where the actor sits or lies down on purpose (66 of 74); the posture cannot tell those from a fall.
+
 **Known limits.** All falls are staged by adults who are not frail; one camera; sitting down on purpose on the floor
 (to play with a child, to pray) looks like this posture and will alert.
 

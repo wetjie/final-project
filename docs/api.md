@@ -33,7 +33,7 @@ Passwords are stored as scrypt hashes, refresh tokens and device keys as SHA-256
 | GET / POST | `/elderly` | Elderly users linked to me / create one |
 | GET / PATCH / DELETE | `/elderly/{id}` | Profile. DELETE while other family members are linked only unlinks you and your alerts about them (`{unlinked, scope: "your_link"}`); the last linked member's DELETE removes **all** its recordings, results and devices (`{deleted, scope: "everything"}`) |
 | POST | `/elderly/{id}/members` | Share with another registered family member (by email) |
-| GET / POST | `/elderly/{id}/devices` | Cameras; POST returns `device_key` **once** |
+| GET / POST | `/elderly/{id}/devices` | Cameras; POST returns `device_key` **once**. Each camera has `activity` `{state, estimated, note, since}`: what it is doing now, worked out from contact times (`never_seen`, `live_picture`, `uploading`, `recording` (estimated: the board makes no call while it records), `watching`, `idle`, `not_responding`, `offline`) |
 | PATCH / DELETE | `/elderly/{id}/devices/{device_id}` | Rename a camera, set `camera_vfov_deg` or switch `detection_wanted` / remove it |
 | POST | `/elderly/{id}/devices/{device_id}/key` | Bind the camera again: a new `device_key`, returned **once**; the old key stops working |
 | POST / DELETE | `/elderly/{id}/devices/{device_id}/preview` | Start or renew the live picture (stops 15 s after the last call) / stop it and delete its frame (docs/camera-control.md) |

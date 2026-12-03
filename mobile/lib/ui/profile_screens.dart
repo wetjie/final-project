@@ -31,7 +31,8 @@ Widget _cameraRow(BuildContext context, Camera c, bool on) {
           decoration: BoxDecoration(color: on ? C.green : C.grey, shape: BoxShape.circle),
         ),
         const SizedBox(width: 6),
-        Text(on ? 'Online' : 'Offline', style: body(13, weight: FontWeight.w600, color: on ? C.greenInk : C.greySoft)),
+        Text(demo.live ? activityLabel(c.activity) ?? (on ? 'Online' : 'Offline') : (on ? 'Online' : 'Offline'),
+            style: body(13, weight: FontWeight.w600, color: on ? C.greenInk : C.greySoft)),
       ],
     ),
   );
@@ -467,9 +468,23 @@ class _CameraScreenState extends State<CameraScreen> {
   late String _angle = camera.vfov?.toString() ?? '';
   Timer? _wait;
 
+  Timer? _now; // the "Now" row follows the camera while this page is open
+
+  @override
+  void initState() {
+    super.initState();
+    if (demo.live && camera.id != null) {
+      _now = Timer.periodic(const Duration(seconds: 5), (_) async {
+        final c = await live?.refreshCamera(camera).catchError((_) => null);
+        if (mounted && c != null) setState(() => camera = c);
+      });
+    }
+  }
+
   @override
   void dispose() {
     _wait?.cancel();
+    _now?.cancel();
     super.dispose();
   }
 
@@ -532,6 +547,14 @@ class _CameraScreenState extends State<CameraScreen> {
               title: demo.live ? 'State' : 'Place',
               value: camera.place,
             ),
+            if (demo.live && activityLabel(camera.activity) != null)
+              RowTile(
+                leading: const IconBox(Icons.sensors_rounded, bg: C.lilac, color: C.violetLink),
+                title: 'Now',
+                // "recording" is worked out from the camera's silence, so it says so (supervisor's request, 4 Dec)
+                subtitle: camera.activity == 'recording' ? 'Estimated from when it last called' : null,
+                value: activityLabel(camera.activity),
+              ),
           ],
         ),
         if (demo.live && camera.id != null)

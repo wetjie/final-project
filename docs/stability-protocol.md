@@ -131,3 +131,54 @@ detector passed the 0.90 / 0.90 rule above. What ships, and how it is labelled:
   pose model, is missed; kneeling or picking something up can raise a false alert.
 - On-board (immediate) detection is a separate spike: `docs/fall-edge-spike.md`.
 
+## 6. Fourth detector: a fall that ends sitting or kneeling on the floor (fixed 4 Dec 2026, before the new data was opened)
+
+**Why.** The shipped detector (§2, §5) only knows two lying postures. On 30 Nov the owner staged a fall in front of the
+corridor camera (Azure recording `4d220f03`, kept in `backend/instance/kept_videos/azure_30nov_0930/`): she dropped to
+her knees at about 11.8 s, squatted, sat cross-legged on the floor from 20 to 27 s and stood up. Nothing fired: body
+width/height reached 2.16 for an instant but not for a whole second (1.21 while sitting), and her head stayed above
+her hips. This clip is **not** used to choose anything below; it is scored once, with the test.
+
+**New posture, "low on the floor".** Per posed frame, with image y growing downwards:
+`low = (lowest leg point y - hip midpoint y) / torso length`, where the lowest leg point is the lowest of the knees and
+ankles with visibility >= 0.5 and the torso length is shoulder midpoint to hip midpoint. Standing gives about 1.6 to
+2.0 (legs below the hips); sitting or kneeling on the floor gives a small value. It is a fall when `low <= L` holds for
+every posed frame of `H` seconds (after the same 5-frame running median as §2), and, if `U` is on, the person was
+upright (`low >= U`) at some point in the `D = 5` s before. The candidate fires if this rule **or** either §2 posture
+fires; §2's thresholds stay as frozen.
+
+**Grid** (fixed now): L 0.2 to 1.0 in steps of 0.1; H 1, 2 or 3 s; U off, 1.2 or 1.5. Chosen by maximising
+min(sensitivity, specificity), ties broken by balanced accuracy, then by the larger H.
+
+**Development data** (may be looked at freely):
+- **CAUCAFall**, all 10 subjects (used before in §2-§4; "fall sitting" is a fall, "sit down", "kneel", "pick up object"
+  are the hard negatives), leave-one-subject-out: each fold chooses on 9 subjects and scores the 10th.
+- **Essex posture dataset** (Ogbuitepu 2024, University of Essex, CC BY 4.0, Zenodo 10.5281/zenodo.21360087): one
+  adult, long videos with labelled actions (start, end, action, is_fall). Each labelled `is_fall` row is a fall; every
+  other sit, lie, bend or squat row is an activity. A detection counts for a row if it starts between the row's start
+  and 3 s after its end. Scored as an 11th fold. To match the board's camera (about 11 fps, 640 px), each Essex video is resampled to
+  10 fps and 640 px on its longer side before MediaPipe runs (fixed before any pose was computed).
+
+**Test** (run once, after the choice is frozen in this file with the chosen L, H, U):
+- **GMDCSA24** (Alam et al. 2024, CC BY 4.0 / MIT, Zenodo 10.5281/zenodo.13354453): 4 subjects, 79 falls, 81
+  activities; per video, fall or activity by its folder. Downloaded 4 Dec 2026 and not opened before the freeze.
+- The owner's corridor fall `4d220f03`, reported on its own (one clip proves nothing either way).
+- **FallVision** (Islam et al. 2025, *Data in Brief* 59:111440; Harvard Dataverse doi:10.7910/DVN/75QPKK, **CC0 1.0**),
+  added 4 Dec 2026 before any development result: 58 volunteers filmed with hand-held phones; falls from a bed, a
+  chair and standing (`f_*`), and no-fall videos (`nf_*`). Only its per-frame keypoint CSVs are used (17 COCO points
+  from the authors' own pose model, not MediaPipe), mapped to the same joints: nose 0, shoulders 5/6, hips 11/12,
+  knees 13/14, ankles 15/16, the keypoint confidence standing in for MediaPipe visibility. Per video: fall or no fall
+  by its folder; a video counts as detected if the candidate fires anywhere. Because the pose model and the moving
+  camera differ from ours, it is reported **separately** as a robustness check; the pass rule above is judged on
+  GMDCSA24. Downloaded 4 Dec 2026 and not looked at (beyond the CSV column names) before the freeze.
+  The CSVs give frame numbers, not times; the article states "a minimum frame rate of 30 fps", so frames are read
+  at 30 fps (a 60 fps video would make H half as long). Its camera views include floor and ceiling, which our
+  postures were never meant for; this is reported with the result.
+
+**Pass rule** on GMDCSA24 as before: sensitivity >= 0.90 and specificity >= 0.90. On a pass, this candidate replaces
+the shipped detector. On a fail, the owner decides as on 30 Nov; the numbers shown to families are updated to the new
+test result either way, and no threshold is changed after the test.
+
+**Known limits.** All falls are staged by adults who are not frail; one camera; sitting down on purpose on the floor
+(to play with a child, to pray) looks like this posture and will alert.
+

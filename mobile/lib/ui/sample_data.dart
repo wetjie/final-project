@@ -596,7 +596,8 @@ const _olderAlerts = [
 
 class Camera {
   const Camera(this.name, this.place,
-      {this.id, this.vfov, this.lastSeen, this.lastSeenAt, this.detectionWanted = false, this.detectionOn});
+      {this.id, this.vfov, this.lastSeen, this.lastSeenAt, this.detectionWanted = false, this.detectionOn,
+      this.activity});
   final String name;
   final String place; // the connection state, in the connected app
   final DateTime? lastSeenAt; // the camera's real last contact (connected app)
@@ -606,7 +607,21 @@ class Camera {
   final String? lastSeen;
   final bool detectionWanted; // the family's switch (docs/camera-control.md)
   final bool? detectionOn; // as the camera last reported it; null = not reported yet
+  final String? activity; // what it is doing now, from the server (connected app); see activityLabel
 }
+
+/// The camera's activity in plain words (supervisor's request, 4 Dec 2026); null when the server sent none.
+String? activityLabel(String? state) => switch (state) {
+      'watching' => 'Watching for walks',
+      'idle' => 'Idle',
+      'recording' => 'Recording a walk',
+      'uploading' => 'Uploading a walk',
+      'live_picture' => 'Showing the live picture',
+      'not_responding' => 'Not responding',
+      'offline' => 'Offline',
+      'never_seen' => 'Not connected yet',
+      _ => null,
+    };
 
 class FamilyMember {
   const FamilyMember(this.name, this.email, {this.invited = false});

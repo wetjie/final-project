@@ -190,8 +190,37 @@ class Device(db.Model):
             return "never_seen"
         return "online" if (utcnow() - self.last_seen_at).total_seconds() <= offline_after_s else "offline"
 
+    # what the camera is doing now, from contact times only (supervisor's request, 4 Dec 2026). The board calls
+    # every 5-10 s while it waits, makes no call while it records (at most 45 s), then uploads chunk by chunk.
+    WAITING_GAP_S = 15          # a call within this: it is waiting (watching or idle)
+    RECORDING_GAP_S = 60        # silent for longer than WAITING_GAP_S and up to this, with no upload: recording
+    UPLOAD_RECENT_S = 30        # a receiving walk and a call within this: uploading
+
+    def activity(self, offline_after_s: int) -> dict:
+        """never_seen / live_picture / uploading / recording (estimated) / watching / idle / not_responding /
+        offline."""
+        def say(state, note, estimated=False):
+            return {"state": state, "estimated": estimated, "note": note, "since": iso(self.last_seen_at)}
+        if self.last_seen_at is None:
+            return say("never_seen", "The camera has not been in contact yet.")
+        gap = (utcnow() - self.last_seen_at).total_seconds()
+        if gap > offline_after_s:
+            return say("offline", "No contact for longer than the offline time.")
+        receiving = MonitoringSession.query.filter_by(device_id=self.id, status="receiving").first() is not None
+        if receiving and gap <= self.UPLOAD_RECENT_S:
+            return say("uploading", "A walk is being sent to the server.")
+        if self.preview_active() and gap <= self.WAITING_GAP_S:
+            return say("live_picture", "Showing the live picture; walks are not recorded meanwhile.")
+        if gap <= self.WAITING_GAP_S:
+            return (say("watching", "Waiting for someone to walk past.") if self.detection_on
+                    else say("idle", "Watching for walks is off."))
+        if gap <= self.RECORDING_GAP_S and not receiving:
+            return say("recording", "Estimated: the camera makes no call while it records (up to 45 s).", True)
+        return say("not_responding", "No call for over a minute; it may be busy or losing Wi-Fi.")
+
     def to_dict(self, offline_after_s: int = 180):
         return {"id": self.id, "elderly_id": self.elderly_id, "name": self.name, "is_simulated": self.is_simulated,
+                "activity": self.activity(offline_after_s),
                 "status": self.status(offline_after_s), "last_seen_at": iso(self.last_seen_at),
                 "firmware_version": self.firmware_version, "last_heartbeat": self.last_heartbeat,
                 "camera_vfov_deg": self.camera_vfov_deg, "created_at": iso(self.created_at),

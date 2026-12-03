@@ -54,11 +54,18 @@ class Device {
       placedAt = _time(j['placed_at']),
       detectionWanted = j['detection_wanted'] as bool? ?? false,
       detectionOn = j['detection_on'] as bool?,
+      activityState = (j['activity'] as Json?)?['state'] as String?,
+      activityEstimated = (j['activity'] as Json?)?['estimated'] as bool? ?? false,
       deviceKey = j['device_key'] as String?;
 
   final String id;
   final String name;
   final bool isSimulated;
+
+  /// What the camera is doing now, worked out by the server from contact times (supervisor's request, 4 Dec 2026):
+  /// never_seen, live_picture, uploading, recording (estimated), watching, idle, not_responding, offline.
+  final String? activityState;
+  final bool activityEstimated;
 
   /// never_seen | online | offline, computed by the server from real contact only.
   final String status;

@@ -320,6 +320,7 @@ class LiveData {
           vfov: c.cameraVfovDeg,
           detectionWanted: c.detectionWanted,
           detectionOn: c.detectionOn,
+          activity: c.activityState,
           lastSeenAt: c.lastSeenAt,
           lastSeen: c.lastSeenAt == null ? null : '${_dayLabel.format(c.lastSeenAt!)}, ${_time.format(c.lastSeenAt!)}',
         ),
@@ -715,6 +716,7 @@ class LiveData {
       vfov: d.cameraVfovDeg,
       detectionWanted: d.detectionWanted,
       detectionOn: d.detectionOn,
+      activity: d.activityState,
       lastSeenAt: d.lastSeenAt,
       lastSeen: d.lastSeenAt == null ? null : '${_dayLabel.format(d.lastSeenAt!)}, ${_time.format(d.lastSeenAt!)}',
     );

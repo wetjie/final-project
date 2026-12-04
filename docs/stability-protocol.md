@@ -249,6 +249,8 @@ here and frozen before the test.
 **Test, once.** GMDCSA24 (pass rule 0.90 / 0.90) and the owner's corridor fall `4d220f03` on its own; FallVision has
 no pictures and cannot be used. Reported side by side with §2 (shipped), §6 and, once trained, §7.
 
+**Development result and freeze (5 Dec 2026, before GMDCSA24 was scored for this candidate).** The same 445 rows as §6 (`training/evaluation/results/fall_clip_dev.json`). Leave-one-subject-out: **sensitivity 0.634, specificity 0.860**. Chosen on all development data and **frozen: s = 0.5, H = 1.0 s** (0.756 / 0.747).
+
 **Known limits.** CLIP was never trained for falls; a picture of someone sitting on the floor on purpose matches the
 fall sentences; it is much heavier than the pose model (about 150 million parameters), so the server cost is a
 separate question if it ever wins.

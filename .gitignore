@@ -50,3 +50,6 @@ Thumbs.db
 firmware/**/.pio/
 firmware/**/.vscode/
 gait_engine/models/*.tflite
+
+# CLIP evaluation environment (docs/stability-protocol.md section 8)
+training/.venv-clip/

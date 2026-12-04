@@ -251,6 +251,17 @@ no pictures and cannot be used. Reported side by side with §2 (shipped), §6 an
 
 **Development result and freeze (5 Dec 2026, before GMDCSA24 was scored for this candidate).** The same 445 rows as §6 (`training/evaluation/results/fall_clip_dev.json`). Leave-one-subject-out: **sensitivity 0.634, specificity 0.860**. Chosen on all development data and **frozen: s = 0.5, H = 1.0 s** (0.756 / 0.747).
 
+**Test result (5 Dec 2026, run once; `training/evaluation/results/fall_clip_test.json`).** GMDCSA24: **sensitivity 1.000, specificity 0.099: does NOT pass**; it flags 73 of 81 activities (lying in bed, push-ups and other low postures look like a fall to it). The owner's corridor fall: detected at 11.5 s. Not shipped.
+
+**Side by side on GMDCSA24 (160 videos, 79 falls), each run once:**
+
+| Candidate | Sensitivity | Specificity | Owner's corridor fall |
+| --- | --- | --- | --- |
+| §2 shipped (lying postures) | 0.861 | 0.704 | missed |
+| §6 lying or low on the floor | 0.924 | 0.605 | found at 19.3 s |
+| §8 CLIP zero-shot | 1.000 | 0.099 | found at 11.5 s |
+| §7 MediaPipe detector | not trained yet (no free GPU) | | |
+
 **Known limits.** CLIP was never trained for falls; a picture of someone sitting on the floor on purpose matches the
 fall sentences; it is much heavier than the pose model (about 150 million parameters), so the server cost is a
 separate question if it ever wins.

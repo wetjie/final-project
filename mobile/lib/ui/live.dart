@@ -75,6 +75,7 @@ Walk walkFrom(api.RecordingSummary r, {bool sway = false}) {
 (String, AlertKind) alertTitleKind(String type) => switch (type) {
       'sway_change' => ('Check on him', AlertKind.check),
       'possible_fall' => ('Possible fall', AlertKind.check), // experimental (owner's decision, 30 Nov 2026)
+      'fall_video_ready' => ('Fall video ready', AlertKind.check), // the live alert's walk is in (LF-09)
       'gait_change' => ('Walking changed', AlertKind.look),
       'device_offline' => ('Camera off', AlertKind.camera),
       'device_online' => ('Camera back on', AlertKind.cameraBack),
@@ -540,8 +541,13 @@ class LiveData {
               'This is not a diagnosis.',
       summary: alertSummary(a),
       sessionId: a.sessionId,
+      snapshot: a.hasSnapshot,
+      live: a.isLive,
     );
   }
+
+  /// The frame that raised a live fall alert (docs/live-fall-protocol.md LF-08).
+  Future<Uint8List?> alertSnapshot(String notificationId) => session.api.alertSnapshot(notificationId);
 
   /// Other people on this account, for Profile.
   List<api.Elderly> get others => [

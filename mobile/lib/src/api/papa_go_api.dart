@@ -174,6 +174,10 @@ class PapaGoApi {
       client.delete('/elderly/$elderlyId/devices/$deviceId/preview');
 
   /// The kept frames of a camera walk (PGB1), or null when the recording is not kept.
+  /// The frame that raised a live fall alert (LF-08); null when it is no longer kept.
+  Future<Uint8List?> alertSnapshot(String notificationId) =>
+      client.getImage('/notifications/$notificationId/snapshot');
+
   Future<Uint8List?> recordingBurst(String sessionId) =>
       client.getBytes('/recordings/$sessionId/burst', accept: 'application/octet-stream', expect: 'application/octet-stream');
 

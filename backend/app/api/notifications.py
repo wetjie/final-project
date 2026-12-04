@@ -1,7 +1,9 @@
 """Notifications for the signed-in family member (created by the alert rules, Milestone 8)."""
 from __future__ import annotations
 
-from flask import g
+import os
+
+from flask import g, send_file
 from werkzeug.exceptions import NotFound
 
 from ..extensions import db
@@ -33,6 +35,21 @@ def mark_read(notification_id):
     n.is_read = True
     db.session.commit()
     return ok(n.to_dict())
+
+
+@api_v1.get("/notifications/<notification_id>/snapshot")
+@require_auth
+def notification_snapshot(notification_id):
+    """The frame that raised a live fall alert, for the alert's own family member only (docs/live-fall-protocol.md
+    LF-08, owner's option A: shown in the app, never in the push)."""
+    from ..alerts import snapshot_path
+    n = db.session.get(Notification, notification_id)
+    if n is None or n.family_member_id != g.family_member.id:
+        raise NotFound("Notification not found.")
+    event = (n.details or {}).get("snapshot")
+    if not event or not os.path.isfile(snapshot_path(event)):
+        raise NotFound("No picture for this alert.")
+    return send_file(snapshot_path(event), mimetype="image/jpeg", max_age=0)
 
 
 @api_v1.post("/notifications/read-all")

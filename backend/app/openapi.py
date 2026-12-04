@@ -190,6 +190,9 @@ def spec() -> dict:
         "/notifications": {"get": _op("My notifications (alert rules, Milestone 8): inbox + push status", params=page,
                                       errors=("401", "422"))},
         "/notifications/{notification_id}/read": {"post": _op("Mark a notification as read")},
+        "/notifications/{notification_id}/snapshot": {"get": _op(
+            "The frame that raised a live fall alert (JPEG), for the alert's own family member only", binary=True,
+            errors=("401", "404"))},
         "/notifications/read-all": {"post": _op("Mark all my notifications as read", errors=("401",))},
     }
     for path, ops in paths.items():

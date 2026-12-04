@@ -149,7 +149,8 @@ def periodic(app: Flask, started_at=None) -> dict:
     from .api.device import expire_stale_device_sessions
     out = {}
     for name, job in (("sweep", lambda: sweep(started_at)), ("expired_uploads", expire_stale_device_sessions),
-                      ("purged_videos", purge_expired_videos)):
+                      ("purged_videos", purge_expired_videos),
+                      ("purged_alert_snapshots", purge_alert_snapshots)):
         try:
             with app.app_context():
                 out[name] = job()
@@ -316,6 +317,24 @@ def delete_video_file(video: GaitVideo) -> None:
                 pass
         video.stored_path = None
         video.deleted_at = utcnow()
+
+
+def purge_alert_snapshots() -> int:
+    """Live fall snapshots older than FRAME_RETENTION_HOURS are deleted, as the recordings are (LF-08)."""
+    from .alerts import SNAPSHOT_DIR
+    hours = current_app.config["FRAME_RETENTION_HOURS"]
+    folder = os.path.join(current_app.config["UPLOAD_DIR"], SNAPSHOT_DIR)
+    if hours <= 0 or not os.path.isdir(folder):
+        return 0
+    import time
+    cutoff = time.time() - hours * 3600          # file times are epoch seconds
+    gone = 0
+    for name in os.listdir(folder):
+        path = os.path.join(folder, name)
+        if os.path.isfile(path) and os.path.getmtime(path) < cutoff:
+            os.remove(path)
+            gone += 1
+    return gone
 
 
 def purge_expired_videos() -> int:

@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
 
 import 'live.dart' show live;
@@ -169,6 +171,8 @@ class _AlertDetailScreenState extends State<AlertDetailScreen> {
           ),
         ),
         if (a.kind == AlertKind.check) ...[
+          // the picture that raised a live fall alert, in the app only (owner's option A, 5 Dec 2026)
+          if (a.snapshot && live != null) AlertSnapshot(load: () => live!.alertSnapshot(a.id)),
           _recording(context, a),
           // a fall alert has no sway numbers: no sway card (the sample shows its picture)
           if (!demo.live || a.swayNote != null) _SwayCard(a),
@@ -242,7 +246,9 @@ class _AlertDetailScreenState extends State<AlertDetailScreen> {
     if (demo.live) {
       // the walk behind the alert, as the camera filmed it, to see whether he is all right (owner, 23 Nov 2026)
       if (sid == null) {
-        return CardBox(child: Text('No recording belongs to this alert.', style: body(14, color: C.inkSoft)));
+        return CardBox(child: Text(a.live
+            ? 'The video will appear here once the camera has uploaded the walk, usually within 1-2 minutes.'
+            : 'No recording belongs to this alert.', style: body(14, color: C.inkSoft)));
       }
       return CardBox(
         child: Row(
@@ -466,6 +472,38 @@ class CameraHelpScreen extends StatelessWidget {
         '2. Check the Wi-Fi at home is on.',
         '3. Unplug the camera and plug it back in.',
       ],
+    );
+  }
+}
+
+/// The frame that raised a live fall alert, loaded signed in (docs/live-fall-protocol.md LF-08).
+class AlertSnapshot extends StatelessWidget {
+  const AlertSnapshot({super.key, required this.load});
+  final Future<Uint8List?> Function() load;
+
+  @override
+  Widget build(BuildContext context) {
+    return CardBox(
+      padding: const EdgeInsets.all(8),
+      child: FutureBuilder<Uint8List?>(
+        future: load(),
+        builder: (context, snap) {
+          if (snap.connectionState != ConnectionState.done) {
+            return const SizedBox(height: 160, child: Center(child: CircularProgressIndicator(strokeWidth: 2.4)));
+          }
+          final bytes = snap.data;
+          if (bytes == null) {
+            return Padding(
+              padding: const EdgeInsets.all(8),
+              child: Text('The picture is no longer kept.', style: body(14, color: C.inkSoft)),
+            );
+          }
+          return ClipRRect(
+            borderRadius: BorderRadius.circular(14),
+            child: Image.memory(bytes, fit: BoxFit.contain, semanticLabel: 'Picture when the fall was seen'),
+          );
+        },
+      ),
     );
   }
 }

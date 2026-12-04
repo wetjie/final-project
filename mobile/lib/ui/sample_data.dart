@@ -530,6 +530,8 @@ class AlertItem {
     this.swayNote,
     this.summary,
     this.sessionId,
+    this.snapshot = false,
+    this.live = false,
   });
   final String id;
   final String title;
@@ -539,6 +541,8 @@ class AlertItem {
   final String group;
   final String? walk;
   final bool recording; // false once it is past the 7 days
+  final bool snapshot; // a live fall alert's picture, seen in the app only (docs/live-fall-protocol.md LF-08)
+  final bool live; // raised by the live check, before the walk was uploaded
   final bool unread;
   final String sway;
   final String swayUsual; // "His usual" on the sway card; the real limit in the connected app

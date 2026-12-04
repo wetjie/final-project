@@ -229,7 +229,12 @@ def _check_fall(session: MonitoringSession) -> list[Notification]:
         for n in live:
             n.session_id = session.id
         db.session.commit()
-        return []
+        # LF-09: tell the family the video can now be watched in the app
+        created = _notify(session.elderly, "fall_video_ready", (
+            "fall_video_ready", dict(name=session.elderly.full_name, time=_local_time(session.captured_at))),
+            {"live_alert": live[0].id}, f"fall_video_ready:{session.id}", session, session.origin == SIMULATED)
+        db.session.commit()
+        return created
     created = _notify(session.elderly, "possible_fall", (
         "possible_fall", dict(name=session.elderly.full_name, time=_local_time(session.captured_at),
                               at=round(a.fall_at_s))),
@@ -249,18 +254,37 @@ def _live_alert_for(session: MonitoringSession) -> list[Notification]:
         return []
     start = session.captured_at
     return [n for n in Notification.query.filter(Notification.alert_type == "possible_fall",
-                                                 Notification.session_id.is_(None),
+                                                 # not yet joined, or joined to this very recording (a re-check)
+                                                 (Notification.session_id.is_(None)) |
+                                                 (Notification.session_id == session.id),
                                                  Notification.created_at >= start - timedelta(seconds=10),
                                                  Notification.created_at <= start + timedelta(seconds=LIVE_MATCH_S)).all()
             if (n.details or {}).get("live") and (n.details or {}).get("device_id") == session.device_id]
 
 
-def live_fall_alert(device, event) -> list[Notification]:
-    """possible_fall from the live check (docs/live-fall-protocol.md LF-02): at once, before the walk is uploaded."""
+SNAPSHOT_DIR = "alert_snapshots"   # under UPLOAD_DIR: the frame that raised a live fall alert (LF-08)
+
+
+def snapshot_path(event_id: str) -> str:
+    import os
+    return os.path.join(current_app.config["UPLOAD_DIR"], SNAPSHOT_DIR, f"{event_id}.jpg")
+
+
+def live_fall_alert(device, event, jpeg: bytes | None = None) -> list[Notification]:
+    """possible_fall from the live check (docs/live-fall-protocol.md LF-02): at once, before the walk is uploaded.
+    The frame that raised it is kept as the alert's snapshot, seen only in the app (LF-08, owner's option A)."""
+    import os
+    import uuid
     now = utcnow()
+    event_id = None
+    if jpeg:
+        event_id = str(uuid.uuid4())
+        os.makedirs(os.path.dirname(snapshot_path(event_id)), exist_ok=True)
+        with open(snapshot_path(event_id), "wb") as f:
+            f.write(jpeg)
     created = _notify(device.elderly, "possible_fall", (
         "possible_fall_live", dict(name=device.elderly.full_name, time=_local_time(now), camera=device.name)),
-        {"live": True, "device_id": device.id, "fall": {"reason": event.reason}},
+        {"live": True, "device_id": device.id, "fall": {"reason": event.reason}, "snapshot": event_id},
         f"possible_fall_live:{device.id}:{now.strftime('%Y%m%dT%H%M%S')}", None, device.is_simulated)
     db.session.commit()
     return created

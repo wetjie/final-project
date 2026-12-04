@@ -85,7 +85,7 @@ def add_frame(device, jpeg: bytes, t_s: float):
     with _lock:
         _last_alert[device.id] = t_s
     from .alerts import live_fall_alert
-    return live_fall_alert(device, event)
+    return live_fall_alert(device, event, jpeg)
 
 
 def _detect(frames):

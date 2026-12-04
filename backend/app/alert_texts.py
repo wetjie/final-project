@@ -80,6 +80,11 @@ TEXTS = {
         "zh": ("可能跌倒（实时）：摄像头「{camera}」在 {time} 看到{name}躺下。请马上联系或去看{name}。这个提醒是实验功能："
                "测试中约 10 次模拟跌倒能发现 9 次，其他动作约每 10 次误报 3 次，所以可能漏掉跌倒。{nd}{fast}"),
     },
+    # the recording of a live possible fall is now in the app (docs/live-fall-protocol.md LF-09)
+    "fall_video_ready": {
+        "en": "The video of {name}'s possible fall at {time} can now be watched in GaitSafe AI. {nd}",
+        "zh": "{name}在 {time} 可能跌倒的录像，现在可以在 GaitSafe AI 里查看。{nd}",
+    },
     # the day's walking check as plain information, with or without an alert (owner, 30 Nov 2026)
     "day_result_clear": {
         "en": ("Walking pattern check for {name} on {date}: no flag raised ({walks} walks). This is information only, "

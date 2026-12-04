@@ -122,3 +122,77 @@ def test_the_recorded_fall_joins_the_live_alert(app, client, user, elderly, came
     check_session(s)
     (n,) = falls()
     assert n.session_id == s.id                         # the replay of the live alert's walk
+
+
+# ---------------------------------------------------------------- LF-08, LF-09 (owner, 5 Dec 2026, option A)
+
+def raise_live_alert(client, camera, live):
+    live.lying = True
+    for i in range(12):
+        send(client, camera, i * 500)
+    (n,) = falls()
+    return n
+
+
+def test_the_frame_that_raised_the_alert_is_kept_and_only_its_family_sees_it(client, user, camera, live):
+    n = raise_live_alert(client, camera, live)
+    assert n.details.get("snapshot")
+    r = client.get(f"/api/v1/notifications/{n.id}/snapshot", headers=user["h"])
+    assert r.status_code == 200 and r.mimetype == "image/jpeg" and r.data == JPEG
+    from conftest import auth, register
+    other = auth(register(client, email="c@example.com", name="Carol"))
+    assert client.get(f"/api/v1/notifications/{n.id}/snapshot", headers=other).status_code == 404
+    assert client.get(f"/api/v1/notifications/{n.id}/snapshot").status_code == 401
+
+
+def test_frames_without_a_fall_leave_no_file(app, client, camera, live):
+    import os
+    for i in range(8):
+        send(client, camera, i * 500)
+    folder = os.path.join(app.config["UPLOAD_DIR"], "alert_snapshots")
+    assert not os.path.isdir(folder) or os.listdir(folder) == []
+
+
+def test_the_push_carries_no_picture(app, client, camera, live, tmp_path):
+    """Option A: the snapshot never reaches the lock screen; the push is text only."""
+    import json
+    n = raise_live_alert(client, camera, live)
+    from app.push_fcm import FcmSender
+    key = tmp_path / "k.json"
+    key.write_text(json.dumps({"project_id": "p"}), encoding="utf-8")
+    msg = FcmSender(key, credentials=object(), session=object()).message(n, "token")
+    text = json.dumps(msg)
+    assert "image" not in text and "snapshot" not in text and "http" not in text.lower()
+
+
+def test_an_old_snapshot_is_deleted_with_the_recordings(app, client, user, camera, live):
+    import os
+    import time
+    n = raise_live_alert(client, camera, live)
+    path = os.path.join(app.config["UPLOAD_DIR"], "alert_snapshots", f"{n.details['snapshot']}.jpg")
+    assert os.path.isfile(path)
+    app.config["FRAME_RETENTION_HOURS"] = 1
+    old = time.time() - 2 * 3600
+    os.utime(path, (old, old))
+    from app.analysis import purge_alert_snapshots
+    assert purge_alert_snapshots() == 1 and not os.path.exists(path)
+    assert client.get(f"/api/v1/notifications/{n.id}/snapshot", headers=user["h"]).status_code == 404
+
+
+def test_the_family_is_told_when_the_video_is_ready(app, client, user, elderly, camera, live):
+    app.config["FALL_ALERT"] = True
+    raise_live_alert(client, camera, live)
+    load_engine()
+    from gait_engine.schemas import PossibleFall
+    s = MonitoringSession(elderly_id=elderly["id"], device_id=camera["id"], origin="device", status="done",
+                          captured_at=utcnow() - timedelta(seconds=20), finished_at=utcnow())
+    db.session.add(s)
+    db.session.flush()
+    store_result(s, fake_result(passed=False, origin="device", fall=PossibleFall(15.0, "lying across the picture")), {})
+    db.session.commit()
+    check_session(s)
+    check_session(s)                                  # the sweep may look again: still one
+    ready = Notification.query.filter_by(alert_type="fall_video_ready").all()
+    assert len(ready) == 1 and ready[0].session_id == s.id
+    assert "video" in ready[0].message.lower() and "GaitSafe AI" in ready[0].message
+    assert len(falls()) == 1

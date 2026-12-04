@@ -333,6 +333,10 @@ class AlertItem {
   /// What the alert was based on (e.g. `sway_anomaly`: score, limit, at_s, walks); may be absent.
   final Json? details;
   Json? get _sway => details?['sway_anomaly'] as Json?;
+
+  /// A live fall alert keeps the frame that raised it, seen in the app only (docs/live-fall-protocol.md LF-08).
+  bool get hasSnapshot => details?['snapshot'] != null;
+  bool get isLive => details?['live'] == true;
   double? get swayScore => _num(_sway?['score']);
   double? get swayLimit => _num(_sway?['limit']);
   double? get swayAtS => _num(_sway?['at_s']);

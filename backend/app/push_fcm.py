@@ -33,6 +33,7 @@ TITLES = {
         "device_online": "Camera back on",
         "day_result": "Daily walking check",
         "possible_fall": "Possible fall - check now",
+        "fall_video_ready": "Fall video ready",
     },
     "zh": {
         "gait_change": "步行有变化",
@@ -42,6 +43,7 @@ TITLES = {
         "device_online": "摄像头已恢复",
         "day_result": "每日步态检查",
         "possible_fall": "可能跌倒，请马上查看",
+        "fall_video_ready": "跌倒录像可以查看了",
     },
 }
 # The phone shows a short, self-contained text; the full message (with its context and advice) is in the app.
@@ -56,6 +58,7 @@ BODIES = {
         "device_offline": "A camera stopped sending. Walks are not being monitored until it reconnects.",
         "device_online": "A camera is back in contact. Walks are being monitored again.",
         "day_result": "{name}'s daily walking check is ready. This is information only.{open}",
+        "fall_video_ready": "The video of {name}'s possible fall can now be watched in the app.{open}",
         "possible_fall": "The camera may have seen {name} fall. Check on {name} now. Experimental: falls can be missed. {nd}{open}",
     },
     "zh": {
@@ -65,6 +68,7 @@ BODIES = {
         "device_offline": "有一个摄像头停止发送。重新连接之前，行走不会被监测。",
         "device_online": "有一个摄像头已恢复联系，行走监测已恢复。",
         "day_result": "{name}的每日步态检查结果已出，这只是信息。{open}",
+        "fall_video_ready": "{name}可能跌倒的录像现在可以在 App 里查看。{open}",
         "possible_fall": "摄像头可能看到{name}跌倒，请马上联系或查看。实验功能，可能漏掉跌倒。{nd}{open}",
     },
 }

@@ -5,7 +5,12 @@ Runs on Google Colab with a GPU (MediaPipe Model Maker does not install on Windo
 
 Classes: CAUCAFall class 0 "nofall" -> `upright`, class 1 "fall" -> `fallen` (COCO id 0 is MediaPipe's background).
 Split by person: subjects 1-7 train, 8-10 validation. MobileNet-V2 spec, default hyper-parameters, 30 epochs.
-Output: /content/fall_detector.tflite and /content/fall_detector_metrics.json.
+Output: /content/fall_detector.tflite and /content/fall_detector_metrics.json (copied to Google Drive when mounted).
+
+Two stages (5 Dec 2026, waiting for a free GPU), same data and model as one run:
+    python train.py prepare   # CPU is enough: download + COCO folders, zipped to Drive (DRIVE_DIR)
+    python train.py train     # GPU: unzip from Drive if needed, train, export; results to Drive
+    python train.py           # both, as before
 """
 import json
 import os
@@ -20,6 +25,8 @@ OUT = "/content/fall_coco"
 TRAIN_SUBJECTS, VAL_SUBJECTS = set(range(1, 8)), {8, 9, 10}
 LONGER_SIDE = 640
 EPOCHS = 30
+DRIVE_DIR = "/content/drive/MyDrive/gaitsafe_fall"     # used only when Google Drive is mounted
+PACK = "fall_coco.zip"
 
 
 def sh(cmd):
@@ -104,8 +111,42 @@ def train(counts):
     print(json.dumps(report, indent=1), flush=True)
 
 
+def pack(counts):
+    """The COCO folders as one zip on Drive, so a GPU runtime can start training at once."""
+    os.makedirs(DRIVE_DIR, exist_ok=True)
+    sh(f"cd /content && zip -q -r -0 /content/{PACK} fall_coco")
+    sh(f"cp /content/{PACK} {DRIVE_DIR}/{PACK}")
+    with open(f"{DRIVE_DIR}/counts.json", "w") as f:
+        json.dump(counts, f)
+    print("packed to", f"{DRIVE_DIR}/{PACK}", round(os.path.getsize(f"{DRIVE_DIR}/{PACK}") / 1e9, 2), "GB", flush=True)
+
+
+def unpack():
+    if not os.path.isdir(f"{OUT}/train"):
+        sh(f"cp {DRIVE_DIR}/{PACK} /content/{PACK} && cd /content && unzip -q -o {PACK}")
+    with open(f"{DRIVE_DIR}/counts.json") as f:
+        return json.load(f)
+
+
+def save_results():
+    if os.path.isdir("/content/drive/MyDrive"):
+        os.makedirs(DRIVE_DIR, exist_ok=True)
+        for name in ("fall_detector.tflite", "fall_detector_metrics.json"):
+            if os.path.exists(f"/content/{name}"):
+                sh(f"cp /content/{name} {DRIVE_DIR}/{name}")
+
+
 if __name__ == "__main__":
-    download()
-    counts = build()
-    train(counts)
-    print("DONE: /content/fall_detector.tflite", flush=True)
+    stage = sys.argv[1] if len(sys.argv) > 1 else "all"
+    if stage == "prepare":
+        download()
+        pack(build())
+    elif stage == "train":
+        train(unpack())
+        save_results()
+    else:
+        download()
+        counts = build()
+        train(counts)
+        save_results()
+    print("DONE", stage, flush=True)

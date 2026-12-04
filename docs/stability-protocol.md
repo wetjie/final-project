@@ -225,3 +225,30 @@ min(sensitivity, specificity) does.
 **Known limits.** One training dataset of 10 young adults in one room and one camera height; boxes say nothing about
 who the person is; a person sitting on the floor on purpose may be boxed as `fallen`.
 
+## 8. Sixth candidate: CLIP zero-shot, no training (fixed 5 Dec 2026, before any score was computed)
+
+**Why.** The §7 detector cannot be trained yet (no free GPU). The ready-made fall models found on 5 Dec 2026 are
+Ultralytics-based (AGPL-3.0), have non-commercial weights (Simuletic: CC BY-NC 4.0) or weights trained on a
+non-commercial dataset (NFD: URFD), so none may be used under the project's licence rule. CLIP needs no training:
+each frame is compared with fixed sentences.
+
+**Model.** OpenAI CLIP ViT-B/32 (MIT) through `open_clip_torch` (MIT), CPU, in its own environment
+(`training/.venv-clip`, not the backend's). Script: `training/evaluation/fall_clip.py`.
+
+**Per frame.** Frames sampled at 2 per second, each scored against these sentences (fixed now): fall side "a photo of
+a person lying on the floor", "a photo of a person who has fallen down", "a photo of a person sitting on the floor";
+other side "a photo of a person standing", "a photo of a person walking", "a photo of a person sitting on a chair",
+"a photo of a room with nobody in it". `p_fall` = the summed softmax (CLIP's scale) over the fall-side sentences.
+
+**Per recording.** A fall when `p_fall >= s` in every sampled frame of `H` seconds. Grid (fixed now): s 0.5 to 0.9 in
+steps of 0.1; H 0.5, 1 or 2 s. Chosen as in §6: maximise min(sensitivity, specificity), ties by balanced accuracy,
+then the larger H; leave-one-subject-out on CAUCAFall (10 subjects, whole clips) plus the Essex rows as an 11th fold
+(a detection counts for a row from its start to 3 s after its end). The choice on all development data is written
+here and frozen before the test.
+
+**Test, once.** GMDCSA24 (pass rule 0.90 / 0.90) and the owner's corridor fall `4d220f03` on its own; FallVision has
+no pictures and cannot be used. Reported side by side with §2 (shipped), §6 and, once trained, §7.
+
+**Known limits.** CLIP was never trained for falls; a picture of someone sitting on the floor on purpose matches the
+fall sentences; it is much heavier than the pose model (about 150 million parameters), so the server cost is a
+separate question if it ever wins.

@@ -230,3 +230,17 @@ Literature checked before the run (29 Nov 2026):
   halves ran 3-4 x faster than the 23 KB/s of 0.9.9-0.9.11 on the "OPPO A93" hotspot at 8.5 dBm, and this 14 s walk
   uploaded in about 40 s. So the earlier slowness came mainly from the network path or the lowered transmit power, not
   from modem sleep; which of the two was not separated (both changed between the runs).
+
+## Live frames for the server's fall check (0.10.0, written 5 Dec 2026; plan B, `docs/live-fall-protocol.md`)
+
+- **Why**: a fall alert should come while it happens, not 1-2 minutes later after the whole walk is uploaded.
+- **What**: while it records, `captureBurst` offers the newest frame every `LIVE_FRAME_MS` (1 s); a task on core 0
+  (`liveTask`) sends it on its own connection to `POST /api/v1/device/live-frame` with `X-Frame-Time-Ms` (the board's
+  clock). One try per frame, `LIVE_TIMEOUT_MS`; a frame that cannot be sent, or is offered while the last one is
+  being copied, is dropped. The recording, the motion rules and the upload after it are unchanged. `ENABLE_LIVE_FRAMES`
+  0 turns it off. The burst log ends with `[live] N frames sent, M failed`.
+- **Budget**: a VGA frame at quality 16 is about 15-30 kB, so about 25 kB/s, below the measured 80 kB/s upload.
+- **Status**: builds (`pio run`, 5 Dec 2026: RAM 28.7 %, flash 48.6 %). **Not flashed or run on the board yet.**
+  To check on the board, with `LIVE_FALL=true` on the server: frames reach the server while walking (server log /
+  `[live]` line), the recording's frame rate stays as before (compare the `[burst] ... fps measured` line with
+  0.9.11), and a staged fall onto a mat raises the live alert; measure the delay from landing to the phone's push.

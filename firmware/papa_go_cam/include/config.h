@@ -2,7 +2,7 @@
 // the installed camera yet); change them here, not in main.cpp.
 #pragma once
 
-#define FIRMWARE_VERSION      "0.9.11"
+#define FIRMWARE_VERSION      "0.10.0"
 
 // ---- On/off switch ----
 // The board starts with detection OFF, so plugging it in records nothing. The BOOT button turns
@@ -68,6 +68,18 @@
 #ifndef CAMERA_UPSIDE_DOWN
 #define CAMERA_UPSIDE_DOWN    0        // the owner's board is mounted upside down: 1 there
 #endif
+
+// ---- Live frames (plan B, docs/live-fall-protocol.md, 0.10.0) ----
+// While it records, a task on the other core sends the newest frame every LIVE_FRAME_MS to /device/live-frame, where
+// the server checks for a fall at once. A frame that cannot be sent is dropped: the recording and its upload go on.
+#ifndef ENABLE_LIVE_FRAMES
+#define ENABLE_LIVE_FRAMES    1
+#endif
+#define LIVE_FRAME_MS         1000     // about 25 kB/s at VGA, well below the measured 80 kB/s upload
+#define LIVE_FRAME_MAX_BYTES  120000   // a larger frame is skipped (the server refuses above 200 kB)
+#define LIVE_TIMEOUT_MS       2000     // one try per frame: a late answer is worth less than the next frame
+#define LIVE_CONNECT_TIMEOUT_MS 6000
+#define LIVE_HANDSHAKE_TIMEOUT_S 8
 
 // ---- Upload ----
 #define CHUNK_FRAMES          20       // frames per POST (server allows up to 60)

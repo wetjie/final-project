@@ -400,6 +400,81 @@ static bool haveBackground = false;
 static volatile int roomDiff = -1;        // last idle frame vs the empty room (shown by /detect)
 
 // ================= Burst capture =================
+#if ENABLE_LIVE_FRAMES
+// ---- Live frames for the server's fall check (plan B, docs/live-fall-protocol.md) ----
+// captureBurst (core 1) offers a frame every LIVE_FRAME_MS; liveTask (core 0) sends the newest one on its own
+// connection. Neither waits for the other: a frame offered while the last one is being copied is skipped.
+static uint8_t* liveBuf = nullptr;
+static volatile size_t liveLen = 0;
+static volatile uint32_t liveTs = 0;
+static volatile bool liveFresh = false;
+static SemaphoreHandle_t liveLock = nullptr;
+static volatile uint32_t liveSent = 0, liveFailed = 0, liveSkipped = 0;
+
+static void liveOffer(const camera_fb_t* fb) {
+  if (liveBuf == nullptr || fb->len > LIVE_FRAME_MAX_BYTES || cfg.key.length() == 0) {
+    liveSkipped++;
+    return;
+  }
+  if (xSemaphoreTake(liveLock, 0) != pdTRUE) {
+    liveSkipped++;
+    return;
+  }
+  memcpy(liveBuf, fb->buf, fb->len);
+  liveLen = fb->len;
+  liveTs = millis();
+  liveFresh = true;
+  xSemaphoreGive(liveLock);
+}
+
+static void liveTask(void*) {
+  uint8_t* sendBuf = (uint8_t*)ps_malloc(LIVE_FRAME_MAX_BYTES);
+  WiFiClientSecure tls;
+  WiFiClient plain;
+  tls.setInsecure();
+  tls.setHandshakeTimeout(LIVE_HANDSHAKE_TIMEOUT_S);
+  HTTPClient http;
+  http.setReuse(true);
+  for (;;) {
+    vTaskDelay(pdMS_TO_TICKS(50));
+    if (sendBuf == nullptr || !liveFresh || WiFi.status() != WL_CONNECTED) continue;
+    if (xSemaphoreTake(liveLock, pdMS_TO_TICKS(20)) != pdTRUE) continue;
+    size_t len = liveLen;
+    uint32_t ts = liveTs;
+    memcpy(sendBuf, liveBuf, len);
+    liveFresh = false;
+    xSemaphoreGive(liveLock);
+    WiFiClient& client = cfg.api.startsWith("https://") ? static_cast<WiFiClient&>(tls) : plain;
+    http.setTimeout(LIVE_TIMEOUT_MS);
+    http.setConnectTimeout(LIVE_CONNECT_TIMEOUT_MS);
+    if (!http.begin(client, cfg.api + "/api/v1/device/live-frame")) {
+      liveFailed++;
+      continue;
+    }
+    http.addHeader("X-Device-Key", cfg.key);
+    http.addHeader("Content-Type", "image/jpeg");
+    http.addHeader("X-Frame-Time-Ms", String(ts));
+    int code = http.POST(sendBuf, len);
+    http.end();
+    if (code <= 0) client.stop();             // the next frame starts on a fresh connection
+    lastRadioMs = millis();
+    if (code >= 200 && code < 300) liveSent++;
+    else liveFailed++;
+  }
+}
+
+static void startLive() {
+  liveBuf = (uint8_t*)ps_malloc(LIVE_FRAME_MAX_BYTES);
+  liveLock = xSemaphoreCreateMutex();
+  if (liveBuf == nullptr || liveLock == nullptr) {
+    Serial.println("[live] not started: no memory");
+    return;
+  }
+  xTaskCreatePinnedToCore(liveTask, "live", 12288, nullptr, 1, nullptr, 0);
+  Serial.printf("[live] frames every %d ms to /device/live-frame\n", LIVE_FRAME_MS);
+}
+#endif
+
 static int captureBurst() {
   if (!cameraOk) {
     Serial.println("[burst] skipped: camera not initialised (see [camera] at boot)");
@@ -413,6 +488,10 @@ static int captureBurst() {
   uint32_t motionMs = 0;
   uint32_t start = millis();
   uint32_t lastSeen = start, lastMoving = start, lastCheck = 0, lastLog = start;
+#if ENABLE_LIVE_FRAMES
+  uint32_t lastLive = 0;
+  const uint32_t liveSent0 = liveSent, liveFailed0 = liveFailed;
+#endif
   motionHavePrev = false;
   lastStopReason = "no_person";
   const int threshold = motionThreshold();
@@ -451,6 +530,12 @@ static int captureBurst() {
       break;
     }
     memcpy(burstBuf + used, fb->buf, fb->len);
+#if ENABLE_LIVE_FRAMES
+    if (now - lastLive >= LIVE_FRAME_MS) {   // plan B: the server sees the walk while it is recorded
+      lastLive = now;
+      liveOffer(fb);
+    }
+#endif
     frameRefs[n] = {millis() - start, (uint32_t)used, (uint32_t)fb->len};
     used += fb->len;
     n++;
@@ -477,6 +562,10 @@ static int captureBurst() {
     esp_camera_fb_return(fb);
   }
   capturing = false;
+#if ENABLE_LIVE_FRAMES
+  Serial.printf("[live] %u frames sent, %u failed during this recording (%u skipped in all)\n",
+                (unsigned)(liveSent - liveSent0), (unsigned)(liveFailed - liveFailed0), (unsigned)liveSkipped);
+#endif
   motionHavePrev = false;            // the idle noise starts from a fresh reference
   float span = n > 1 ? (frameRefs[n - 1].ts_ms - frameRefs[0].ts_ms) / 1000.0f : 0;
   lastBurstFrames = n;
@@ -827,6 +916,9 @@ void setup() {
                 (unsigned)(ESP.getFreePsram() / 1024));
   // camera first: its frame buffers live in PSRAM too
   cameraOk = initCamera();
+#if ENABLE_LIVE_FRAMES
+  if (cameraOk) startLive();
+#endif
   // the largest recording buffer that still leaves BURST_MIN_FREE_PSRAM free (6 MB, then smaller)
   size_t others = BURST_MIN_FREE_PSRAM + CHUNK_BUFFER_BYTES + sizeof(FrameRef) * BURST_MAX_FRAMES +
                   MOTION_W * MOTION_H * 2;

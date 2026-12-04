@@ -177,6 +177,28 @@ def read_burst(folder: str) -> list[tuple[int, bytes]]:
     return frames
 
 
+@api_v1.post("/device/live-frame")
+@require_device
+def live_frame():
+    """One live JPEG while the camera records (docs/live-fall-protocol.md, plan B): checked for a fall at once when
+    LIVE_FALL is on; never stored (LF-05). X-Frame-Time-Ms: the camera's own clock, for the real frame spacing."""
+    _touch()
+    db.session.commit()
+    data = request.get_data(cache=False)
+    if len(data) > current_app.config["LIVE_FRAME_MAX_BYTES"]:
+        return fail("validation_error", "Invalid input.", 422, {"body": "The frame is too large."})
+    if not (data.startswith(JPEG_START) and data.rstrip(b"\x00").endswith(JPEG_END)):
+        return fail("validation_error", "Invalid input.", 422, {"body": "Send one JPEG frame."})
+    if not current_app.config["LIVE_FALL"]:
+        return ok({"accepted": True, "checked": False}, status=202)
+    from .. import live_fall
+    from ..models import utcnow
+    raw = request.headers.get("X-Frame-Time-Ms", "")
+    t_s = int(raw) / 1000 if raw.isdigit() else utcnow().timestamp()
+    live_fall.add_frame(g.device, data, t_s)
+    return ok({"accepted": True, "checked": True}, status=202)
+
+
 @api_v1.post("/device/control")
 @require_device
 def control():

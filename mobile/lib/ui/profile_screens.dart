@@ -1010,7 +1010,7 @@ class AboutScreen extends StatelessWidget {
       title: 'About these results',
       lines: [
         say('The app looks for changes in how he walks and tells you when it is worth checking on him.'),
-        'It is not a diagnosis. It cannot detect, predict or rule out a stroke. Its fall alert is new and can miss falls: in tests it found about 7 of 10 staged falls.',
+        'It is not a diagnosis. It cannot detect, predict or rule out a stroke. Its fall alert is new and can miss falls: in tests it found about 9 of 10 staged falls and wrongly alerted on about 3 in 10 other movements.',
         'Numbers that start with "about" are estimates. Values from the front camera are a guide, not an exact measurement.',
       ],
     );

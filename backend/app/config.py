@@ -121,6 +121,11 @@ def load_config(instance_path: str | os.PathLike, overrides: dict | None = None)
         # experimental possible-fall alert, shipped below its validation bar on the owner's decision (30 Nov 2026;
         # docs/stability-protocol.md); off unless set
         "FALL_ALERT": _bool("FALL_ALERT", False),
+        # plan B, live fall check while the camera records (docs/live-fall-protocol.md); off unless set
+        "LIVE_FALL": _bool("LIVE_FALL", False),
+        "LIVE_WINDOW_S": _int("LIVE_WINDOW_S", 15, minimum=5),
+        "LIVE_ALERT_GAP_S": _int("LIVE_ALERT_GAP_S", 120, minimum=10),
+        "LIVE_FRAME_MAX_BYTES": _int("LIVE_FRAME_MAX_BYTES", 200_000, minimum=10_000),
         # device IDs (comma-separated) whose walks form ONE sway baseline although they are different cameras; empty =
         # every camera placement has its own baseline (docs/sway-anomaly-protocol.md rule 2)
         "SWAY_SHARED_BASELINE_DEVICES": [d.strip() for d in os.environ.get("SWAY_SHARED_BASELINE_DEVICES", "").split(",")

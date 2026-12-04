@@ -67,10 +67,18 @@ TEXTS = {
     # experimental fall alert, shipped below its validation bar on the owner's decision (30 Nov 2026)
     "possible_fall": {
         "en": ("Possible fall: the camera saw {name} lying down at {time} ({at} s into the recording). Check on {name} "
-               "now. This alert is experimental: in tests it found about 7 of 10 staged falls and wrongly alerted on "
-               "about 1 in 8 other movements, so a fall can be missed. {nd} {fast}"),
+               "now. This alert is experimental: in tests it found about 9 of 10 staged falls and wrongly alerted on "
+               "about 3 in 10 other movements, so a fall can be missed. {nd} {fast}"),
         "zh": ("可能跌倒：摄像头在 {time} 看到{name}躺下（录像第 {at} 秒）。请马上联系或去看{name}。这个提醒是实验功能："
-               "测试中约 10 次模拟跌倒能发现 7 次，其他动作约每 8 次误报 1 次，所以可能漏掉跌倒。{nd}{fast}"),
+               "测试中约 10 次模拟跌倒能发现 9 次，其他动作约每 10 次误报 3 次，所以可能漏掉跌倒。{nd}{fast}"),
+    },
+    # the same alert from the live check while the camera records (docs/live-fall-protocol.md)
+    "possible_fall_live": {
+        "en": ("Possible fall, seen live: the camera '{camera}' saw {name} lying down at {time}. Check on {name} now. "
+               "This alert is experimental: in tests it found about 9 of 10 staged falls and wrongly alerted on about "
+               "3 in 10 other movements, so a fall can be missed. {nd} {fast}"),
+        "zh": ("可能跌倒（实时）：摄像头「{camera}」在 {time} 看到{name}躺下。请马上联系或去看{name}。这个提醒是实验功能："
+               "测试中约 10 次模拟跌倒能发现 9 次，其他动作约每 10 次误报 3 次，所以可能漏掉跌倒。{nd}{fast}"),
     },
     # the day's walking check as plain information, with or without an alert (owner, 30 Nov 2026)
     "day_result_clear": {

@@ -44,7 +44,7 @@ def test_a_fall_in_a_failed_walk_alerts_once_with_its_accuracy(client, user, eld
     check_session(s)                                   # the sweep may look again: still one
     (n,) = falls()
     assert n.session_id == s.id and n.details["fall"]["time_s"] == 4.2
-    assert "Possible fall" in n.message and "about 7 of 10" in n.message
+    assert "Possible fall" in n.message and "about 9 of 10" in n.message
     assert "experimental" in n.message.lower() and "not a diagnosis" in n.message
 
 

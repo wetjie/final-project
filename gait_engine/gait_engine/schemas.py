@@ -177,10 +177,10 @@ class Sway:
 @dataclass(frozen=True)
 class PossibleFall:
     """EXPERIMENTAL: the recording shows a fallen posture for at least a second (gait_engine.stability.detect_fall,
-    frozen 26 Oct 2026). On its test (CAUCAFall, staged falls by young adults) it found 18 of 25 falls (sensitivity
-    0.72) and alerted on 3 of 25 other activities (specificity 0.88), below the 0.90 / 0.90 bar of
-    docs/stability-protocol.md; shipped on the owner's decision of 30 Nov 2026 with these numbers stated. Not a
-    diagnosis, and no fall here never means the person did not fall."""
+    frozen 26 Oct 2026). On CAUCAFall it found 18 of 25 falls (0.72) with 3 of 25 false alerts (0.88); on GMDCSA24
+    (4 Dec 2026) 0.861 sensitivity and 0.704 specificity; both below the 0.90 / 0.90 bar of docs/stability-protocol.md;
+    shipped on the owner's decision of 30 Nov 2026 with its numbers stated. Not a diagnosis, and no fall here never
+    means the person did not fall."""
     time_s: float               # start of the first second spent in a fallen posture
     reason: str                 # which posture: lying across the picture, or head lower than the hips
 

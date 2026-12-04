@@ -224,11 +224,44 @@ def _check_fall(session: MonitoringSession) -> list[Notification]:
     late = session.created_at is not None and session.created_at - session.captured_at > LATE_UPLOAD
     if not _cfg("FALL_ALERT") or session.status != "done" or a is None or a.fall_at_s is None or late:
         return []
+    live = _live_alert_for(session)                  # LF-04: the live alert of this fall gets the recording instead
+    if live:
+        for n in live:
+            n.session_id = session.id
+        db.session.commit()
+        return []
     created = _notify(session.elderly, "possible_fall", (
         "possible_fall", dict(name=session.elderly.full_name, time=_local_time(session.captured_at),
                               at=round(a.fall_at_s))),
         {"fall": {"time_s": a.fall_at_s, "reason": a.fall_reason}}, f"possible_fall:{session.id}", session,
         session.origin == SIMULATED)
+    db.session.commit()
+    return created
+
+
+LIVE_MATCH_S = 120     # a live alert belongs to a recording from the same camera that starts up to this long before it
+
+
+def _live_alert_for(session: MonitoringSession) -> list[Notification]:
+    """The live possible_fall alerts of this recording's camera raised while it was being filmed (docs/live-fall-
+    protocol.md LF-04): from the recording's start to LIVE_MATCH_S after it."""
+    if session.device_id is None:
+        return []
+    start = session.captured_at
+    return [n for n in Notification.query.filter(Notification.alert_type == "possible_fall",
+                                                 Notification.session_id.is_(None),
+                                                 Notification.created_at >= start - timedelta(seconds=10),
+                                                 Notification.created_at <= start + timedelta(seconds=LIVE_MATCH_S)).all()
+            if (n.details or {}).get("live") and (n.details or {}).get("device_id") == session.device_id]
+
+
+def live_fall_alert(device, event) -> list[Notification]:
+    """possible_fall from the live check (docs/live-fall-protocol.md LF-02): at once, before the walk is uploaded."""
+    now = utcnow()
+    created = _notify(device.elderly, "possible_fall", (
+        "possible_fall_live", dict(name=device.elderly.full_name, time=_local_time(now), camera=device.name)),
+        {"live": True, "device_id": device.id, "fall": {"reason": event.reason}},
+        f"possible_fall_live:{device.id}:{now.strftime('%Y%m%dT%H%M%S')}", None, device.is_simulated)
     db.session.commit()
     return created
 

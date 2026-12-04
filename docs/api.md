@@ -47,6 +47,7 @@ Passwords are stored as scrypt hashes, refresh tokens and device keys as SHA-256
 | GET | `/elderly/{id}/day-assessments?days=` | The gait model on each day's walks pooled: `today` (provisional, never alerts) and final past `days` (docs/m4-daily-protocol.md) |
 | GET | `/notifications`; POST `/notifications/{id}/read`, `/notifications/read-all` | Alert inbox with push status (M8, docs/m8-protocol.md) |
 | POST | `/device/heartbeat`, `/device/control`, `/device/preview`, `/device/sessions`, `/device/sessions/{id}/frames?index=N`, `/device/sessions/{id}/finish` | **Camera only**, with the `X-Device-Key` header (see below) |
+| POST | `/device/live-frame` | Device key. One JPEG (`image/jpeg`, at most `LIVE_FRAME_MAX_BYTES`) while the camera records; optional `X-Frame-Time-Ms` (camera clock). 202 `{accepted, checked}`. With `LIVE_FALL` on, the shipped fall detector runs on the last `LIVE_WINDOW_S` and may raise `possible_fall` at once (docs/live-fall-protocol.md); frames are never stored |
 
 ## Recording lifecycle
 

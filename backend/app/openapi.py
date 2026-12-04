@@ -153,6 +153,9 @@ def spec() -> dict:
                 _q("days", {"type": "integer", "minimum": 1, "maximum": 365, "default": 30})])},
         "/device/heartbeat": {"post": _op("Camera heartbeat (every 60 s); updates last_seen and status", device=True,
                                           body=_ref("Heartbeat"), errors=("401", "422"))},
+        "/device/live-frame": {"post": _op(
+            "Camera, while it records: one JPEG for the live fall check (docs/live-fall-protocol.md); never stored",
+            device=True, errors=("401", "422"))},
         "/device/control": {"post": _op(
             "Camera, every 5 s: report detection; get the family's switch and whether the live picture is wanted",
             device=True, body={"type": "object", "required": ["detection_on"], "properties": {

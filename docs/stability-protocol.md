@@ -113,6 +113,28 @@ A clip with fewer than 3 posed frames gets no alert.
 
 - 1 Nov 2026 correction: `docs/front-older-protocol.md` found that the Xsens whole-walk mean includes turn strides. Against steady Xsens strides the current front cadence error is 3.8 steps/min, not 10.1.
 
+- 5 Dec 2026, 20:29 (12:29 UTC), **§7 epochs 30 -> 18**, before any §7 result or metric was seen. The free Colab T4
+  GPU was available for only about 2 hours, and the owner asked for the run to finish inside them. Measured on the T4:
+  1,651 steps per epoch at about 0.15 s per step, epoch 1 about 300 s of training plus about 30 s of validation, and
+  epoch 2 estimated at 3 min 50 s. That is about 4.6 min per epoch, so 30 epochs (about 2 h 20 min) would not finish.
+  The first run was stopped during epoch 2 and restarted from scratch with 18 epochs (about 83 min, ending before the
+  2-hour limit with time to evaluate and export). Its epoch-1 losses were seen, but no validation metric. Everything
+  else in §7 is unchanged: data, split, model, other hyper-parameters, the decision rule and the test. Fewer epochs
+  may leave the detector under-trained; this is reported with its result.
+  Correction (22:17): the stopped run's epoch-1 validation loss (0.504) was in the log after all; it was first read
+  after the 18-epoch run had finished, so it did not affect the restart.
+
+- 5 Dec 2026, 23:04 (15:04 UTC), **§7 development details**, written before any development or test video was scored
+  by the detector:
+  - Development uses CAUCAFall subjects **8-10 only** (30 clips) plus the Essex rows; subjects 1-7 trained the model.
+  - The frame score is the highest `fallen` box score in that frame (0 when there is none). Frames are sampled at 5 per
+    second from each video's own frame rate, as in §8's code.
+  - Ties after balanced accuracy go to the larger H, then the larger s (both raise fewer alarms). §7 named no rule
+    for this case.
+  - Out-of-fold sensitivity and specificity (leave one subject out; Essex is one fold) are reported, as in §8.
+  - The test videos (GMDCSA24 and `4d220f03`) are scored only after s and H are written here.
+  Code: `training/evaluation/fall_det.py`, tests in `test_fall_det.py`.
+
 ## 5. Owner's decision: the fall alert ships below the bar (30 Nov 2026)
 
 The owner's supervisor asked for falls to be detected, and the owner decided the fall alert must go live although no
@@ -198,6 +220,20 @@ are Essex rows where the actor sits or lies down on purpose (66 of 74); the post
   By §6 the owner decides which detector ships; the accuracy shown to families must change to these GMDCSA24 numbers
   either way.
 
+**Owner's decision (6 Dec 2026, after §7 and §8 had also failed): §6 ships in place of §2**, still experimental and
+below the bar. Reason: among the tested candidates it misses the fewest falls on GMDCSA24 (0.924) and is the only
+pose-based one that caught the owner's corridor fall; §2 has the higher min(sensitivity, specificity) (0.704 against
+0.605), so this trades more false alerts for fewer missed falls. Nothing was re-tuned: the engine
+(`gait_engine.stability.detect_fall`) now runs §2's two postures **or** "low on the floor" with the frozen L 0.2,
+H 1 s, U off. Before shipping, the engine was checked against this section's code on all 271 cached recordings
+(CAUCAFall, Essex, GMDCSA24, the owner's clip): the same first firing in every one
+(`training/evaluation/fall_v4.py check-s6`). The family-facing texts now say "lying or sitting on the floor" and
+"about 9 of 10 staged falls found, about 4 in 10 other movements alerted". Applies to both the recorded and the live
+alert (`backend/app/live_fall.py` calls the same function). Deployed to Azure on 6 Dec 2026 (owner's go-ahead):
+web app 01:36 MYT (Oryx build finished about 01:40; the live-frame route then answered 401 without a device key,
+so the new code was running) and the Function 01:42 (timer runs after it succeeded). Package: HEAD plus the
+uncommitted §6 files; `LIVE_FALL` stays off.
+
 ## 7. Fifth candidate: a MediaPipe object detector trained on fall frames (fixed 4 Dec 2026, before any training)
 
 **Why.** The owner asked for an object-detection model ("like YOLO") next to the pose rules. Ultralytics YOLO is
@@ -224,6 +260,39 @@ min(sensitivity, specificity) does.
 
 **Known limits.** One training dataset of 10 young adults in one room and one camera height; boxes say nothing about
 who the person is; a person sitting on the floor on purpose may be boxed as `fallen`.
+
+**Training result (development only, 5 Dec 2026; no test video has been scored).** 18 epochs on a Colab T4
+(see the changes above). Last epoch: train total loss 0.132, validation total loss 0.560. Validation loss was lowest
+after epoch 3 (0.414) and then rose while the training loss kept falling, i.e. the model over-fits subjects 1-7; no
+mid-run checkpoints were kept, so the epoch-18 model is the one used. The GPU runtime ended (usage limit) while
+Model Maker was still computing its COCO metrics, after `float_ckpt` had been saved to Drive; the float TFLite
+(`fall_detector_18ep.tflite`, 10,906,879 bytes) was exported on CPU from that checkpoint
+(`train_fall_detector.py export` logic). Validation AP was then computed locally from the TFLite through MediaPipe
+Tasks with our own COCO-style code (`training/evaluation/fall_ap.py`, hand-checked in `test_fall_ap.py`), not by
+Model Maker: 6,752 frames of subjects 8-10, `training/evaluation/results/fall_ap_section7.json`.
+
+| Class | Boxes | AP50 | AP75 | AP@[0.5:0.95] |
+| --- | --- | --- | --- | --- |
+| upright | 4,506 | 0.915 | 0.609 | 0.547 |
+| fallen | 2,246 | 0.860 | 0.505 | 0.468 |
+| mean | | 0.888 | 0.557 | 0.507 |
+
+Frame AP is not the pass rule: the per-recording decision (s, H) above is still to be chosen on development data,
+then tested once.
+
+**Development result and freeze (5 Dec 2026, 23:20; no test video scored yet;
+`training/evaluation/results/fall_det_dev.json`).** 375 rows: 30 CAUCAFall clips of subjects 8-10 (15 falls) and
+345 Essex rows (32 falls). **Frozen: s = 0.4, H = 1.0 s.** With it: sensitivity 0.745, specificity 0.698
+(out-of-fold, leave one subject out: 0.745 / 0.677). By source: CAUCAFall 8-10 0.933 (14/15) / 1.000 (15/15);
+Essex 0.656 (21/32) / 0.684 (214/313). The detector does well in the room it was trained in and poorly in Essex's
+rooms; no grid point reaches 0.90 / 0.90 on development data, so a pass on GMDCSA24 is not expected.
+
+**Test result (5 Dec 2026, 23:31, run once with s 0.4, H 1.0; `training/evaluation/results/fall_det_test.json`).**
+GMDCSA24: **sensitivity 0.215 (17/79), specificity 0.889 (72/81): does NOT pass**. The owner's corridor fall
+`4d220f03`: **missed**. Not shipped. Described afterwards, nothing re-tuned: the highest `fallen` score in a GMDCSA24
+fall video has median 0.46 (activities 0.33), and 31 of the 79 falls never reach 0.4; the owner's clip reaches 0.71
+and has 27 of 226 sampled frames at 0.4 or more, but never 5 in a row. The detector learned CAUCAFall's room and
+does not carry over to other homes.
 
 ## 8. Sixth candidate: CLIP zero-shot, no training (fixed 5 Dec 2026, before any score was computed)
 
@@ -260,7 +329,7 @@ no pictures and cannot be used. Reported side by side with §2 (shipped), §6 an
 | §2 shipped (lying postures) | 0.861 | 0.704 | missed |
 | §6 lying or low on the floor | 0.924 | 0.605 | found at 19.3 s |
 | §8 CLIP zero-shot | 1.000 | 0.099 | found at 11.5 s |
-| §7 MediaPipe detector | not trained yet (no free GPU) | | |
+| §7 MediaPipe detector (s 0.4, H 1.0) | 0.215 | 0.889 | missed |
 
 **Known limits.** CLIP was never trained for falls; a picture of someone sitting on the floor on purpose matches the
 fall sentences; it is much heavier than the pose model (about 150 million parameters), so the server cost is a

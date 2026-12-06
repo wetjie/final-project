@@ -17,7 +17,7 @@ from sqlalchemy.exc import IntegrityError
 
 from .daily import SIMULATED, local_date, steady_variability
 from .extensions import db
-from .models import DayAssessment, ElderlyUser, GaitAnalysis, GaitStride, MonitoringSession, utcnow
+from .models import DayAssessment, Device, ElderlyUser, GaitAnalysis, GaitStride, MonitoringSession, utcnow
 
 log = logging.getLogger(__name__)
 
@@ -208,4 +208,51 @@ def finalize(now: datetime | None = None) -> list[DayAssessment]:
         except Exception:
             log.exception("day alert failed for %s %s %s", row.elderly_id, row.day, row.view)
             db.session.rollback()
+    try:
+        days_without_result(now)
+    except Exception:
+        log.exception("day-without-result notice failed")
+        db.session.rollback()
+    return created
+
+
+def _why(s: MonitoringSession) -> str:
+    """The upload's error code, else the analysis's first quality issue."""
+    if s.error_code:
+        return s.error_code
+    issues = s.analysis.quality_issues if s.analysis is not None else None
+    return (issues[0] or {}).get("code") or "other" if issues else "other"
+
+
+def days_without_result(now: datetime) -> list:
+    """The local day just ended, for each person with a real camera registered before it ended: when no real day
+    result (flagged / no_flag_raised) exists and none of that day's real recordings is still busy, tell the family
+    why (docs/m8-protocol.md `day_result` (not assessed)). Only that day, so an outage never sends a late batch."""
+    from collections import Counter
+
+    from .alerts import day_without_result
+    day = local_date(now) - timedelta(days=1)
+    start, end = _utc_range(day)
+    if now < end + FINALIZE_AFTER:
+        return []
+    created = []
+    people = {eid for (eid,) in db.session.query(Device.elderly_id)
+              .filter(Device.is_simulated.is_(False), Device.created_at < end).distinct()}
+    for eid in sorted(people):
+        real = _sessions(eid, day, simulated=False, passed=False)
+        if real.filter(MonitoringSession.status.in_(BUSY)).count():
+            continue
+        if DayAssessment.query.filter(DayAssessment.elderly_id == eid, DayAssessment.day == day,
+                                      DayAssessment.simulated.is_(False),
+                                      DayAssessment.outcome.in_(("flagged", "no_flag_raised"))).count():
+            continue
+        rows = real.all()
+        usable = _sessions(eid, day, simulated=False).filter(GaitAnalysis.view.in_(VIEWS)).count()
+        if not rows:
+            case, reason = "no_recordings", None
+        elif usable == 0:
+            case, reason = "none_usable", Counter(_why(s) for s in rows).most_common(1)[0][0]
+        else:
+            case, reason = "too_few", None
+        created += day_without_result(db.session.get(ElderlyUser, eid), day, case, len(rows), usable, reason)
     return created

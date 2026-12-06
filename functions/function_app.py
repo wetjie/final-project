@@ -3,6 +3,9 @@
 - analyse_walk: a session id from the Storage queue ANALYSIS_QUEUE_NAME -> app.analysis.process (gait engine, store,
   alerts). host.json runs one message at a time and the app setting WEBSITE_MAX_DYNAMIC_APPLICATION_SCALE_OUT=1 keeps
   one instance, so a walk is never analysed twice at once.
+- live_fall_check: one live camera frame from the Storage queue LIVE_QUEUE_NAME -> app.live_fall.handle_message (the
+  live fall check, docs/live-fall-protocol.md; moved here from the web app on 6 Dec 2026, owner, so the pose model
+  does not share the web app's one vCPU with the uploads). The single instance keeps each camera's window in memory.
 - timer_tick: every 5 minutes, app.analysis.periodic (alert sweep, day finalising, device status, failed pushes,
   expired uploads and recordings, walks waiting too long sent to the queue again).
 
@@ -53,6 +56,15 @@ def analyse_walk(msg: func.QueueMessage) -> None:
     session_id = msg.get_body().decode("utf-8").strip()
     logging.info("analyse_walk %s (dequeue %s)", session_id, msg.dequeue_count)
     process(flask_app(), session_id)
+
+
+@app.queue_trigger(arg_name="msg", queue_name="%LIVE_QUEUE_NAME%", connection="AzureWebJobsStorage")
+def live_fall_check(msg: func.QueueMessage) -> None:
+    from app.live_fall import handle_message
+    try:
+        handle_message(flask_app(), msg.get_body())
+    except Exception:                      # one bad frame is dropped, not retried: the next one comes in a second
+        logging.exception("live_fall_check failed (dequeue %s)", msg.dequeue_count)
 
 
 @app.timer_trigger(arg_name="timer", schedule="0 */5 * * * *", run_on_startup=False)

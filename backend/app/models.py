@@ -179,6 +179,9 @@ class Device(db.Model):
     detection_on = db.Column(db.Boolean)
     detection_reported_at = db.Column(db.DateTime)
     preview_until = db.Column(db.DateTime)
+    # the last live frame (firmware 0.10+ sends one a second while it records): recording is measured from it
+    # (docs/app-issues.md U53). None = this camera has never sent one (older firmware).
+    live_frame_at = db.Column(db.DateTime)
     elderly = db.relationship("ElderlyUser", back_populates="devices")
 
     def preview_active(self) -> bool:
@@ -195,6 +198,7 @@ class Device(db.Model):
     WAITING_GAP_S = 15          # a call within this: it is waiting (watching or idle)
     RECORDING_GAP_S = 60        # silent for longer than WAITING_GAP_S and up to this, with no upload: recording
     UPLOAD_RECENT_S = 30        # a receiving walk and a call within this: uploading
+    LIVE_RECENT_S = 5           # a live frame within this and no upload: recording (frames come about 1 s apart)
 
     def activity(self, offline_after_s: int) -> dict:
         """never_seen / live_picture / uploading / recording (estimated) / watching / idle / not_responding /
@@ -209,12 +213,16 @@ class Device(db.Model):
         receiving = MonitoringSession.query.filter_by(device_id=self.id, status="receiving").first() is not None
         if receiving and gap <= self.UPLOAD_RECENT_S:
             return say("uploading", "A walk is being sent to the server.")
+        live_gap = None if self.live_frame_at is None else (utcnow() - self.live_frame_at).total_seconds()
+        if live_gap is not None and live_gap <= self.LIVE_RECENT_S:
+            return say("recording", "Recording a walk: its live frames are arriving.")
         if self.preview_active() and gap <= self.WAITING_GAP_S:
             return say("live_picture", "Showing the live picture; walks are not recorded meanwhile.")
         if gap <= self.WAITING_GAP_S:
             return (say("watching", "Waiting for someone to walk past.") if self.detection_on
                     else say("idle", "Watching for walks is off."))
-        if gap <= self.RECORDING_GAP_S and not receiving:
+        # the silence guess only for a camera that never sends live frames, and never while detection is off (U53)
+        if gap <= self.RECORDING_GAP_S and not receiving and self.live_frame_at is None and self.detection_on:
             return say("recording", "Estimated: the camera makes no call while it records (up to 45 s).", True)
         return say("not_responding", "No call for over a minute; it may be busy or losing Wi-Fi.")
 

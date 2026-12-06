@@ -11,96 +11,97 @@ LANGUAGES = ("en", "zh")
 SIMULATED = {"en": "[Simulated] ", "zh": "[模拟] "}
 NOT_DIAGNOSIS = {"en": "This is not a diagnosis.", "zh": "这不是诊断。"}
 FAST_ADVICE = {
-    "en": ("If you ever notice sudden face drooping, arm weakness or speech difficulty, call 999 at once: "
-           "this system cannot detect those signs."),
-    "zh": "如果发现突然脸部下垂、手臂无力或说话困难，请立即拨打 999：本系统无法发现这些迹象。",
+    "en": "Sudden face drooping, arm weakness or slurred speech: call 999.",
+    "zh": "如突然脸部下垂、手臂无力或说话不清，请立即拨打 999。",
 }
 VIEW = {"en": {"front": "front", "side": "side"}, "zh": {"front": "正面视角", "side": "侧面视角"}}
 
+# Owner, 6 Dec 2026: "去掉多余的字，我们面向用户，解释太多了，不能说实验" — short texts, no method words, no test
+# figures. Kept for safety: "possible" for falls; "not a diagnosis" and the 999 advice on the walking-pattern flags.
 TEXTS = {
     "gait_change": {
-        "en": ("{name}'s walking cadence today ({today:.0f} steps/min over {cycles} cycles) is clearly lower than their "
-               "usual range ({mean:.0f} ± {sd:.1f} steps/min over {days} days). A sudden change can have many causes, "
-               "such as tiredness, illness, pain or a new medicine. Consider checking in with {name}. {nd} {fast}"),
-        "zh": ("{name}今天的步频（{cycles} 个步态周期，每分钟 {today:.0f} 步）明显低于平时的范围（{days} 天，每分钟 "
-               "{mean:.0f} ± {sd:.1f} 步）。突然的变化可能有很多原因，例如疲倦、生病、疼痛或新的药物。"
-               "建议联系一下{name}。{nd}{fast}"),
+        "en": "{name} walked more slowly than usual today ({today:.0f} steps/min, usually about {mean:.0f}). Check in with {name}.",
+        "zh": "{name}今天走路比平时慢（每分钟 {today:.0f} 步，平时约 {mean:.0f} 步）。请联系一下{name}。",
     },
     "sway_change": {
-        "en": ("On a walk at {time}, {name} moved from side to side much more than in their own usual walks "
-               "(experimental measure: score {score:.1f}, their usual walks reach up to {limit:.1f}, over {walks} "
-               "earlier walks). Many things can cause this, such as tiredness, dizziness, pain or carrying something. "
-               "Consider checking in with {name} now. {nd} {fast}"),
-        "zh": ("在 {time} 的一次行走中，{name}左右摇晃的幅度比平时的行走大很多（实验性指标：得分 {score:.1f}，"
-               "平时最高 {limit:.1f}，根据之前 {walks} 次行走）。很多原因都可能造成这种情况，例如疲倦、头晕、疼痛"
-               "或手上拿着东西。建议现在联系一下{name}。{nd}{fast}"),
+        "en": "{name} swayed from side to side more than usual on a walk at {time}. Check in with {name} now.",
+        "zh": "{name}在 {time} 的一次行走中，左右摇晃比平时明显。请现在联系一下{name}。",
     },
     "gait_change_asymmetry": {
-        "en": ("{name}'s steps on {date} were more uneven between the left and right foot than usual ({view} view, "
-               "experimental): step-time asymmetry {value:.2f} against their usual {mean:.2f} ± {sd:.2f} over {days} "
-               "days. A change can have many causes, such as pain, a minor injury or tiredness. Consider checking in "
-               "with {name}. {nd} {fast}"),
-        "zh": ("{name}在 {date} 的步伐，左右脚比平时更不平均（{view}，实验性）：步时不对称 {value:.2f}，平时为 "
-               "{mean:.2f} ± {sd:.2f}（{days} 天）。变化可能有很多原因，例如疼痛、轻微受伤或疲倦。"
-               "建议联系一下{name}。{nd}{fast}"),
+        "en": "{name}'s left and right steps were more uneven than usual on {date}. Check in with {name}.",
+        "zh": "{name}在 {date} 走路时，左右脚比平时更不平均。请联系一下{name}。",
     },
     "gait_pattern_flag": {
-        "en": ("{name}'s walks on {date} ({walks} walks, {strides} strides, {view} view) were flagged by the gait "
-               "model: the day's walking-timing pattern looks more like people after a stroke than like healthy adults "
-               "of this age. {nd} Other conditions, such as joint pain, give similar patterns. Watch whether it "
-               "happens again on other days. {fast}"),
-        "zh": ("{name}在 {date} 的行走（{walks} 次行走，{strides} 个步幅，{view}）被步态模型标记：当天的步行节奏模式，"
-               "比起同龄的健康成年人，更接近中风后人士的模式。{nd}其他情况，例如关节疼痛，也会出现类似的模式。"
-               "请留意其他日子是否再次出现。{fast}"),
+        "en": "{name}'s walking pattern on {date} was flagged. Watch whether it happens again. {nd} {fast}",
+        "zh": "{name} {date} 的走路模式被标记，请留意之后是否再出现。{nd}{fast}",
     },
     "gait_pattern_flag_repeated": {
-        "en": ("{name}'s walks were flagged by the gait model on {flag_days} different days in the last {window} days. "
-               "Consider checking in with {name} and, if it continues, with a health professional. {nd} {fast}"),
-        "zh": ("在过去 {window} 天里，{name}的行走有 {flag_days} 天被步态模型标记。建议联系一下{name}；"
-               "如果持续出现，也可以咨询医疗专业人员。{nd}{fast}"),
+        "en": ("{name}'s walking pattern was flagged on {flag_days} of the last {window} days. Check in with {name}, "
+               "and see a doctor if it continues. {nd} {fast}"),
+        "zh": "过去 {window} 天里，{name}的走路模式有 {flag_days} 天被标记。请联系一下{name}，持续出现请看医生。{nd}{fast}",
     },
     "device_offline": {
-        "en": ("The camera '{camera}' for {name} has not been in contact since {time}. Walks are not being monitored "
-               "until it reconnects."),
-        "zh": "{name}的摄像头「{camera}」自 {time} 起没有联系。重新连接之前，行走不会被监测。",
+        "en": "Camera '{camera}' for {name} has been offline since {time}. Walks are not being watched.",
+        "zh": "{name}的摄像头「{camera}」自 {time} 起离线，暂时无法看到行走。",
     },
-    # experimental fall alert, shipped below its validation bar on the owner's decision (30 Nov 2026)
     "possible_fall": {
-        "en": ("Possible fall: the camera saw {name} lying down at {time} ({at} s into the recording). Check on {name} "
-               "now. This alert is experimental: in tests it found about 9 of 10 staged falls and wrongly alerted on "
-               "about 3 in 10 other movements, so a fall can be missed. {nd} {fast}"),
-        "zh": ("可能跌倒：摄像头在 {time} 看到{name}躺下（录像第 {at} 秒）。请马上联系或去看{name}。这个提醒是实验功能："
-               "测试中约 10 次模拟跌倒能发现 9 次，其他动作约每 10 次误报 3 次，所以可能漏掉跌倒。{nd}{fast}"),
+        "en": "Possible fall: {name} was seen lying or sitting on the floor at {time}. Check on {name} now.",
+        "zh": "可能跌倒：{time} 看到{name}躺或坐在地上。请马上联系或去看看。",
     },
-    # the same alert from the live check while the camera records (docs/live-fall-protocol.md)
     "possible_fall_live": {
-        "en": ("Possible fall, seen live: the camera '{camera}' saw {name} lying down at {time}. Check on {name} now. "
-               "This alert is experimental: in tests it found about 9 of 10 staged falls and wrongly alerted on about "
-               "3 in 10 other movements, so a fall can be missed. {nd} {fast}"),
-        "zh": ("可能跌倒（实时）：摄像头「{camera}」在 {time} 看到{name}躺下。请马上联系或去看{name}。这个提醒是实验功能："
-               "测试中约 10 次模拟跌倒能发现 9 次，其他动作约每 10 次误报 3 次，所以可能漏掉跌倒。{nd}{fast}"),
+        "en": "Possible fall: camera '{camera}' sees {name} lying or sitting on the floor at {time}. Check on {name} now.",
+        "zh": "可能跌倒：摄像头「{camera}」在 {time} 看到{name}躺或坐在地上。请马上联系或去看看。",
     },
-    # the recording of a live possible fall is now in the app (docs/live-fall-protocol.md LF-09)
     "fall_video_ready": {
-        "en": "The video of {name}'s possible fall at {time} can now be watched in GaitSafe AI. {nd}",
-        "zh": "{name}在 {time} 可能跌倒的录像，现在可以在 GaitSafe AI 里查看。{nd}",
+        "en": "The video of {name}'s possible fall at {time} is ready in GaitSafe AI.",
+        "zh": "{name} {time} 可能跌倒的录像已可在 GaitSafe AI 查看。",
     },
-    # the day's walking check as plain information, with or without an alert (owner, 30 Nov 2026)
+    # the day's walking check (owner, 30 Nov and 6 Dec 2026): green / yellow / grey, never "normal"
     "day_result_clear": {
-        "en": ("Walking pattern check for {name} on {date}: no flag raised ({walks} walks). This is information only, "
-               "not an alert. {nd}"),
-        "zh": "{name} {date} 的步态检查：没有标记（{walks} 次行走）。这只是信息，不是警告。{nd}",
+        "en": "Walking check for {name} on {date}: no flag raised ({walks} walks).",
+        "zh": "{name} {date} 的步态检查：未发现异常（{walks} 次行走）。",
     },
     "day_result_flagged": {
-        "en": ("Walking pattern check for {name} on {date}: flagged for a closer look ({walks} walks). This is "
-               "information only, not an alert: his usual walking has not changed enough for one. {nd}"),
-        "zh": "{name} {date} 的步态检查：被标记，建议留意（{walks} 次行走）。这只是信息，不是警告：他平时的走路还没有足够的变化。{nd}",
+        "en": "Walking check for {name} on {date}: worth watching ({walks} walks).",
+        "zh": "{name} {date} 的步态检查：需留意（{walks} 次行走）。",
+    },
+    "day_none_recorded": {
+        "en": "No walks were recorded for {name} on {date}. Check that the camera is on and can see the walking area.",
+        "zh": "{name} {date} 没有录到行走。请确认摄像头已打开，并能看到走路的地方。",
+    },
+    "day_none_usable": {
+        "en": "{recordings} for {name} on {date}, but none could be checked ({reason}).",
+        "zh": "{name} {date} 有{recordings}，但都无法检查（{reason}）。",
+    },
+    "day_too_few": {
+        "en": "Not enough walking for {name} on {date} to give a result ({usable}).",
+        "zh": "{name} {date} 的行走不够，无法得出结果（{usable}）。",
     },
     "device_online": {
-        "en": "The camera '{camera}' for {name} is back in contact since {time}. Walks are being monitored again.",
-        "zh": "{name}的摄像头「{camera}」已于 {time} 恢复联系，行走监测已恢复。",
+        "en": "Camera '{camera}' for {name} is back online since {time}.",
+        "zh": "{name}的摄像头「{camera}」已于 {time} 恢复连接。",
     },
 }
+
+
+# why a recording could not be used, in plain words (quality codes of the engine, error codes of the upload)
+REASON = {
+    "en": {"too_dark": "too dark", "no_person": "no one seen", "upload_incomplete": "upload not finished",
+           "unsupported_view": "walking direction not usable", "multiple_people": "more than one person in view",
+           "low_pose_coverage": "body not seen clearly", "low_frame_rate": "too few frames",
+           "analysis_error": "analysis failed", "other": "other reasons"},
+    "zh": {"too_dark": "太暗", "no_person": "没看到人", "upload_incomplete": "上传没完成",
+           "unsupported_view": "行走方向不适用", "multiple_people": "画面里不止一个人",
+           "low_pose_coverage": "身体没看清楚", "low_frame_rate": "帧数太少",
+           "analysis_error": "分析失败", "other": "其他原因"},
+}
+
+
+def _count(key: str, n: int, lang: str) -> str:
+    if lang == "zh":
+        return f"{n} 段录像" if key == "recordings" else f"{n} 次可用的行走"
+    noun = "recording" if key == "recordings" else "usable walk"
+    return f"{n} {noun}" + ("" if n == 1 else "s")
 
 
 def _when(value, lang: str) -> str:
@@ -123,4 +124,9 @@ def render(kind: str, lang: str, **values) -> str:
     v = {k: _when(x, lang) for k, x in values.items()}
     if "view" in v:
         v["view"] = VIEW[lang].get(v["view"], v["view"])
+    if "reason" in v:
+        v["reason"] = REASON[lang].get(v["reason"], REASON[lang]["other"])
+    for key in ("recordings", "usable"):
+        if isinstance(v.get(key), int):
+            v[key] = _count(key, v[key], lang)
     return TEXTS[kind][lang].format(nd=NOT_DIAGNOSIS[lang], fast=FAST_ADVICE[lang], **v)

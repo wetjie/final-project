@@ -52,24 +52,26 @@ NOT_DIAGNOSIS = {"en": "This is not a diagnosis.", "zh": "这不是诊断。"}
 OPEN_APP = {"en": " Open GaitSafe AI for details.", "zh": "打开 GaitSafe AI 查看详情。"}
 BODIES = {
     "en": {
-        "gait_change": "{name}'s walking changed from their usual range. {nd}{open}",
-        "sway_change": "{name} moved from side to side more than usual on a walk. {nd}{open}",
+        "gait_change": "{name} walked differently from usual.{open}",
+        "sway_change": "{name} swayed more than usual on a walk.{open}",
         "gait_pattern_flag": "{name}'s walks today were flagged for a closer look. {nd}{open}",
-        "device_offline": "A camera stopped sending. Walks are not being monitored until it reconnects.",
-        "device_online": "A camera is back in contact. Walks are being monitored again.",
-        "day_result": "{name}'s daily walking check is ready. This is information only.{open}",
-        "fall_video_ready": "The video of {name}'s possible fall can now be watched in the app.{open}",
-        "possible_fall": "The camera may have seen {name} fall. Check on {name} now. Experimental: falls can be missed. {nd}{open}",
+        "device_offline": "A camera is offline. Walks are not being watched.",
+        "device_online": "A camera is back online.",
+        "day_result": "{name}'s daily walking check is ready.{open}",
+        "day_result_none": "No walking check for {name} yesterday.{open}",
+        "fall_video_ready": "The video of {name}'s possible fall is ready.{open}",
+        "possible_fall": "Possible fall: check on {name} now.{open}",
     },
     "zh": {
-        "gait_change": "{name}的步行和平时的范围不一样。{nd}{open}",
-        "sway_change": "{name}在一次行走中左右摇晃比平时多。{nd}{open}",
+        "gait_change": "{name}走路和平时不一样。{open}",
+        "sway_change": "{name}一次行走中左右摇晃比平时明显。{open}",
         "gait_pattern_flag": "{name}今天的行走被标记，需要多留意。{nd}{open}",
-        "device_offline": "有一个摄像头停止发送。重新连接之前，行走不会被监测。",
-        "device_online": "有一个摄像头已恢复联系，行走监测已恢复。",
-        "day_result": "{name}的每日步态检查结果已出，这只是信息。{open}",
-        "fall_video_ready": "{name}可能跌倒的录像现在可以在 App 里查看。{open}",
-        "possible_fall": "摄像头可能看到{name}跌倒，请马上联系或查看。实验功能，可能漏掉跌倒。{nd}{open}",
+        "device_offline": "有一个摄像头离线，暂时看不到行走。",
+        "device_online": "有一个摄像头已恢复连接。",
+        "day_result": "{name}的每日步态检查结果已出。{open}",
+        "day_result_none": "{name}昨天没有步态检查结果。{open}",
+        "fall_video_ready": "{name}可能跌倒的录像已可查看。{open}",
+        "possible_fall": "可能跌倒：请马上联系或去看看{name}。{open}",
     },
 }
 DEFAULT_BODY = {"en": "New alert for {name}.{open}", "zh": "{name}有新的提醒。{open}"}
@@ -105,7 +107,10 @@ class FcmSender:
         lang = lang if lang in LANGUAGES else "en"
         person = db.session.get(ElderlyUser, n.elderly_id) if n.elderly_id else None
         name = person.full_name if person is not None else SOMEONE[lang]
-        template = BODIES[lang].get(n.alert_type, DEFAULT_BODY[lang])
+        kind = n.alert_type
+        if kind == "day_result" and (getattr(n, "details", None) or {}).get("outcome") == "not_assessed":
+            kind = "day_result_none"            # a day with no result: never "is ready"
+        template = BODIES[lang].get(kind, DEFAULT_BODY[lang])
         body = (SIMULATED[lang] if n.is_simulated else "") + template.format(
             name=name, nd=NOT_DIAGNOSIS[lang], open=OPEN_APP[lang])
         body = body if len(body) <= BODY_MAX else body[:BODY_MAX - 1].rstrip() + "…"

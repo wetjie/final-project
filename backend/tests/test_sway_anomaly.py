@@ -105,7 +105,7 @@ def test_unsteady_walk_alerts_against_own_earlier_walks(client, user, elderly, s
     b = ch[0].details["sway_anomaly"]
     assert b["walks"] == 40 and b["days"] == 8 and b["changed"] and b["score"] > b["limit"]
     msg = ch[0].message.lower()
-    assert "not a diagnosis" in msg and "stroke" not in msg and "normal" not in msg and "999" in msg
+    assert "swayed" in msg and "stroke" not in msg and "normal" not in msg and "experimental" not in msg
     check_session(s)                                                      # repeated check: deduplicated
     assert len(notes("sway_change")) == 1
 

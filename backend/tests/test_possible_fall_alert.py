@@ -44,8 +44,10 @@ def test_a_fall_in_a_failed_walk_alerts_once_with_its_accuracy(client, user, eld
     check_session(s)                                   # the sweep may look again: still one
     (n,) = falls()
     assert n.session_id == s.id and n.details["fall"]["time_s"] == 4.2
-    assert "Possible fall" in n.message and "about 9 of 10" in n.message
-    assert "experimental" in n.message.lower() and "not a diagnosis" in n.message
+    assert "Possible fall" in n.message and "experimental" not in n.message.lower()   # owner, 6 Dec 2026
+    # the shipped detector is §6 since 6 Dec 2026: GMDCSA24 0.924 / 0.605 (docs/stability-protocol.md)
+    assert "on the floor" in n.message                       # short text, no test figures (owner, 6 Dec 2026)
+    assert "experimental" not in n.message.lower() and "Check on" in n.message      # owner, 6 Dec 2026
 
 
 def test_no_fall_no_alert(client, user, elderly):

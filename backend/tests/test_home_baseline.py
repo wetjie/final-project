@@ -96,8 +96,8 @@ def test_clear_rise_alerts_once_with_safe_wording(app, user, elderly):
     assert len(n) == 1 and n[0].details["baseline"]["rule"] == "3sd"
     assert n[0].dedup_key.startswith("gait_change_asymmetry:")          # never suppressed by a cadence alert
     m = n[0].message
-    assert "uneven between the left and right foot" in m and "not a diagnosis" in m and "999" in m
-    assert "normal" not in m.lower() and "experimental" in m
+    assert "left and right steps were more uneven than usual" in m
+    assert "normal" not in m.lower() and "experimental" not in m.lower()   # short text (owner, 6 Dec 2026)
 
 
 def test_the_sweep_checks_days_the_model_did_not_flag(app, user, elderly):

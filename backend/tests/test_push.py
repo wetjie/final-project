@@ -200,3 +200,17 @@ def test_fcm_needs_the_service_account_file(tmp_path, monkeypatch):
     monkeypatch.setenv("FCM_SERVICE_ACCOUNT_FILE", str(tmp_path / "missing.json"))
     with pytest.raises(ConfigError, match="FCM_SERVICE_ACCOUNT_FILE"):
         load_config(str(tmp_path), {"APP_ENV": "test"})
+
+
+def test_a_day_without_a_result_is_never_called_ready(app, tmp_path):
+    """docs/m8-protocol.md `day_result` (not assessed): the short text must not say the check is ready."""
+    from types import SimpleNamespace as S
+    key = tmp_path / "k.json"
+    key.write_text(json.dumps({"project_id": "p"}), encoding="utf-8")
+    sender = FcmSender(key, credentials=FakeCredentials(), session=FakeSession())
+    with app.app_context():
+        for lang, word in (("en", "No walking check"), ("zh", "没有步态检查结果")):
+            n = S(id="n1", alert_type="day_result", elderly_id=None, is_simulated=False, message="x",
+                  details={"outcome": "not_assessed"})
+            body = sender.message(n, "t", lang)["message"]["notification"]["body"]
+            assert word in body and "ready" not in body and "已出" not in body

@@ -123,8 +123,14 @@ def load_config(instance_path: str | os.PathLike, overrides: dict | None = None)
         "FALL_ALERT": _bool("FALL_ALERT", False),
         # plan B, live fall check while the camera records (docs/live-fall-protocol.md); off unless set
         "LIVE_FALL": _bool("LIVE_FALL", False),
+        "LIVE_FALL_ASYNC": _bool("LIVE_FALL_ASYNC", True),   # the check runs beside the request, newest frame only
+        # web: the check runs in this app; queue: frames go to the Storage queue LIVE_QUEUE_NAME and the Azure
+        # Function runs the check (owner, 6 Dec 2026), so the pose model does not share the web app's CPU
+        "LIVE_FALL_MODE": os.environ.get("LIVE_FALL_MODE", "").strip().lower() or "web",
+        "LIVE_QUEUE_NAME": os.environ.get("LIVE_QUEUE_NAME", "").strip() or "live-frames",
         "LIVE_WINDOW_S": _int("LIVE_WINDOW_S", 15, minimum=5),
         "LIVE_ALERT_GAP_S": _int("LIVE_ALERT_GAP_S", 120, minimum=10),
+        "LIVE_FALL_FLAG_S": _int("LIVE_FALL_FLAG_S", 60, minimum=5),   # LF-10
         "LIVE_FRAME_MAX_BYTES": _int("LIVE_FRAME_MAX_BYTES", 200_000, minimum=10_000),
         # device IDs (comma-separated) whose walks form ONE sway baseline although they are different cameras; empty =
         # every camera placement has its own baseline (docs/sway-anomaly-protocol.md rule 2)
@@ -153,6 +159,10 @@ def load_config(instance_path: str | os.PathLike, overrides: dict | None = None)
     config.update(overrides)
     if config["ANALYSIS_MODE"] not in ("thread", "sync", "queue"):
         raise ConfigError(f"ANALYSIS_MODE must be 'thread', 'sync' or 'queue', got {config['ANALYSIS_MODE']!r}")
+    if config["LIVE_FALL_MODE"] not in ("web", "queue"):
+        raise ConfigError("LIVE_FALL_MODE must be web or queue.")
+    if config["LIVE_FALL_MODE"] == "queue" and not config["ANALYSIS_QUEUE_CONNECTION"]:
+        raise ConfigError("LIVE_FALL_MODE=queue needs ANALYSIS_QUEUE_CONNECTION: the storage account's connection string.")
     if config["ANALYSIS_MODE"] == "queue" and not config["ANALYSIS_QUEUE_CONNECTION"]:
         raise ConfigError("ANALYSIS_MODE=queue needs ANALYSIS_QUEUE_CONNECTION: the storage account's connection string.")
     if config["PUSH_PROVIDER"] not in ("none", "log", "fcm"):

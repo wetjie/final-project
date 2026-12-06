@@ -24,7 +24,7 @@ from .. import camera_control
 from ..analysis import submit
 from ..burst_format import BurstFormatError, parse
 from ..extensions import db
-from ..models import GaitVideo, MonitoringSession, utcnow
+from ..models import GaitVideo, MonitoringSession, new_id, utcnow
 from ..responses import fail, ok
 from ..security import require_device
 from ..validation import Fields, ValidationError, json_body
@@ -61,13 +61,16 @@ def expire_stale_device_sessions() -> int:
     cutoff = utcnow() - timedelta(minutes=current_app.config["DEVICE_SESSION_TIMEOUT_MIN"])
     stale = MonitoringSession.query.filter(MonitoringSession.status == "receiving",
                                            MonitoringSession.created_at < cutoff).all()
+    folders = []
     for s in stale:
         s.status, s.error_code, s.finished_at = "failed", "upload_incomplete", utcnow()
         s.error_message = "The device did not finish uploading this recording."
         if s.video is not None and s.video.stored_path:
-            shutil.rmtree(s.video.stored_path, ignore_errors=True)
+            folders.append(s.video.stored_path)
             s.video.stored_path, s.video.deleted_at = None, utcnow()
     db.session.commit()
+    for folder in folders:                      # the share after the commit: no row stays locked while it works
+        shutil.rmtree(folder, ignore_errors=True)
     return len(stale)
 
 
@@ -104,15 +107,17 @@ def heartbeat():
 def open_session():
     v = Fields(request.get_json(silent=True) or {}, partial=True).boolean("motion_detected").done()
     expire_stale_device_sessions()
+    # the folder on the recordings share first: a database write must never wait on the share, or the device row
+    # stays locked and every other camera call times out (Azure, 6 Dec 2026)
+    sid = new_id()
+    path = _burst_dir(sid)
+    os.makedirs(path, exist_ok=True)
     _touch()
     origin = "simulated" if g.device.is_simulated else "device"
-    s = MonitoringSession(elderly_id=g.device.elderly_id, device_id=g.device.id, origin=origin, status="receiving",
-                          motion_detected=v.get("motion_detected", True),
+    s = MonitoringSession(id=sid, elderly_id=g.device.elderly_id, device_id=g.device.id, origin=origin,
+                          status="receiving", motion_detected=v.get("motion_detected", True),
                           camera_vfov_deg=g.device.camera_vfov_deg)
     db.session.add(s)
-    db.session.flush()
-    path = _burst_dir(s.id)
-    os.makedirs(path, exist_ok=True)
     s.video = GaitVideo(stored_path=path, original_filename=f"{g.device.name} burst", video_format="jpeg_burst")
     db.session.commit()
     return ok({"session_id": s.id, "chunk_max_frames": CHUNK_MAX_FRAMES, "frame_max_bytes": FRAME_MAX_BYTES,
@@ -133,10 +138,10 @@ def upload_chunk(session_id):
         frames = parse(body, CHUNK_MAX_FRAMES, FRAME_MAX_BYTES)
     except BurstFormatError as exc:
         raise ValidationError({"body": str(exc)})
-    _touch()
     path = os.path.join(s.video.stored_path, f"chunk_{int(raw_index):05d}.pgb")
-    with open(path, "wb") as f:                 # same index again = replace (safe retries)
+    with open(path, "wb") as f:                 # same index again = replace (safe retries); before any DB write
         f.write(body)
+    _touch()
     db.session.commit()
     return ok({"session_id": s.id, "index": int(raw_index), "frames": len(frames)})
 
@@ -183,6 +188,7 @@ def live_frame():
     """One live JPEG while the camera records (docs/live-fall-protocol.md, plan B): checked for a fall at once when
     LIVE_FALL is on; never stored (LF-05). X-Frame-Time-Ms: the camera's own clock, for the real frame spacing."""
     _touch()
+    g.device.live_frame_at = g.device.last_seen_at      # the camera is recording (docs/app-issues.md U53)
     db.session.commit()
     data = request.get_data(cache=False)
     if len(data) > current_app.config["LIVE_FRAME_MAX_BYTES"]:
@@ -195,8 +201,17 @@ def live_frame():
     from ..models import utcnow
     raw = request.headers.get("X-Frame-Time-Ms", "")
     t_s = int(raw) / 1000 if raw.isdigit() else utcnow().timestamp()
-    live_fall.add_frame(g.device, data, t_s)
-    return ok({"accepted": True, "checked": True}, status=202)
+    if current_app.config["LIVE_FALL_MODE"] == "queue":   # the Azure Function checks it (owner, 6 Dec 2026)
+        checked = live_fall.enqueue(g.device, data, t_s)
+    elif current_app.config["LIVE_FALL_ASYNC"]:
+        live_fall.submit(g.device, data, t_s)          # answer at once; the check runs beside the uploads
+        checked = True
+    else:
+        live_fall.add_frame(g.device, data, t_s)
+        checked = True
+    # LF-10: tell the board a fall was seen, so it keeps and uploads the seconds around it
+    alert = live_fall.fall_seen(g.device)
+    return ok({"accepted": True, "checked": checked, "fall": alert is not None, "fall_alert": alert}, status=202)
 
 
 @api_v1.post("/device/control")

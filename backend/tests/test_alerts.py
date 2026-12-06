@@ -67,7 +67,7 @@ def test_flag_notifies_every_linked_member_once_per_day(client, user, elderly):
     n = flags[0]
     assert n.push_status == "not_configured" and n.is_simulated is False and n.session_id is None
     assert "not a diagnosis" in n.message and "999" in n.message and "normal" not in n.message.lower()
-    assert "the day's walking-timing pattern" in n.message
+    assert "walking pattern" in n.message and "flagged" in n.message   # short text (owner, 6 Dec 2026)
     assert n.details["reasons"] == ["cadence 80 is lower than 95 % of healthy people"]
     assert n.details["view"] == "side" and n.details["strides"] == 14
     body = client.get("/api/v1/notifications", headers=auth(other)).get_json()
@@ -122,7 +122,7 @@ def test_cadence_drop_below_personal_range_alerts(client, user, elderly):
     b = ch[0].details["baseline"]
     assert b["baseline_days"] == 7 and b["mean"] == 100.0 and b["status"] == "changed"
     assert abs(b["limit"] - (100 - 3 * b["sd"])) < 0.01
-    assert "normal" not in ch[0].message.lower() and "999" in ch[0].message
+    assert "normal" not in ch[0].message.lower() and "more slowly than usual" in ch[0].message
     walk(elderly["id"], cadence=89.0, minutes_ago=1)                 # same day: deduplicated
     assert len(notes("gait_change")) == 1
 

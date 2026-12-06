@@ -10,7 +10,7 @@ from ..models import Account, FamilyMember, PushToken, RefreshToken, Setting, ut
 from ..responses import ok
 from ..security import find_refresh_token, hash_password, issue_tokens, require_auth, verify_password
 from ..alert_texts import LANGUAGES
-from ..validation import EMAIL_RE, Fields, ValidationError, json_body
+from ..validation import EMAIL_RE, PHONE_RE, Fields, ValidationError, json_body
 from . import api_v1
 
 PASSWORD_MIN = 8
@@ -22,7 +22,7 @@ def register():
          .string("email", required=True, max_len=254, pattern=EMAIL_RE, lower=True)
          .string("password", required=True, min_len=PASSWORD_MIN, max_len=128)
          .string("full_name", required=True)
-         .string("phone_number", max_len=32)
+         .string("phone_number", max_len=32, pattern=PHONE_RE)
          .string("relationship", max_len=64)
          .done())
     if Account.query.filter_by(email=v["email"]).first():
@@ -108,7 +108,7 @@ def me():
 @api_v1.patch("/me")
 @require_auth
 def update_me():
-    v = (Fields(json_body(), partial=True).string("full_name").string("phone_number", max_len=32)
+    v = (Fields(json_body(), partial=True).string("full_name").string("phone_number", max_len=32, pattern=PHONE_RE)
          .string("relationship", max_len=64).done())
     if "full_name" in v and v["full_name"] is None:
         v.pop("full_name")

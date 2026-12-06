@@ -176,3 +176,47 @@ def test_heartbeat_keeps_the_last_upload_outcome(client, user, elderly, device):
     assert hb["last_upload"] == "chunk 3/9 failed -11, round 2"
     too_long = client.post("/api/v1/device/heartbeat", json={"last_upload": "x" * 81}, headers=dh)
     assert too_long.status_code == 422
+
+
+# Azure, 6 Dec 2026 22:59-23:07: every camera call waited 50 s and failed with MySQL "Lock wait timeout" on
+# UPDATE devices SET last_seen_at. A request that has written to the database must not then wait on the recordings
+# share (Azure Files): the row stays locked for as long as the share takes.
+@pytest.fixture()
+def file_io_outside_transactions(app, monkeypatch):
+    from sqlalchemy import event
+    from app.api import device as device_api
+    state = {"pending": False, "bad": []}
+
+    def flushed(session, ctx):
+        state["pending"] = True
+
+    def ended(session):
+        state["pending"] = False
+
+    event.listen(db.session, "after_flush", flushed)
+    event.listen(db.session, "after_commit", ended)
+    event.listen(db.session, "after_rollback", ended)
+    real_makedirs, real_open = os.makedirs, open
+
+    def makedirs(*a, **k):
+        if state["pending"]:
+            state["bad"].append("makedirs")
+        return real_makedirs(*a, **k)
+
+    def opened(path, mode="r", *a, **k):
+        if "w" in mode and state["pending"]:
+            state["bad"].append(f"write {Path(path).name}")
+        return real_open(path, mode, *a, **k)
+
+    monkeypatch.setattr(device_api.os, "makedirs", makedirs)
+    monkeypatch.setattr(device_api, "open", opened, raising=False)
+    yield state
+    event.remove(db.session, "after_flush", flushed)
+    event.remove(db.session, "after_commit", ended)
+    event.remove(db.session, "after_rollback", ended)
+
+
+def test_the_share_is_never_used_inside_a_database_write(client, device, analyzer, file_io_outside_transactions):
+    _, dh = device()
+    send_burst(client, dh, [frames(0, 5), frames(250, 5)])
+    assert file_io_outside_transactions["bad"] == []

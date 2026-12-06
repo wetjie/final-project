@@ -222,9 +222,11 @@ def _check_fall(session: MonitoringSession) -> list[Notification]:
     states the detector's measured accuracy (docs/stability-protocol.md). Commits."""
     a = session.analysis
     late = session.created_at is not None and session.created_at - session.captured_at > LATE_UPLOAD
-    if not _cfg("FALL_ALERT") or session.status != "done" or a is None or a.fall_at_s is None or late:
+    if not _cfg("FALL_ALERT") or session.status != "done" or a is None or late:
         return []
-    live = _live_alert_for(session)                  # LF-04: the live alert of this fall gets the recording instead
+    # LF-04: the live alert of this camera gets this recording, whatever the recording's own result (board test,
+    # 6 Dec 2026: the recording ended early while the owner sat still and showed no fall, so the alert had no video)
+    live = _live_alert_for(session)
     if live:
         for n in live:
             n.session_id = session.id
@@ -235,6 +237,26 @@ def _check_fall(session: MonitoringSession) -> list[Notification]:
             {"live_alert": live[0].id}, f"fall_video_ready:{session.id}", session, session.origin == SIMULATED)
         db.session.commit()
         return created
+    if a.fall_at_s is None:
+        return []
+    # one fall, one alert (owner, 6 Dec 2026): the next recording of the person still on the floor (the fall is seen
+    # within FALL_AT_START_S of its start) joins the alert already sent; a person who is upright first and then
+    # falls is a new fall, a new alert ("每次跌倒各一条", 6 Dec 2026 23:30)
+    earlier = (_same_fall(session.elderly_id, session.device_id, session.captured_at)
+               if a.fall_at_s <= FALL_AT_START_S else [])
+    if earlier:
+        for n in earlier:
+            if n.session_id == session.id:
+                return []                        # this recording's own alert: a re-check
+        for n in earlier:
+            if n.session_id is None:
+                n.session_id = session.id
+            else:
+                later = list((n.details or {}).get("later_recordings", []))
+                if session.id not in later:
+                    n.details = {**(n.details or {}), "later_recordings": later + [session.id]}
+        db.session.commit()
+        return []
     created = _notify(session.elderly, "possible_fall", (
         "possible_fall", dict(name=session.elderly.full_name, time=_local_time(session.captured_at),
                               at=round(a.fall_at_s))),
@@ -245,21 +267,52 @@ def _check_fall(session: MonitoringSession) -> list[Notification]:
 
 
 LIVE_MATCH_S = 120     # a live alert belongs to a recording from the same camera that starts up to this long before it
+LIVE_BEFORE_S = 60     # ... or up to this long after it: the fall clip (LF-11) of a fall seen during an upload
+FALL_MERGE_S = 300     # a possible fall on the same camera within this long of an earlier one may be the same fall
+FALL_AT_START_S = 2.0  # ... when the recording starts with the person already down (the detector holds 1 s)
+
+
+def _same_fall(elderly_id, device_id, at) -> list[Notification]:
+    """possible_fall alerts of this person and camera whose fall happened from FALL_MERGE_S before `at` up to
+    LIVE_MATCH_S after it (owner, 6 Dec 2026: one fall, one alert). A recorded alert's time is its recording's start,
+    a live alert's time is when it was raised."""
+    if device_id is None or at is None:
+        return []
+    found = []
+    for n in Notification.query.filter(Notification.alert_type == "possible_fall", Notification.elderly_id == elderly_id,
+                                       Notification.created_at >= at - timedelta(seconds=FALL_MERGE_S)).all():
+        d = n.details or {}
+        if d.get("live"):
+            camera, t = d.get("device_id"), n.created_at
+        elif n.session_id is not None and (rec := db.session.get(MonitoringSession, n.session_id)) is not None:
+            camera, t = rec.device_id, rec.captured_at
+        else:
+            continue
+        if camera == device_id and at - timedelta(seconds=FALL_MERGE_S) <= t <= at + timedelta(seconds=LIVE_MATCH_S):
+            found.append(n)
+    return found
 
 
 def _live_alert_for(session: MonitoringSession) -> list[Notification]:
-    """The live possible_fall alerts of this recording's camera raised while it was being filmed (docs/live-fall-
-    protocol.md LF-04): from the recording's start to LIVE_MATCH_S after it."""
+    """The live possible_fall alert of this recording's camera (docs/live-fall-protocol.md LF-04): raised from
+    LIVE_BEFORE_S before the recording's start to LIVE_MATCH_S after it. One alert per recording, the earliest not yet
+    joined (all its rows, one per family member): board test 7 Dec 2026, the owner fell, got up during the upload and
+    fell again; the first recording took both alerts and the second fall's clip raised a third one."""
     if session.device_id is None:
         return []
     start = session.captured_at
-    return [n for n in Notification.query.filter(Notification.alert_type == "possible_fall",
+    rows = [n for n in Notification.query.filter(Notification.alert_type == "possible_fall",
                                                  # not yet joined, or joined to this very recording (a re-check)
                                                  (Notification.session_id.is_(None)) |
                                                  (Notification.session_id == session.id),
-                                                 Notification.created_at >= start - timedelta(seconds=10),
+                                                 Notification.created_at >= start - timedelta(seconds=LIVE_BEFORE_S),
                                                  Notification.created_at <= start + timedelta(seconds=LIVE_MATCH_S)).all()
             if (n.details or {}).get("live") and (n.details or {}).get("device_id") == session.device_id]
+    mine = [n for n in rows if n.session_id == session.id]
+    if mine or not rows:
+        return mine
+    first = min(rows, key=lambda n: (n.created_at, n.dedup_key)).dedup_key
+    return [n for n in rows if n.dedup_key == first]
 
 
 SNAPSHOT_DIR = "alert_snapshots"   # under UPLOAD_DIR: the frame that raised a live fall alert (LF-08)
@@ -270,12 +323,14 @@ def snapshot_path(event_id: str) -> str:
     return os.path.join(current_app.config["UPLOAD_DIR"], SNAPSHOT_DIR, f"{event_id}.jpg")
 
 
-def live_fall_alert(device, event, jpeg: bytes | None = None) -> list[Notification]:
+def live_fall_alert(device, event, jpeg: bytes | None = None, new_fall: bool = False) -> list[Notification]:
     """possible_fall from the live check (docs/live-fall-protocol.md LF-02): at once, before the walk is uploaded.
     The frame that raised it is kept as the alert's snapshot, seen only in the app (LF-08, owner's option A)."""
     import os
     import uuid
     now = utcnow()
+    if not new_fall and _same_fall(device.elderly_id, device.id, now):
+        return []                                # already alerted for this fall (owner, 6 Dec 2026: one fall, one alert)
     event_id = None
     if jpeg:
         event_id = str(uuid.uuid4())
@@ -285,7 +340,7 @@ def live_fall_alert(device, event, jpeg: bytes | None = None) -> list[Notificati
     created = _notify(device.elderly, "possible_fall", (
         "possible_fall_live", dict(name=device.elderly.full_name, time=_local_time(now), camera=device.name)),
         {"live": True, "device_id": device.id, "fall": {"reason": event.reason}, "snapshot": event_id},
-        f"possible_fall_live:{device.id}:{now.strftime('%Y%m%dT%H%M%S')}", None, device.is_simulated)
+        f"possible_fall_live:{device.id}:{now.strftime('%Y%m%dT%H%M%S%f')}", None, device.is_simulated)
     db.session.commit()
     return created
 
@@ -337,6 +392,23 @@ def check_day(row) -> list[Notification]:
             {"date": row.day.isoformat(), "view": row.view, "outcome": row.outcome, "walks": row.walks},
             f"day_result:{row.elderly_id}:{row.view}:{row.day.isoformat()}", None, row.simulated)
         db.session.commit()
+    return created
+
+
+DAY_CASES = {"no_recordings": "day_none_recorded", "none_usable": "day_none_usable", "too_few": "day_too_few"}
+
+
+def day_without_result(elderly, day: date, case: str, recordings: int, usable: int, reason: str | None
+                       ) -> list[Notification]:
+    """A real day that ended with no result says why (owner, 6 Dec 2026; docs/m8-protocol.md `day_result` (not
+    assessed)). Information only, once per person and day. Commits."""
+    created = _notify(elderly, "day_result", (
+        DAY_CASES[case], dict(name=elderly.full_name, date=day, recordings=recordings, usable=usable,
+                              reason=reason or "other")),
+        {"date": day.isoformat(), "outcome": "not_assessed", "case": case, "recordings": recordings,
+         "usable": usable, "reason": reason},
+        f"day_result:{elderly.id}:none:{day.isoformat()}", None, False)
+    db.session.commit()
     return created
 
 

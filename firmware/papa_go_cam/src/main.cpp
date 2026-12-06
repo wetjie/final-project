@@ -20,12 +20,13 @@
 
 #include <utility>
 
-#include "binding.h"
-#include "config.h"
+#include "../include/binding.h"
+#include "../include/config.h"
+#include "esp_bt.h"
 #include "esp_camera.h"
 #include "esp_http_server.h"
 #include "img_converters.h"
-#include "secrets.h"
+#include "../include/secrets.h"
 
 // ================= OV5640 pin map (unchanged from the original) =================
 #define PWDN_GPIO_NUM  -1
@@ -59,6 +60,12 @@ static uint8_t* chunkBuf = nullptr;
 static size_t chunkBufSize = 0;
 
 static volatile bool capturing = false;
+
+// Free internal RAM and its largest block (README "Room for live frames"): each TLS link needs about 49 KB of it.
+static void logHeap(const char* when) {
+  Serial.printf("[heap] %s: %u free, %u largest block\n", when, (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+                (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
+}
 
 static uint32_t lastHeartbeat = 0;
 static uint32_t lastUploadDone = 0;
@@ -98,7 +105,9 @@ static void light(Light l) {
 
 // ================= Camera =================
 static bool initCamera() {
-  camera_config_t config;
+  // Zeroed first: fields this code does not set must be 0 (= the driver's default). With arduino-esp32 3.3.13 the
+  // camera driver has `jpeg_buffer_size`; left uninitialised it made the frame-buffer allocation fail (4 Dec 2026).
+  camera_config_t config = {};
   config.ledc_channel = LEDC_CHANNEL_0;
   config.ledc_timer = LEDC_TIMER_0;
   config.pin_d0 = Y2_GPIO_NUM;
@@ -215,28 +224,24 @@ static WiFiClient& uploadClient() {
   return plain;
 }
 
-static int postWithRetry(const String& path, const char* contentType, const uint8_t* body, size_t len,
-                         String* response) {
-  static HTTPClient http;
-  static bool reuseSet = false;
-  if (!reuseSet) {
-    http.setReuse(true);
-    reuseSet = true;
-  }
+// Retries on the given connection. `reconnectWifi`: only the main loop may reconnect Wi-Fi. `tries`: how many it took.
+static int postWith(HTTPClient& http, WiFiClient& client, const String& path, const char* contentType,
+                    const uint8_t* body, size_t len, String* response, bool reconnectWifi, int* tries) {
   int code = -1;
   for (int attempt = 1; attempt <= HTTP_RETRIES; attempt++) {
-    if (WiFi.status() != WL_CONNECTED) connectWifi(WIFI_CONNECT_TIMEOUT_MS);
+    if (tries != nullptr) *tries = attempt;
+    if (reconnectWifi && WiFi.status() != WL_CONNECTED) connectWifi(WIFI_CONNECT_TIMEOUT_MS);
     if (WiFi.status() == WL_CONNECTED) {
       http.setTimeout(HTTP_TIMEOUT_MS);
       http.setConnectTimeout(UPLOAD_CONNECT_TIMEOUT_MS);
-      if (http.begin(uploadClient(), cfg.api + path)) {
+      if (http.begin(client, cfg.api + path)) {
         http.addHeader("X-Device-Key", cfg.key);
         http.addHeader("Content-Type", contentType);
         code = http.POST(const_cast<uint8_t*>(body), len);
         lastRadioMs = millis();
         if (response != nullptr) *response = code > 0 ? http.getString() : String();
         http.end();                          // keeps the connection open for the next request
-        if (code <= 0) uploadClient().stop();   // a failed try starts the next one on a fresh connection
+        if (code <= 0) client.stop();        // a failed try starts the next one on a fresh connection
         if (code >= 200 && code < 300) return code;
         if (code >= 400 && code < 500) {  // client error: retrying will not help
           Serial.printf("[http] %s -> %d\n", path.c_str(), code);
@@ -251,6 +256,21 @@ static int postWithRetry(const String& path, const char* contentType, const uint
   return code;
 }
 
+static HTTPClient uploadHttp;
+
+static int postWithRetry(const String& path, const char* contentType, const uint8_t* body, size_t len,
+                         String* response, int* tries = nullptr) {
+  static bool reuseSet = false;
+  if (!reuseSet) {
+    uploadHttp.setReuse(true);
+    reuseSet = true;
+  }
+  return postWith(uploadHttp, uploadClient(), path, contentType, body, len, response, true, tries);
+}
+
+// Closes the kept upload link; the next request opens a new one (README "Room for live frames").
+static void closeUploadLink() { uploadClient().stop(); }
+
 static int postJson(const String& path, const String& json, String* response) {
   return postWithRetry(path, "application/json", (const uint8_t*)json.c_str(), json.length(), response);
 }
@@ -258,9 +278,19 @@ static int postJson(const String& path, const String& json, String* response) {
 // One try, short answer timeout: for the frequent control call (docs/camera-control.md). The connection is kept open
 // and reused (README "Control call on one kept connection"): only a new one waits CONTROL_CONNECT_TIMEOUT_MS to be set
 // up, which a board on Azure often needs more than 3 s for.
+static HTTPClient controlHttp;
+
+// Closes the kept control connection so its TLS memory (internal RAM) is free for another link (README "Room for live
+// frames"); the next control call opens a new one.
+static void closeControl() {
+  controlHttp.setReuse(false);
+  controlHttp.end();
+  controlHttp.setReuse(true);
+}
+
 static int postOnce(const String& path, const char* contentType, const uint8_t* body, size_t len, String* response) {
   if (WiFi.status() != WL_CONNECTED) return -1;
-  static HTTPClient http;
+  HTTPClient& http = controlHttp;
   static bool reuseSet = false;
   if (!reuseSet) {
     http.setReuse(true);
@@ -410,6 +440,35 @@ static volatile uint32_t liveTs = 0;
 static volatile bool liveFresh = false;
 static SemaphoreHandle_t liveLock = nullptr;
 static volatile uint32_t liveSent = 0, liveFailed = 0, liveSkipped = 0;
+// The live link is open only while recording (README "Room for live frames").
+static volatile bool liveOpen = false;
+static volatile int liveLastCode = 0;
+static volatile uint32_t liveRecStart = 0, liveFirstMs = 0;   // recording start; first answer, ms after it (0 = none)
+static volatile int liveFirstCode = 0;
+#ifdef LIVE_DURING_UPLOAD
+#if !ENABLE_LIVE_FRAMES
+#error "LIVE_DURING_UPLOAD needs ENABLE_LIVE_FRAMES"
+#endif
+// README "Live frames during the upload": the link also stays open while an upload round runs, and the live task
+// grabs the frames itself then (the loop is busy uploading, so nothing else uses the camera).
+static volatile bool liveUploading = false;
+static volatile uint32_t liveUpStart = 0, liveUpFirstMs = 0, liveUpAnswers = 0, liveUpLastAnswer = 0;
+static volatile int liveUpFirstCode = 0, liveUpLastCode = 0;
+static const int LIVE_GAP_MAX = 128;
+static uint32_t liveUpGaps[LIVE_GAP_MAX];   // ms between answers in this round, for the median
+static volatile int liveUpGapN = 0;
+
+static void liveUploadBegin() {
+  liveUpStart = millis();
+  liveUpFirstMs = 0;
+  liveUpAnswers = 0;
+  liveUpLastAnswer = 0;
+  liveUpFirstCode = 0;
+  liveUpLastCode = 0;
+  liveUpGapN = 0;
+  liveUploading = true;
+}
+#endif
 
 static void liveOffer(const camera_fb_t* fb) {
   if (liveBuf == nullptr || fb->len > LIVE_FRAME_MAX_BYTES || cfg.key.length() == 0) {
@@ -427,6 +486,105 @@ static void liveOffer(const camera_fb_t* fb) {
   xSemaphoreGive(liveLock);
 }
 
+
+#ifdef FALL_CLIP
+#ifndef LIVE_DURING_UPLOAD
+#error "FALL_CLIP needs LIVE_DURING_UPLOAD"
+#endif
+// ---- Fall clip (LF-11): the last seconds of frames while uploading, kept when the server reports a new fall ----
+// ringTask (core 0) grabs a frame every RING_FRAME_MS while an upload round runs, keeps it in the ring and offers one
+// every LIVE_FRAME_MS to the live task. The live task reads the answer; a new `fall_alert` starts the clip.
+struct RingRef {
+  uint32_t ts;      // millis() when grabbed
+  uint32_t off;     // into ringBuf
+  uint32_t len;
+};
+static uint8_t* ringBuf = nullptr;
+static RingRef* ringRefs = nullptr;
+static volatile int ringHead = 0, ringCount = 0;   // oldest entry; entries kept
+static size_t ringWrite = 0;                       // next byte to write
+static volatile bool fallPending = false;          // a new fall was reported: keep RING_AFTER_MS more
+static volatile bool ringFrozen = false;           // the clip is complete: the loop uploads it
+static volatile uint32_t fallAtMs = 0;
+
+static bool overlaps(const RingRef& r, size_t at, size_t len) { return r.off < at + len && at < r.off + r.len; }
+
+static void ringDropOldest() {
+  ringHead = (ringHead + 1) % RING_MAX_FRAMES;
+  ringCount = ringCount - 1;
+}
+
+static void ringPush(const camera_fb_t* fb) {
+  if (ringBuf == nullptr || fb->len > RING_BUFFER_BYTES / 4) return;
+  const uint32_t now = millis();
+  if (ringWrite + fb->len > RING_BUFFER_BYTES) ringWrite = 0;
+  // free the bytes this frame needs, oldest first; while no fall is pending, also frames older than RING_SECONDS
+  for (;;) {
+    if (ringCount == 0) break;
+    bool drop = ringCount >= RING_MAX_FRAMES ||
+                (!fallPending && now - ringRefs[ringHead].ts > (uint32_t)RING_SECONDS * 1000);
+    for (int k = 0; !drop && k < ringCount; k++) drop = overlaps(ringRefs[(ringHead + k) % RING_MAX_FRAMES], ringWrite, fb->len);
+    if (!drop) break;
+    ringDropOldest();
+  }
+  memcpy(ringBuf + ringWrite, fb->buf, fb->len);
+  ringRefs[(ringHead + ringCount) % RING_MAX_FRAMES] = {now, (uint32_t)ringWrite, (uint32_t)fb->len};
+  ringCount = ringCount + 1;
+  ringWrite += fb->len;
+}
+
+static void ringTask(void*) {
+  uint32_t lastGrab = 0, lastOffer = 0;
+  for (;;) {
+    vTaskDelay(pdMS_TO_TICKS(20));
+    if (ringFrozen) continue;
+    if (fallPending && millis() - fallAtMs >= RING_AFTER_MS) {
+      ringFrozen = true;
+      Serial.printf("[clip] %d frames kept around the fall; uploaded before the next recording\n", (int)ringCount);
+      continue;
+    }
+    const bool grabbing = (liveUploading && !capturing) || fallPending;
+    if (!grabbing) {
+      ringCount = 0;                         // the ring covers the current upload only
+      ringHead = 0;
+      ringWrite = 0;
+      continue;
+    }
+    if (millis() - lastGrab < RING_FRAME_MS) continue;
+    lastGrab = millis();
+    camera_fb_t* fb = esp_camera_fb_get();
+    if (fb == nullptr) continue;
+    ringPush(fb);
+    if (millis() - lastOffer >= LIVE_FRAME_MS) {
+      lastOffer = millis();
+      liveOffer(fb);
+    }
+    esp_camera_fb_return(fb);
+  }
+}
+
+// The live answer's `fall_alert` (LF-10): a new id while uploading starts the clip; one while recording is covered
+// by the recording itself.
+static void liveAnswer(const String& body) {
+  static String lastAlert;
+  int at = body.indexOf("\"fall_alert\":\"");
+  if (at < 0) return;
+  at += 14;
+  int end = body.indexOf('"', at);
+  if (end <= at) return;
+  String id = body.substring(at, end);
+  if (id == lastAlert) return;
+  lastAlert = id;
+  if (capturing) {
+    Serial.printf("[clip] fall %s reported while recording: the recording holds it\n", id.c_str());
+  } else if (!fallPending && !ringFrozen && ringCount > 0) {
+    fallAtMs = millis();
+    fallPending = true;
+    Serial.printf("[clip] fall %s reported: keeping %d s more\n", id.c_str(), RING_AFTER_MS / 1000);
+  }
+}
+#endif
+
 static void liveTask(void*) {
   uint8_t* sendBuf = (uint8_t*)ps_malloc(LIVE_FRAME_MAX_BYTES);
   WiFiClientSecure tls;
@@ -435,15 +593,59 @@ static void liveTask(void*) {
   tls.setHandshakeTimeout(LIVE_HANDSHAKE_TIMEOUT_S);
   HTTPClient http;
   http.setReuse(true);
+#ifdef LIVE_DURING_UPLOAD
+  uint32_t lastGrab = 0;
+#endif
   for (;;) {
     vTaskDelay(pdMS_TO_TICKS(50));
-    if (sendBuf == nullptr || !liveFresh || WiFi.status() != WL_CONNECTED) continue;
-    if (xSemaphoreTake(liveLock, pdMS_TO_TICKS(20)) != pdTRUE) continue;
-    size_t len = liveLen;
-    uint32_t ts = liveTs;
-    memcpy(sendBuf, liveBuf, len);
-    liveFresh = false;
-    xSemaphoreGive(liveLock);
+    bool wanted = capturing;
+#ifdef LIVE_DURING_UPLOAD
+    wanted = wanted || liveUploading;
+#endif
+#ifdef FALL_CLIP
+    wanted = wanted || (fallPending && !ringFrozen);
+#endif
+    if (!wanted) {                            // not recording: free the link's memory for the upload
+      if (liveOpen) {
+        tls.stop();
+        plain.stop();
+        liveOpen = false;
+      }
+      continue;
+    }
+    if (sendBuf == nullptr || WiFi.status() != WL_CONNECTED) continue;
+    size_t len = 0;
+    uint32_t ts = 0;
+#if defined(LIVE_DURING_UPLOAD) && !defined(FALL_CLIP)
+    if (!capturing) {                         // upload round: grab the newest frame here
+      if (millis() - lastGrab < LIVE_FRAME_MS) continue;
+      lastGrab = millis();
+      camera_fb_t* fb = esp_camera_fb_get();
+      if (fb == nullptr) {
+        liveSkipped++;
+        continue;
+      }
+      if (fb->len <= LIVE_FRAME_MAX_BYTES) {
+        memcpy(sendBuf, fb->buf, fb->len);
+        len = fb->len;
+        ts = millis();
+      }
+      esp_camera_fb_return(fb);
+      if (len == 0) {
+        liveSkipped++;
+        continue;
+      }
+    } else
+#endif
+    {
+      if (!liveFresh) continue;
+      if (xSemaphoreTake(liveLock, pdMS_TO_TICKS(20)) != pdTRUE) continue;
+      len = liveLen;
+      ts = liveTs;
+      memcpy(sendBuf, liveBuf, len);
+      liveFresh = false;
+      xSemaphoreGive(liveLock);
+    }
     WiFiClient& client = cfg.api.startsWith("https://") ? static_cast<WiFiClient&>(tls) : plain;
     http.setTimeout(LIVE_TIMEOUT_MS);
     http.setConnectTimeout(LIVE_CONNECT_TIMEOUT_MS);
@@ -454,9 +656,40 @@ static void liveTask(void*) {
     http.addHeader("X-Device-Key", cfg.key);
     http.addHeader("Content-Type", "image/jpeg");
     http.addHeader("X-Frame-Time-Ms", String(ts));
+    liveOpen = true;
     int code = http.POST(sendBuf, len);
+#ifdef FALL_CLIP
+    if (code == 202) liveAnswer(http.getString());
+#endif
     http.end();
-    if (code <= 0) client.stop();             // the next frame starts on a fresh connection
+    if (code <= 0) {
+      client.stop();                          // the next frame starts on a fresh connection
+      liveOpen = false;
+    }
+#ifdef LIVE_DURING_UPLOAD
+    if (!capturing && liveUploading) {
+      if (code > 0) {
+        uint32_t t = millis();
+        if (liveUpAnswers == 0) {
+          liveUpFirstMs = t - liveUpStart;
+          liveUpFirstCode = code;
+        } else if (liveUpGapN < LIVE_GAP_MAX) {
+          liveUpGaps[liveUpGapN] = t - liveUpLastAnswer;
+          liveUpGapN = liveUpGapN + 1;
+        }
+        liveUpLastAnswer = t;
+        liveUpAnswers = liveUpAnswers + 1;
+      }
+      liveUpLastCode = code;
+    } else
+#endif
+    {
+      liveLastCode = code;
+      if (code > 0 && liveFirstMs == 0) {
+        liveFirstMs = millis() - liveRecStart;
+        liveFirstCode = code;
+      }
+    }
     lastRadioMs = millis();
     if (code >= 200 && code < 300) liveSent++;
     else liveFailed++;
@@ -471,6 +704,17 @@ static void startLive() {
     return;
   }
   xTaskCreatePinnedToCore(liveTask, "live", 12288, nullptr, 1, nullptr, 0);
+#ifdef FALL_CLIP
+  ringBuf = (uint8_t*)ps_malloc(RING_BUFFER_BYTES);
+  ringRefs = (RingRef*)ps_malloc(sizeof(RingRef) * RING_MAX_FRAMES);
+  if (ringBuf && ringRefs) {
+    xTaskCreatePinnedToCore(ringTask, "ring", 4096, nullptr, 1, nullptr, 0);
+    Serial.printf("[clip] ring %d KB, %d s at %d fps, %d s after a fall\n", RING_BUFFER_BYTES / 1024, RING_SECONDS,
+                  1000 / RING_FRAME_MS, RING_AFTER_MS / 1000);
+  } else {
+    Serial.println("[clip] ring not started: no memory");
+  }
+#endif
   Serial.printf("[live] frames every %d ms to /device/live-frame\n", LIVE_FRAME_MS);
 }
 #endif
@@ -480,6 +724,15 @@ static int captureBurst() {
     Serial.println("[burst] skipped: camera not initialised (see [camera] at boot)");
     return 0;
   }
+  closeUploadLink();   // a recording uses only the live link: at most two TLS links at once (README "Room for live frames")
+  closeControl();
+  logHeap("recording start");
+#if ENABLE_LIVE_FRAMES
+  liveRecStart = millis();
+  liveFirstMs = 0;
+  liveFirstCode = 0;
+  liveLastCode = 0;
+#endif
   capturing = true;
   size_t used = 0;
   int n = 0;
@@ -487,7 +740,7 @@ static int captureBurst() {
   int motionChecks = 0, motionMax = 0;
   uint32_t motionMs = 0;
   uint32_t start = millis();
-  uint32_t lastSeen = start, lastMoving = start, lastCheck = 0, lastLog = start;
+  uint32_t lastSeen = start, lastMoving = start, lastCheck = 0, lastLog = start, lastKept = 0;
 #if ENABLE_LIVE_FRAMES
   uint32_t lastLive = 0;
   const uint32_t liveSent0 = liveSent, liveFailed0 = liveFailed;
@@ -508,9 +761,14 @@ static int captureBurst() {
       break;
     }
     // The PIR only starts a recording; the camera alone decides when nobody is left in view.
+#if defined(PARALLEL_AB) || defined(LINKS_AB)
+    if (now - start >= 30000) break;           // test build: always 30 s, enough chunk groups for the upload test
+#else
     if (now - start >= RECORD_MIN_MS && now - lastSeen >= STILL_STOP_MS) break;
+#endif
     // Nothing at all moves: whatever still differs from the empty room changed while nobody was
     // recorded (a door, a moved chair), so the picture is taken as empty.
+#if !defined(PARALLEL_AB) && !defined(LINKS_AB)
     if (now - start >= RECORD_MIN_MS && now - lastMoving >= NO_MOVEMENT_STOP_MS) {
       lastStopReason = "no_movement";
       // the still picture now is the room; the old empty-room picture may hold someone who stood still in
@@ -518,6 +776,11 @@ static int captureBurst() {
       memcpy(background, motionCur, sizeof(background));
       haveBackground = true;
       break;
+    }
+#endif
+    if (n > 0 && now - lastKept < RECORD_FRAME_MS) {   // at most 12 fps, whatever the light (RECORD_FRAME_MS)
+      delay(2);
+      continue;
     }
     camera_fb_t* fb = esp_camera_fb_get();
     if (!fb) {
@@ -539,6 +802,7 @@ static int captureBurst() {
     frameRefs[n] = {millis() - start, (uint32_t)used, (uint32_t)fb->len};
     used += fb->len;
     n++;
+    lastKept = now;
     if (now - lastCheck >= MOTION_CHECK_MS) {
       lastCheck = now;
       uint32_t t0 = millis();
@@ -561,10 +825,20 @@ static int captureBurst() {
     }
     esp_camera_fb_return(fb);
   }
+#ifdef LIVE_DURING_UPLOAD
+  if (n >= 2) liveUploadBegin();   // an upload follows: the live link stays open and the live task grabs the frames
+#endif
   capturing = false;
 #if ENABLE_LIVE_FRAMES
-  Serial.printf("[live] %u frames sent, %u failed during this recording (%u skipped in all)\n",
-                (unsigned)(liveSent - liveSent0), (unsigned)(liveFailed - liveFailed0), (unsigned)liveSkipped);
+#ifndef LIVE_DURING_UPLOAD
+  // the live task closes its link within one frame's answer; the upload needs that memory
+  for (uint32_t t0 = millis(); liveOpen && millis() - t0 < LIVE_TIMEOUT_MS + 1000;) delay(10);
+#endif
+  Serial.printf("[live] %u frames sent, %u failed during this recording (%u skipped in all); first answer %s%lu ms "
+                "after the start (code %d), last code %d, link %s\n",
+                (unsigned)(liveSent - liveSent0), (unsigned)(liveFailed - liveFailed0), (unsigned)liveSkipped,
+                liveFirstMs ? "" : "none, ", (unsigned long)liveFirstMs, liveFirstCode, liveLastCode,
+                liveOpen ? "still open" : "closed");
 #endif
   motionHavePrev = false;            // the idle noise starts from a fresh reference
   float span = n > 1 ? (frameRefs[n - 1].ts_ms - frameRefs[0].ts_ms) / 1000.0f : 0;
@@ -592,20 +866,111 @@ static int framesThatFit(int first, int n) {
 }
 
 // Builds one PGB1 chunk: "PGB1" then per frame uint32-LE timestamp, uint32-LE length, JPEG bytes.
-static size_t buildChunk(int first, int count) {
+static size_t buildChunkInto(uint8_t* buf, size_t cap, int first, int count) {
   size_t need = 4;
   for (int i = first; i < first + count; i++) need += 8 + frameRefs[i].len;
-  if (need > chunkBufSize) return 0;
-  memcpy(chunkBuf, "PGB1", 4);
+  if (buf == nullptr || need > cap) return 0;
+  memcpy(buf, "PGB1", 4);
   size_t pos = 4;
   for (int i = first; i < first + count; i++) {
-    memcpy(chunkBuf + pos, &frameRefs[i].ts_ms, 4);  // ESP32 is little-endian
-    memcpy(chunkBuf + pos + 4, &frameRefs[i].len, 4);
-    memcpy(chunkBuf + pos + 8, burstBuf + frameRefs[i].offset, frameRefs[i].len);
+    memcpy(buf + pos, &frameRefs[i].ts_ms, 4);  // ESP32 is little-endian
+    memcpy(buf + pos + 4, &frameRefs[i].len, 4);
+    memcpy(buf + pos + 8, burstBuf + frameRefs[i].offset, frameRefs[i].len);
     pos += 8 + frameRefs[i].len;
   }
   return pos;
 }
+
+static size_t buildChunk(int first, int count) { return buildChunkInto(chunkBuf, chunkBufSize, first, count); }
+
+#if (defined(PARALLEL_AB) || defined(LINKS_AB)) && !defined(PARALLEL_UPLOAD)
+#define PARALLEL_UPLOAD                        // the A/B test uses the helper too
+#endif
+#if defined(PARALLEL_AB) || defined(LINKS_AB)
+#define GROUP_TAG "[ab]"
+#else
+#define GROUP_TAG "[upload]"
+#endif
+
+#ifdef PARALLEL_UPLOAD
+// ---- More upload connections (README "Two upload connections in parallel"; 0.12.0: UPLOAD_LINKS, default 3) ----
+// Each helper task (core 0) sends one chunk from its own buffer on its own TLS connection while the loop sends
+// another. PARALLEL_AB alternates serial / parallel groups; LINKS_AB alternates 2 and UPLOAD_LINKS connections.
+#if UPLOAD_LINKS < 2
+#error "PARALLEL_UPLOAD needs UPLOAD_LINKS >= 2"
+#endif
+#define HELPERS (UPLOAD_LINKS - 1)
+#define CHUNK2_BUFFER_BYTES (512 * 1024)
+struct Helper {
+  uint8_t* buf = nullptr;
+  TaskHandle_t handle = nullptr;
+  SemaphoreHandle_t done = nullptr;
+  String path;
+  size_t len = 0;
+  volatile int code = 0, tries = 0;
+};
+static Helper helpers[HELPERS];
+static int helpersReady = 0;                   // helpers that started (memory allowing)
+static int abGroup = 0;                        // chunk groups of the current upload
+
+static void helperTask(void* arg) {
+  Helper& h = *(Helper*)arg;
+  WiFiClientSecure tls;
+  WiFiClient plain;
+  tls.setInsecure();
+  tls.setHandshakeTimeout(UPLOAD_HANDSHAKE_TIMEOUT_S);
+  HTTPClient http;
+  http.setReuse(true);
+  for (;;) {
+    ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+    WiFiClient& client = cfg.api.startsWith("https://") ? static_cast<WiFiClient&>(tls) : plain;
+    if (h.path.length() == 0) {                 // end of an upload round: close the link (README "Room for live frames")
+      tls.stop();
+      plain.stop();
+      xSemaphoreGive(h.done);
+      continue;
+    }
+    const bool fresh = !client.connected();
+    if (fresh) logHeap("before a helper connects");
+    int tries = 0;
+    h.code = postWith(http, client, h.path, "application/octet-stream", h.buf, h.len, nullptr, false, &tries);
+    h.tries = tries;
+    if (fresh) logHeap("with a helper connected");
+    xSemaphoreGive(h.done);
+  }
+}
+
+// Closes the helpers' links and waits until they are closed.
+static void closeHelper() {
+  for (int i = 0; i < helpersReady; i++) {
+    helpers[i].path = "";
+    xTaskNotifyGive(helpers[i].handle);
+  }
+  for (int i = 0; i < helpersReady; i++) xSemaphoreTake(helpers[i].done, portMAX_DELAY);
+}
+
+static void startHelper() {
+  static const char* names[] = {"upload2", "upload3", "upload4"};
+  for (int i = 0; i < HELPERS && i < 3; i++) {
+    Helper& h = helpers[i];
+    h.buf = (uint8_t*)ps_malloc(CHUNK2_BUFFER_BYTES);
+    h.done = xSemaphoreCreateBinary();
+    if (h.buf == nullptr || h.done == nullptr) {
+      Serial.printf("[upload] helper %d not started: no memory\n", i + 2);
+      break;
+    }
+    xTaskCreatePinnedToCore(helperTask, names[i], 12288, &h, 1, &h.handle, 0);
+    helpersReady++;
+  }
+#if defined(PARALLEL_AB)
+  Serial.println("[ab] test build: chunk groups alternate serial / parallel");
+#elif defined(LINKS_AB)
+  Serial.printf("[ab] test build: chunk groups alternate 2 and %d connections\n", helpersReady + 1);
+#else
+  Serial.printf("[upload] %d connections: every chunk group in parallel\n", helpersReady + 1);
+#endif
+}
+#endif
 
 // ================= Upload with resume (README "Upload resume", issue F4) =================
 // A recording whose upload fails is kept in PSRAM with its session and the next chunk, and resumed from there.
@@ -641,11 +1006,113 @@ static void startUpload(int n) {
   up.sid = "";
   up.index = up.first = up.round = 0;
   up.startMs = up.nextMs = millis();
+#ifdef PARALLEL_UPLOAD
+  abGroup = 0;
+#endif
 }
+
+#ifdef PARALLEL_UPLOAD
+// Sends the next chunks of one group: one on the loop's connection and one on each helper's, at the same time
+// (PARALLEL_AB: odd groups only; even groups send two chunks one after the other). Returns false and sets `step`
+// when a chunk failed; the chunks before it that succeeded are counted as sent.
+static bool abSendGroup(UploadStep& step) {
+#ifdef PARALLEL_AB
+  const bool parallel = abGroup % 2 == 1;
+#else
+  const bool parallel = true;
+#endif
+#ifdef LINKS_AB
+  const int useHelpers = abGroup % 2 == 1 ? helpersReady : (helpersReady < 1 ? helpersReady : 1);
+#else
+  const int useHelpers = parallel ? helpersReady : 0;
+#endif
+  const int countA = framesThatFit(up.first, up.frames);
+  const size_t lenA = countA > 0 ? buildChunk(up.first, countA) : 0;
+  if (lenA == 0) {
+    lastUpload = "chunk too large for buffer";
+    step = UPLOAD_GAVE_UP;
+    return false;
+  }
+  int counts[HELPERS] = {0};
+  size_t lens[HELPERS] = {0};
+  int used = 0;                                // helpers given a chunk in this group
+  int next = up.first + countA;
+  for (int i = 0; i < useHelpers && next < up.frames; i++) {
+    const int c = framesThatFit(next, up.frames);
+    const size_t len = c > 0 ? buildChunkInto(helpers[i].buf, CHUNK2_BUFFER_BYTES, next, c) : 0;
+    if (len == 0) break;                       // too big for a helper's buffer: it goes in the next group
+    counts[i] = c;
+    lens[i] = len;
+    next += c;
+    used++;
+  }
+  const String base = "/api/v1/device/sessions/" + up.sid + "/frames?index=";
+  int triesA = 0;
+  const uint32_t t0 = millis();
+  for (int i = 0; i < used; i++) {
+    helpers[i].path = base + String(up.index + 1 + i);
+    helpers[i].len = lens[i];
+    xTaskNotifyGive(helpers[i].handle);
+  }
+  const int codeA = postWithRetry(base + String(up.index), "application/octet-stream", chunkBuf, lenA, nullptr, &triesA);
+  int codes[HELPERS] = {0};
+  for (int i = 0; i < used; i++) {
+    xSemaphoreTake(helpers[i].done, portMAX_DELAY);
+    codes[i] = helpers[i].code;
+  }
+  // PARALLEL_AB serial group: the second chunk after the first, on the loop's connection
+  int serialCount = 0, serialCode = 200;
+  size_t serialLen = 0;
+  if (!parallel && codeA == 200 && up.first + countA < up.frames) {
+    serialCount = framesThatFit(up.first + countA, up.frames);
+    serialLen = serialCount > 0 ? buildChunk(up.first + countA, serialCount) : 0;
+    if (serialLen == 0) serialCount = 0;
+    else serialCode = postWithRetry(base + String(up.index + 1), "application/octet-stream", chunkBuf, serialLen, nullptr);
+  }
+  const uint32_t ms = millis() - t0;
+  size_t bytes = lenA + serialLen;
+  for (int i = 0; i < used; i++) bytes += lens[i];
+  Serial.printf(GROUP_TAG " group %d %s, %d connection(s): %u bytes, %lu ms, %.1f KB/s, chunks %d, tries %d, codes %d",
+                abGroup, parallel ? "parallel" : "serial", used + 1, (unsigned)bytes, (unsigned long)ms,
+                ms ? bytes / 1.024f / ms : 0.0f, 1 + used + (serialCount > 0 ? 1 : 0), triesA, codeA);
+  for (int i = 0; i < used; i++) Serial.printf(" %d", codes[i]);
+  if (serialCount > 0) Serial.printf(" %d", serialCode);
+  Serial.println();
+  abGroup++;
+  if (codeA != 200) {
+    lastUpload = failed("chunk " + String(up.index + 1) + "/" + String(up.chunks), codeA);
+    step = clientError(codeA) ? UPLOAD_GAVE_UP : UPLOAD_WAIT;
+    return false;
+  }
+  up.first += countA;
+  up.index++;
+  for (int i = 0; i < used; i++) {             // in order: a later chunk counts only if every earlier one arrived
+    if (codes[i] != 200) {
+      lastUpload = failed("chunk " + String(up.index + 1) + "/" + String(up.chunks), codes[i]);
+      step = clientError(codes[i]) ? UPLOAD_GAVE_UP : UPLOAD_WAIT;
+      return false;
+    }
+    up.first += counts[i];
+    up.index++;
+  }
+  if (serialCount > 0) {
+    if (serialCode != 200) {
+      lastUpload = failed("chunk " + String(up.index + 1) + "/" + String(up.chunks), serialCode);
+      step = clientError(serialCode) ? UPLOAD_GAVE_UP : UPLOAD_WAIT;
+      return false;
+    }
+    up.first += serialCount;
+    up.index++;
+  }
+  return true;
+}
+#endif
 
 // One round: open the session if needed, send the chunks from up.index on, then finish.
 static UploadStep uploadRound() {
   up.round++;
+  closeControl();      // the upload uses the upload link (and the helper's): at most two TLS links at once
+  logHeap("upload round start, control closed");
   String resp;
   int code;
   if (up.sid.length() == 0) {
@@ -664,6 +1131,13 @@ static UploadStep uploadRound() {
       lastUpload = "chunk " + String(up.index + 1) + "/" + String(up.chunks) + " not sent, round " + String(up.round);
       return UPLOAD_WAIT;
     }
+#ifdef PARALLEL_UPLOAD
+    if (helpersReady > 0) {
+      UploadStep step = UPLOAD_WAIT;
+      if (!abSendGroup(step)) return step;
+      continue;
+    }
+#endif
     int count = framesThatFit(up.first, up.frames);
     size_t len = count > 0 ? buildChunk(up.first, count) : 0;
     if (len == 0) {
@@ -699,7 +1173,34 @@ static UploadStep uploadRound() {
 static void serviceUpload() {
   if (!up.active || (int32_t)(millis() - up.nextMs) < 0) return;
   light(UPLOADING);
+#ifdef LIVE_DURING_UPLOAD
+  if (!liveUploading) liveUploadBegin();   // a resumed round (the first one began at the end of the recording)
+#endif
   UploadStep r = uploadRound();
+#ifdef PARALLEL_UPLOAD
+  closeHelper();       // the helper's link is not needed until the next round (README "Room for live frames")
+#endif
+#ifdef LIVE_DURING_UPLOAD
+  liveUploading = false;   // the loop may use the camera again; the live task closes its link
+  for (uint32_t t0 = millis(); liveOpen && millis() - t0 < LIVE_TIMEOUT_MS + 1000;) delay(10);
+  {
+    uint32_t gaps[LIVE_GAP_MAX];
+    int g = liveUpGapN;
+    for (int i = 0; i < g; i++) gaps[i] = liveUpGaps[i];
+    for (int i = 1; i < g; i++) {          // insertion sort, at most LIVE_GAP_MAX values
+      uint32_t v = gaps[i];
+      int j = i - 1;
+      for (; j >= 0 && gaps[j] > v; j--) gaps[j + 1] = gaps[j];
+      gaps[j + 1] = v;
+    }
+    Serial.printf("[live] during the upload round: %lu answers in %lu ms; first %s%lu ms after the round start "
+                  "(code %d), median gap %lu ms (max %lu), last code %d, link %s\n",
+                  (unsigned long)liveUpAnswers, (unsigned long)(millis() - liveUpStart), liveUpAnswers ? "" : "none, ",
+                  (unsigned long)liveUpFirstMs, liveUpFirstCode, (unsigned long)(g ? gaps[g / 2] : 0),
+                  (unsigned long)(g ? gaps[g - 1] : 0), liveUpLastCode, liveOpen ? "still open" : "closed");
+  }
+#endif
+  logHeap("upload round end");
   if (r == UPLOAD_WAIT && windowOver()) {
     r = UPLOAD_GAVE_UP;
     lastUpload += ", window over";
@@ -904,6 +1405,11 @@ void setup() {
   }
   Serial.printf("\n--- Papa Go camera %s ---\n", FIRMWARE_VERSION);
   if (bindingRequested()) runBinding();            // never returns: Bluetooth only, then a restart
+  // Not binding: Bluetooth is not used until the next restart, so its controller and host memory is freed for TLS
+  // (README "Room for live frames"). Binding mode starts after a restart, where this has not run.
+  logHeap("boot");
+  esp_err_t btFree = esp_bt_mem_release(ESP_BT_MODE_BTDM);
+  logHeap(btFree == ESP_OK ? "Bluetooth memory released" : "Bluetooth memory not released");
   cfg = loadSettings();
   Serial.println(cfg.fromFlash ? "[config] settings bound from the app" : "[config] settings from secrets.h");
   pinMode(PIR_PIN, INPUT);
@@ -916,12 +1422,18 @@ void setup() {
                 (unsigned)(ESP.getFreePsram() / 1024));
   // camera first: its frame buffers live in PSRAM too
   cameraOk = initCamera();
+  logHeap("camera started");
 #if ENABLE_LIVE_FRAMES
   if (cameraOk) startLive();
+  logHeap("live task started");
 #endif
   // the largest recording buffer that still leaves BURST_MIN_FREE_PSRAM free (6 MB, then smaller)
   size_t others = BURST_MIN_FREE_PSRAM + CHUNK_BUFFER_BYTES + sizeof(FrameRef) * BURST_MAX_FRAMES +
                   MOTION_W * MOTION_H * 2;
+#ifdef PARALLEL_UPLOAD
+  others += (size_t)CHUNK2_BUFFER_BYTES * HELPERS;
+#endif
+
   size_t room = ESP.getFreePsram() > others ? ESP.getFreePsram() - others : 0;
   for (burstBufSize = BURST_BUFFER_BYTES < room ? BURST_BUFFER_BYTES : room; burstBufSize >= 512 * 1024;
        burstBufSize -= 512 * 1024) {
@@ -937,9 +1449,15 @@ void setup() {
   if (!burstBuf || !frameRefs || !chunkBuf) {
     Serial.println("[fatal] could not allocate burst buffers in PSRAM");
   }
+#ifdef PARALLEL_UPLOAD
+  startHelper();
+#endif
   Serial.printf("[psram] after buffers: %u KB free\n", (unsigned)(ESP.getFreePsram() / 1024));
+  logHeap("buffers and helper task");
   connectWifi(WIFI_CONNECT_TIMEOUT_MS);
+  logHeap("Wi-Fi");
   startServer();
+  logHeap("web server");
   // New firmware over Wi-Fi (the board can stay where it is mounted); the device key is the password.
   ArduinoOTA.setHostname("papa-go-cam");
   ArduinoOTA.setPassword(cfg.key.c_str());
@@ -949,8 +1467,10 @@ void setup() {
     Serial.println("[ota] receiving new firmware");
   });
   ArduinoOTA.begin();
+  logHeap("OTA");
   sendHeartbeat();
   lastHeartbeat = millis();
+  logHeap("first heartbeat, upload link open");
 }
 
 // BOOT button or the viewer's switch (/detect) turn detection on or off. True while on and settled.
@@ -1099,7 +1619,11 @@ void loop() {
 
   // idle noise: compare two frames IDLE_NOISE_MS apart while nobody is being recorded
   static uint32_t lastIdle = 0;
-  if (detecting && cameraOk && now - lastIdle >= IDLE_NOISE_MS && digitalRead(PIR_PIN) == LOW) {
+  bool ringGrabbing = false;
+#ifdef FALL_CLIP
+  ringGrabbing = fallPending;                // the ring task uses the camera for the seconds after a fall
+#endif
+  if (detecting && cameraOk && !ringGrabbing && now - lastIdle >= IDLE_NOISE_MS && digitalRead(PIR_PIN) == LOW) {
     lastIdle = now;
     camera_fb_t* fb = esp_camera_fb_get();
     if (fb) {
@@ -1136,7 +1660,36 @@ void loop() {
   }
 
   serviceUpload();                           // a waiting upload holds the buffer: no new recording until it ends
-  bool ready = detecting && burstBuf && frameRefs && chunkBuf && !up.active &&
+#ifdef FALL_CLIP
+  if (ringFrozen && !up.active && burstBuf && frameRefs) {   // LF-11: the fall clip goes first
+    size_t used = 0;
+    int n = 0;
+    const uint32_t t0 = ringCount ? ringRefs[ringHead].ts : 0;
+    for (int k = 0; k < ringCount && n < BURST_MAX_FRAMES; k++) {
+      const RingRef& r = ringRefs[(ringHead + k) % RING_MAX_FRAMES];
+      if (used + r.len > burstBufSize) break;
+      memcpy(burstBuf + used, ringBuf + r.off, r.len);
+      frameRefs[n++] = {r.ts - t0, (uint32_t)used, r.len};
+      used += r.len;
+    }
+    ringCount = 0;
+    fallPending = false;
+    ringFrozen = false;
+    lastStopReason = "fall_clip";
+    lastBurstFrames = n;
+    lastBurstSeconds = n > 1 ? (frameRefs[n - 1].ts_ms - frameRefs[0].ts_ms) / 1000.0f : 0;
+    lastBurstFps = lastBurstSeconds > 0 ? (n - 1) / lastBurstSeconds : 0;
+    Serial.printf("[clip] uploading %d frames, %.1f s, %u KB\n", n, lastBurstSeconds, (unsigned)(used / 1024));
+    if (n >= 2) {
+      startUpload(n);
+      serviceUpload();
+    }
+  }
+  const bool clipBusy = fallPending || ringFrozen;
+#else
+  const bool clipBusy = false;
+#endif
+  bool ready = detecting && burstBuf && frameRefs && chunkBuf && !up.active && !clipBusy &&
                (lastUploadDone == 0 || now - lastUploadDone >= COOLDOWN_MS);
   // A trigger counts only if the PIR's latest rise was not just after this board
   // transmitted (radio interference); it then stays valid while the PIR is HIGH,

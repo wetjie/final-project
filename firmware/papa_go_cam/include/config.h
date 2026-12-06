@@ -2,7 +2,7 @@
 // the installed camera yet); change them here, not in main.cpp.
 #pragma once
 
-#define FIRMWARE_VERSION      "0.10.0"
+#define FIRMWARE_VERSION      "0.12.1"
 
 // ---- On/off switch ----
 // The board starts with detection OFF, so plugging it in records nothing. The BOOT button turns
@@ -28,7 +28,7 @@
 // first empty-room picture exists, movement in the picture keeps it going instead.
 // Recording into PSRAM first and uploading afterwards keeps the frame rate steady: on the owner's
 // board VGA frames were ~9 KB at ~11 fps (22 Oct 2026), so 6 MB holds about 45-60 s.
-#define RECORD_MAX_MS         45000    // longest recording
+#define RECORD_MAX_MS         30000    // longest recording (LF-12, owner 5 Dec 2026; was 45 s)
 #define RECORD_MIN_MS         4000     // always record this long (the HC-SR501 pulse can be ~1 s)
 #define STILL_STOP_MS         3000     // stop when nobody was seen in the picture this long
 #define PRESENCE_MIN_PERMILLE 8        // someone in view: more than this per mille differs from the empty room.
@@ -55,7 +55,10 @@
 #define BURST_BUFFER_BYTES    (6 * 1024 * 1024)   // PSRAM for one recording; smaller is tried if this fails
 #define BURST_MIN_FREE_PSRAM  (384 * 1024)        // always leave this much PSRAM free
 #define CHUNK_BUFFER_BYTES    (1024 * 1024)       // one upload chunk; frames are packed to fit
-#define BURST_MAX_FRAMES      900      // index size (45 s at 20 fps); the server accepts up to 1800
+#define BURST_MAX_FRAMES      600      // index size (30 s at 20 fps); the server accepts up to 1800
+#define RECORD_FRAME_MS       83       // keep at most one frame per 83 ms (12 fps): the sensor's auto exposure gives
+                                       //   11 fps in dim light and 15-19 fps in more light (7 Dec 2026, owner's room),
+                                       //   which nearly doubled the data per second and filled the buffer before 30 s
 #ifdef PHOTO_TEST                      // `pio run -e photo`: a test build for still pictures only (9 Nov 2026)
 #define CAMERA_FRAME_SIZE     FRAMESIZE_QSXGA     // 2560x1920, the sensor's largest 4:3 picture
 #define CAMERA_JPEG_QUALITY   6
@@ -81,7 +84,22 @@
 #define LIVE_CONNECT_TIMEOUT_MS 6000
 #define LIVE_HANDSHAKE_TIMEOUT_S 8
 
+// ---- Fall clip (LF-11, docs/live-fall-protocol.md; build flag FALL_CLIP, needs LIVE_DURING_UPLOAD) ----
+// While it uploads, the board keeps the last RING_SECONDS of frames at about 1000/RING_FRAME_MS fps. When a live
+// answer names a new fall alert, it keeps RING_AFTER_MS more, then uploads the ring as its own recording
+// (stop reason "fall_clip") before the next recording.
+#define RING_SECONDS          10
+#define RING_FRAME_MS         200      // about 5 fps
+#define RING_AFTER_MS         5000
+#define RING_BUFFER_BYTES     (1024 * 1024)
+#define RING_MAX_FRAMES       128      // 15 s at 5 fps is 75
+
 // ---- Upload ----
+// Upload connections used at once with PARALLEL_UPLOAD (README "Two upload connections in parallel"); 3 = two
+// helper tasks (owner, 6 Dec 2026: add the third, measure the speed first: env linksab alternates 2 and 3).
+#ifndef UPLOAD_LINKS
+#define UPLOAD_LINKS          3
+#endif
 #define CHUNK_FRAMES          20       // frames per POST (server allows up to 60)
 #define HTTP_TIMEOUT_MS       15000
 #define HTTP_RETRIES          3        // per request, with 1 s / 2 s / 4 s back-off

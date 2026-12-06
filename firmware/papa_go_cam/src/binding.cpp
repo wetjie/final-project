@@ -2,7 +2,7 @@
 // over Bluetooth Low Energy. The camera tries the Wi-Fi and the backend first and saves the settings only if both
 // work; Bluetooth runs only in this separate boot, so it never competes with recording for memory or radio time.
 
-#include "binding.h"
+#include "../include/binding.h"
 
 #include <BLE2902.h>
 #include <BLEDevice.h>
@@ -11,8 +11,8 @@
 #include <Preferences.h>
 #include <WiFi.h>
 
-#include "config.h"
-#include "secrets.h"
+#include "../include/config.h"
+#include "../include/secrets.h"
 
 static const char* NS = "papago";
 

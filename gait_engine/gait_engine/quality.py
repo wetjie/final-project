@@ -16,7 +16,8 @@ from .schemas import QualityIssue, QualityReport
 from .video_input import InputError
 
 
-def assess(seq: PoseSequence, t: QualityThresholds = QualityThresholds()) -> QualityReport:
+def assess(seq: PoseSequence, t: QualityThresholds = QualityThresholds(), walker_followed: bool = False) -> QualityReport:
+    """walker_followed: pose.follow_walker already chose the walking person, so a second person is not a failure."""
     frames = seq.frames
     total = len(frames)
     fps = seq.source.fps
@@ -65,7 +66,7 @@ def assess(seq: PoseSequence, t: QualityThresholds = QualityThresholds()) -> Qua
                 f"at least {t.min_pose_coverage:.0%} of frames or {t.min_posed_s:g} s is needed."))
 
         multi = sum(f.people >= 2 for f in decoded) / len(decoded)
-        if multi > t.max_multi_person_fraction:
+        if multi > t.max_multi_person_fraction and not walker_followed:
             issues.append(QualityIssue(
                 "multiple_people", f"More than one person was in view in {multi:.0%} of frames."))
 

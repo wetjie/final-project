@@ -4,12 +4,13 @@ Runs on Google Colab with a GPU (MediaPipe Model Maker does not install on Windo
 (CC BY 4.0, Mendeley version 4) itself; nothing from the owner's computer is uploaded.
 
 Classes: CAUCAFall class 0 "nofall" -> `upright`, class 1 "fall" -> `fallen` (COCO id 0 is MediaPipe's background).
-Split by person: subjects 1-7 train, 8-10 validation. MobileNet-V2 spec, default hyper-parameters, 30 epochs.
+Split by person: subjects 1-7 train, 8-10 validation. MobileNet-V2 spec, default hyper-parameters, 30 epochs (18 in the 5 Dec 2026 run, see the protocol's changes).
 Output: /content/fall_detector.tflite and /content/fall_detector_metrics.json (copied to Google Drive when mounted).
 
 Two stages (5 Dec 2026, waiting for a free GPU), same data and model as one run:
     python train.py prepare   # CPU is enough: download + COCO folders, zipped to Drive (DRIVE_DIR)
     python train.py train     # GPU: unzip from Drive if needed, train, export; results to Drive
+    python train.py export    # CPU: rebuild from Drive's final_ckpt, export the tflite, evaluate (5 Dec 2026)
     python train.py           # both, as before
 """
 import json
@@ -24,7 +25,7 @@ ZIP = "/content/caucafall.zip"
 OUT = "/content/fall_coco"
 TRAIN_SUBJECTS, VAL_SUBJECTS = set(range(1, 8)), {8, 9, 10}
 LONGER_SIDE = 640
-EPOCHS = 30
+EPOCHS = int(os.environ.get("EPOCHS", 30))   # 5 Dec 2026 run: EPOCHS=18 (docs/stability-protocol.md, changes)
 DRIVE_DIR = "/content/drive/MyDrive/gaitsafe_fall"     # used only when Google Drive is mounted
 PACK = "fall_coco.zip"
 
@@ -128,6 +129,39 @@ def unpack():
         return json.load(f)
 
 
+def export_from_ckpt(counts):
+    """CPU is enough: rebuild the model from Drive's final_ckpt (saved by `train`), export, then evaluate.
+
+    5 Dec 2026: the GPU runtime ended while `train` was still computing the final COCO metrics, after
+    float_ckpt had been copied to {DRIVE_DIR}/final_ckpt. Same spec, labels and default options as `train`.
+    """
+    from mediapipe_model_maker import object_detector
+    from mediapipe_model_maker.python.vision.object_detector.model_options import ObjectDetectorModelOptions
+    ckpt_dir = "/content/exported"
+    os.makedirs(ckpt_dir, exist_ok=True)
+    for name in ("float_ckpt.data-00000-of-00001", "float_ckpt.index"):
+        sh(f"cp {DRIVE_DIR}/final_ckpt/{name} {ckpt_dir}/{name}")
+    val_data = object_detector.Dataset.from_coco_folder(f"{OUT}/val", cache_dir="/content/cache_val")
+    options = object_detector.ObjectDetectorOptions(supported_model=object_detector.SupportedModels.MOBILENET_V2,
+                                                    hparams=object_detector.HParams(export_dir=ckpt_dir,
+                                                                                    epochs=EPOCHS))
+    model = object_detector.ObjectDetector(
+        model_spec=object_detector.SupportedModels.get(options.supported_model),
+        label_names=val_data.label_names, hparams=options.hparams,
+        model_options=ObjectDetectorModelOptions())     # create() fills this default in when None
+    model.restore_float_ckpt()
+    model.export_model("fall_detector.tflite")         # first, so a cut-off session still leaves the model
+    sh(f"cp {ckpt_dir}/fall_detector.tflite /content/fall_detector.tflite")
+    save_results()
+    loss, metrics = model.evaluate(val_data, batch_size=4)
+    report = {"protocol": "docs/stability-protocol.md section 7", "epochs": EPOCHS, "split": "train 1-7, val 8-10",
+              "boxes": counts, "restored_from": "final_ckpt (GPU runtime ended before the final metrics)",
+              "val_loss": [float(x) for x in loss], "val_coco": {k: float(v) for k, v in metrics.items()}}
+    with open("/content/fall_detector_metrics.json", "w") as f:
+        json.dump(report, f, indent=1)
+    print(json.dumps(report, indent=1), flush=True)
+
+
 def save_results():
     if os.path.isdir("/content/drive/MyDrive"):
         os.makedirs(DRIVE_DIR, exist_ok=True)
@@ -143,6 +177,9 @@ if __name__ == "__main__":
         pack(build())
     elif stage == "train":
         train(unpack())
+        save_results()
+    elif stage == "export":
+        export_from_ckpt(unpack())
         save_results()
     else:
         download()

@@ -357,6 +357,35 @@ def fallvision_series(csv_path: Path) -> dict | None:
     return series(a)
 
 
+def check_s6():
+    """The shipped engine (6 Dec 2026: §2 + §6 frozen L 0.2, H 1 s, U off) must give the same first firing as
+    `fires` here, on every cached recording (CAUCAFall, Essex, GMDCSA24, the owner's clip). Nothing is tuned."""
+    from gait_engine.pose import PoseFrame, PoseSequence
+    from gait_engine.stability import detect_fall
+    from gait_engine.video_input import SourceInfo
+
+    def load_pose(path):                       # the caches here have no name/luma fields; poses are all the engine needs
+        d = np.load(path, allow_pickle=False)
+        lm, ts = d["landmarks"], d["timestamps_ms"]
+        info = SourceInfo("video", path.stem, float(d["fps"]), len(lm), int(d["width"]), int(d["height"]))
+        return PoseSequence(info, [PoseFrame(i, int(ts[i]), True, None, 1, None if np.isnan(lm[i]).all() else lm[i])
+                                   for i in range(len(lm))])
+    paths = [*sorted(CAUCA_CACHE.glob("*.npz")), *sorted(ESSEX_CACHE.glob("*.npz")), *sorted(GMD_CACHE.glob("*.npz")),
+             OWNER_CLIP.with_suffix(".npz")]
+    bad = n = 0
+    for p in paths:
+        if not p.exists():
+            continue
+        n += 1
+        ev = detect_fall(load_pose(p))
+        mine = fires(series(load(p)), 0.2, 1.0, None)
+        first = float(mine[0]) if len(mine) else None
+        if (ev is None) != (first is None) or (ev is not None and abs(ev.time_s - first) > 1e-6):
+            bad += 1
+            print("differs:", p.name, None if ev is None else ev.time_s, first)
+    print("s6 check:", n, "recordings,", "OK" if not bad else f"{bad} differ")
+
+
 def test(L: float, H: float, U: float | None):
     rep = {"frozen": {"L": L, "H": H, "U": U}}
     # GMDCSA24: the pass rule
@@ -414,4 +443,4 @@ if __name__ == "__main__":
         L, H, U = float(sys.argv[2]), float(sys.argv[3]), None if sys.argv[4] == "off" else float(sys.argv[4])
         test(L, H, U)
     else:
-        {"dev": dev, "check-s2": check_s2, "cache-essex": cache_essex, "cache-gmd": cache_gmd}[cmd]()
+        {"dev": dev, "check-s2": check_s2, "check-s6": check_s6, "cache-essex": cache_essex, "cache-gmd": cache_gmd}[cmd]()

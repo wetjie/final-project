@@ -54,7 +54,7 @@ const _earlierDays = [
 
 /// noResult: no measured result (still being analysed, not received, not analysed, or a failed quality check;
 /// `Walk.reason` says which, docs/app-issues.md U22).
-enum WalkTag { asUsual, noResult, bigSway }
+enum WalkTag { asUsual, noResult, bigSway, fall }
 
 class Walk {
   const Walk(
@@ -601,7 +601,7 @@ const _olderAlerts = [
 class Camera {
   const Camera(this.name, this.place,
       {this.id, this.vfov, this.lastSeen, this.lastSeenAt, this.detectionWanted = false, this.detectionOn,
-      this.activity});
+      this.activity, this.activityEstimated = false});
   final String name;
   final String place; // the connection state, in the connected app
   final DateTime? lastSeenAt; // the camera's real last contact (connected app)
@@ -612,6 +612,7 @@ class Camera {
   final bool detectionWanted; // the family's switch (docs/camera-control.md)
   final bool? detectionOn; // as the camera last reported it; null = not reported yet
   final String? activity; // what it is doing now, from the server (connected app); see activityLabel
+  final bool activityEstimated; // the server guessed it (older firmware without live frames; docs/app-issues.md U53)
 }
 
 /// The camera's activity in plain words (supervisor's request, 4 Dec 2026); null when the server sent none.
@@ -678,6 +679,7 @@ class Demo extends ChangeNotifier {
   String? _homeDay; // the day Home shows; null is today
   AlertItem? banner;
   Future<void> Function(String id)? onRead;
+  Future<void> Function(String id)? onCheck; // kept on the phone (live app)
   Future<void> Function()? onReadAll;
   Future<void> Function(String key, bool on)? onToggle;
   Future<Map<String, String>> Function(String id)? loadWalk;
@@ -724,6 +726,11 @@ class Demo extends ChangeNotifier {
 
   String get todayLabel => live ? _liveToday : today;
   String get homeDay => _homeDay ?? todayLabel;
+
+  /// The connected app before setup: nobody added yet, or no camera yet. Home then shows the setup steps instead of
+  /// a monitoring state it does not have (owner, 7 Dec 2026; docs/app-issues.md U59-U62).
+  bool get needsPerson => live && elderName.isEmpty;
+  bool get needsSetup => needsPerson || (live && cameras.isEmpty);
   bool get homeIsToday => homeDay == todayLabel;
 
   /// The server's assessment of the day Home shows: information only, it raises no alert.
@@ -876,6 +883,7 @@ class Demo extends ChangeNotifier {
 
   void check(String id) {
     checked.add(id);
+    onCheck?.call(id);
     if (read.add(id)) onRead?.call(id);
     notifyListeners();
   }
@@ -892,6 +900,7 @@ class Demo extends ChangeNotifier {
   }
 
   void reset() {
+    _homeDay = null;
     cachedAt = null;
     updateFailed = false;
     home = HomeState.green;

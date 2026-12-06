@@ -70,4 +70,29 @@ void main() {
     expect(find.text('18.71'), findsOneWidget); // under "His highest before" (U24)
     expect(find.text('0.12 to 0.15'), findsNothing);
   });
+
+  // Owner, 6 Dec 2026: "太多下面最显示more，然后才加载" — the list shows the newest few, then "More" for the rest.
+  testWidgets('the list shows the newest 15, then More shows 15 more', (t) async {
+    demo.live = true;
+    demo.setLive(
+      days: const [], walks: const {}, metrics: const {}, home: HomeState.green, todayLabel: 'Sun 6 Dec',
+      alerts: [
+        for (var i = 0; i < 40; i++)
+          AlertItem('n$i', 'Camera off', '${10 + i ~/ 4}:00', 'Alert number $i.', AlertKind.camera, 'Today',
+              summary: 'Alert number $i'),
+      ],
+    );
+    await show(t, const NotificationsScreen(), size: const Size(390, 9000));
+    expect(find.text('Alert number 0'), findsOneWidget);
+    expect(find.text('Alert number 14'), findsOneWidget);
+    expect(find.text('Alert number 15'), findsNothing);
+    await t.tap(find.text('More'));
+    await t.pumpAndSettle();
+    expect(find.text('Alert number 29'), findsOneWidget);
+    expect(find.text('Alert number 30'), findsNothing);
+    await t.tap(find.text('More'));
+    await t.pumpAndSettle();
+    expect(find.text('Alert number 39'), findsOneWidget);
+    expect(find.text('More'), findsNothing);                 // nothing left to show
+  });
 }

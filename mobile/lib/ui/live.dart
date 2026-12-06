@@ -51,9 +51,13 @@ const _issueLabels = {
 };
 
 /// One recording as a walk of the day. A walk without a measured result says why (docs/app-issues.md U22): still
-/// being analysed, not received in full, could not be analysed, or the quality check's own reason.
-Walk walkFrom(api.RecordingSummary r, {bool sway = false}) {
+/// being analysed, not received in full, could not be analysed, or the quality check's own reason. A walk that raised
+/// a possible fall says so first and opens that alert (U58).
+Walk walkFrom(api.RecordingSummary r, {bool sway = false, String? fallAlert}) {
   final time = _time.format(r.capturedAt);
+  if (fallAlert != null) {
+    return Walk(time, true, WalkTag.fall, strides: r.cycles ?? 0, id: r.id, view: r.view, alert: fallAlert);
+  }
   if (r.qualityPassed == true) {
     return Walk(time, true, sway ? WalkTag.bigSway : WalkTag.asUsual, strides: r.cycles ?? 0, id: r.id, view: r.view);
   }
@@ -113,6 +117,16 @@ String alertSummary(api.AlertItem a) {
 
 /// Home's state: unread alerts first; "Camera off" only when no camera of the person is online and at least one has
 /// dropped out (docs/app-issues.md U4: a leftover camera entry offline made Home grey while the board worked).
+/// The red and the yellow alert shown on Home. A red one (possible fall, big sway) stays until the family presses
+/// "I checked", not just until it is read (owner, 6 Dec 2026: "首页没看见"); a yellow one goes once read.
+(AlertItem?, AlertItem?) homeBanners(List<AlertItem> alerts, {required Set<String> checked,
+    Set<String> simulated = const {}}) {
+  bool today(AlertItem a) => a.group == 'Today' && !simulated.contains(a.id);
+  final red = alerts.where((a) => today(a) && a.kind == AlertKind.check && !checked.contains(a.id)).firstOrNull;
+  final look = alerts.where((a) => today(a) && a.kind == AlertKind.look && a.unread).firstOrNull;
+  return (red, look);
+}
+
 HomeState homeStateFor({required bool red, required bool look, required List<String> cameras}) {
   if (red) return HomeState.red;
   if (look) return HomeState.yellow;
@@ -166,6 +180,7 @@ class LiveData {
     demo
       ..live = true
       ..onRead = _read
+      ..onCheck = _keepChecked
       ..onReadAll = _readAll
       ..loadWalk = _walkValues
       ..loadYear = loadYear
@@ -189,6 +204,7 @@ class LiveData {
 
   final Session session;
   Set<String> _swaySessions = {};
+  Map<String, String> _fallSessions = {}; // recording id -> its possible-fall alert (U58)
   bool _opened = false;
   bool _picked = false;
 
@@ -282,6 +298,16 @@ class LiveData {
     final now = DateTime.now();
     _person = person?.id;
     if (person == null) {
+      // nobody in this account: nothing of the account shown before (owner, 7 Dec 2026: after Skip for now at
+      // sign-up, the previous account's person was shown)
+      d
+        ..elderName = ''
+        ..elderAge = ''
+        ..elderGender = ''
+        ..elderHeight = ''
+        ..cameras = const []
+        ..family = const []
+        ..banner = null;
       d.setLive(days: const [], walks: const {}, alerts: const [], metrics: const {}, home: HomeState.green,
           todayLabel: _dayLabel.format(now));
       return;
@@ -322,6 +348,7 @@ class LiveData {
           detectionWanted: c.detectionWanted,
           detectionOn: c.detectionOn,
           activity: c.activityState,
+          activityEstimated: c.activityEstimated,
           lastSeenAt: c.lastSeenAt,
           lastSeen: c.lastSeenAt == null ? null : '${_dayLabel.format(c.lastSeenAt!)}, ${_time.format(c.lastSeenAt!)}',
         ),
@@ -335,6 +362,10 @@ class LiveData {
     _swaySessions = {
       for (final a in inbox)
         if (a.alertType == 'sway_change' && a.sessionId != null) a.sessionId!,
+    };
+    _fallSessions = {
+      for (final a in inbox.reversed) // oldest first, so the earliest alert of a recording wins
+        if (a.alertType == 'possible_fall' && a.sessionId != null) a.sessionId!: a.id,
     };
     final byDay = <String, List<Walk>>{};
     for (final r in recordings) {
@@ -372,11 +403,7 @@ class LiveData {
     };
 
     final simulatedIds = {for (final a in inbox) if (a.isSimulated) a.id};
-    AlertItem? first(AlertKind k) => alerts
-        .where((a) => a.group == 'Today' && a.unread && a.kind == k && !simulatedIds.contains(a.id))
-        .firstOrNull;
-    final red = first(AlertKind.check);
-    final look = first(AlertKind.look);
+    final (red, look) = homeBanners(alerts, checked: d.checked, simulated: simulatedIds);
     d.banner = red ?? look;
     d.setLive(
       days: days,
@@ -517,7 +544,8 @@ class LiveData {
     return [for (final x in v) 44 - (x - lo) / (hi - lo) * 32];
   }
 
-  Walk _walk(api.RecordingSummary r) => walkFrom(r, sway: _swaySessions.contains(r.id));
+  Walk _walk(api.RecordingSummary r) =>
+      walkFrom(r, sway: _swaySessions.contains(r.id), fallAlert: _fallSessions[r.id]);
 
   AlertItem _alert(api.AlertItem a, DateTime now) {
     final (title, kind) = alertTitleKind(a.alertType);
@@ -626,7 +654,19 @@ class LiveData {
 
   Future<void> saveElder() async {
     final person = session.selected;
-    if (person == null) return;
+    if (person == null) {
+      // nobody on this account yet: Save adds the first person (docs/app-issues.md U66: it said "Saved" and kept
+      // nothing)
+      final e = await session.api.createElderly(
+        fullName: demo.elderName,
+        age: int.tryParse(demo.elderAge),
+        gender: demo.elderGender.isEmpty ? null : demo.elderGender.toLowerCase(),
+        heightCm: int.tryParse(demo.elderHeight),
+      );
+      await session.reloadElderly();
+      await switchTo(e);
+      return;
+    }
     final height = int.tryParse(demo.elderHeight);
     await session.api.updateElderly(
       person.id,
@@ -648,6 +688,16 @@ class LiveData {
       heightCm: int.tryParse(demo.elderHeight),
     );
     await session.reloadElderly();
+  }
+
+  /// Alerts the family marked "I checked", kept on the phone so a fall alert does not come back on Home after the
+  /// app is reopened (owner, 6 Dec 2026). The newest 200 are kept.
+  Future<void> _keepChecked(String id) =>
+      session.api.client.tokens.writeKept('checked_alerts', demo.checked.toList().reversed.take(200).join(','));
+
+  Future<void> restoreChecked() async {
+    final kept = await session.api.client.tokens.readKept('checked_alerts').catchError((Object _) => null);
+    if (kept != null && kept.isNotEmpty) demo.update(() => demo.checked.addAll(kept.split(',')));
   }
 
   /// The text size the family member picked, kept on the phone (docs/app-issues.md U42).
@@ -723,6 +773,7 @@ class LiveData {
       detectionWanted: d.detectionWanted,
       detectionOn: d.detectionOn,
       activity: d.activityState,
+      activityEstimated: d.activityEstimated,
       lastSeenAt: d.lastSeenAt,
       lastSeen: d.lastSeenAt == null ? null : '${_dayLabel.format(d.lastSeenAt!)}, ${_time.format(d.lastSeenAt!)}',
     );

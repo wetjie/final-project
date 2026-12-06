@@ -1,4 +1,5 @@
 // Swiping left/right on the main pages moves between the tabs (owner, 20 Nov 2026: "画面无法滑动左右"; chose "切换页面").
+// U57 (owner, 7 Dec 2026: "主页这边把左右滑动去掉，干扰refresh"): Home itself no longer swipes.
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:papa_go/ui/alert_screens.dart';
@@ -14,6 +15,12 @@ import 'demo_ui_test.dart' show loadRoboto, show;
 
 Finder shown(Type page) => find.byType(page).hitTestable();
 
+Future<void> tab(WidgetTester t, IconData icon) async {
+  await t.tap(find.byIcon(icon)); // the bottom bar; page titles share the words
+  await t.pump();
+  await t.pump(const Duration(seconds: 1));
+}
+
 Future<void> swipe(WidgetTester t, double dx) async {
   await t.flingFrom(const Offset(195, 400), Offset(dx, 0), 1500);
   await t.pump();
@@ -28,20 +35,23 @@ void main() {
     demo.reset();
   });
 
-  testWidgets('swiping left goes to the next tab, swiping right back', (t) async {
+  testWidgets('away from Home, swiping left goes to the next tab, swiping right back', (t) async {
     await show(t, const Shell());
-    expect(shown(HomeScreen), findsOneWidget);
-    await swipe(t, -300);
+    await tab(t, Icons.insights_outlined);
     expect(shown(AnalysisScreen), findsOneWidget);
-    expect(shown(HomeScreen), findsNothing);
     await swipe(t, -300);
     expect(shown(NotificationsScreen), findsOneWidget);
     await swipe(t, 300);
     expect(shown(AnalysisScreen), findsOneWidget);
+    await swipe(t, 300);
+    expect(shown(HomeScreen), findsOneWidget);
   });
 
-  testWidgets('swiping right on the first tab stays there', (t) async {
+  testWidgets('swiping on Home does not leave Home, either way', (t) async {
     await show(t, const Shell());
+    await swipe(t, -300);
+    expect(shown(HomeScreen), findsOneWidget);
+    expect(shown(AnalysisScreen), findsNothing);
     await swipe(t, 300);
     expect(shown(HomeScreen), findsOneWidget);
   });
@@ -81,7 +91,7 @@ void main() {
 
   testWidgets('a tab keeps its state while another is shown', (t) async {
     await show(t, const Shell());
-    await swipe(t, -300);
+    await tab(t, Icons.insights_outlined);
     final before = t.state(find.byType(AnalysisScreen));
     await swipe(t, -300);
     await swipe(t, -300);

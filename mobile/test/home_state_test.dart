@@ -24,4 +24,25 @@ void main() {
     expect(homeStateFor(red: true, look: true, cameras: ['offline']), HomeState.red);
     expect(homeStateFor(red: false, look: true, cameras: ['offline']), HomeState.yellow);
   });
+
+  // Owner, 6 Dec 2026 ("首页没看见"): after opening the fall alert, Home showed "Camera off" instead. A red alert
+  // stays on Home until the family presses "I checked"; reading it is not enough. A yellow one goes once read.
+  AlertItem alert(String id, AlertKind kind, {bool unread = false, String group = 'Today'}) =>
+      AlertItem(id, 'Possible fall', '02:35', 'text', kind, group, unread: unread);
+
+  test('a read fall alert stays on Home until it is checked', () {
+    final fall = alert('f1', AlertKind.check);
+    expect(homeBanners([fall], checked: const {}).$1?.id, 'f1');
+    expect(homeBanners([fall], checked: const {'f1'}).$1, isNull);
+  });
+
+  test('a yellow alert goes from Home once read', () {
+    expect(homeBanners([alert('y1', AlertKind.look, unread: true)], checked: const {}).$2?.id, 'y1');
+    expect(homeBanners([alert('y1', AlertKind.look)], checked: const {}).$2, isNull);
+  });
+
+  test("yesterday's alerts and simulated ones are not on Home", () {
+    expect(homeBanners([alert('f1', AlertKind.check, group: 'Yesterday')], checked: const {}).$1, isNull);
+    expect(homeBanners([alert('f1', AlertKind.check)], checked: const {}, simulated: const {'f1'}).$1, isNull);
+  });
 }

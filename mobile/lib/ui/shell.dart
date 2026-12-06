@@ -71,6 +71,8 @@ class _ShellState extends State<Shell> {
           data: MediaQuery.of(context).copyWith(gestureSettings: DeviceGestureSettings(touchSlop: _slop(context) * 2)),
           child: PageView(
             controller: _pages,
+            // Home does not swipe: it got in the way of pull-to-refresh (owner, 7 Dec 2026; docs/app-issues.md U57)
+            physics: _tab == 0 ? const NeverScrollableScrollPhysics() : null,
             onPageChanged: (i) => setState(() => _tab = i),
             children: [
               for (final page in const [HomeScreen(), AnalysisScreen(), NotificationsScreen(), ProfileScreen()])

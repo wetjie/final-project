@@ -39,9 +39,23 @@ class _AnalysisScreenState extends State<AnalysisScreen> {
       builder: (context, _) => AppPage(
         children: [
           Text('Analysis', style: head(26, color: C.violet)),
-          _trend(),
-          _month(),
-          _recent(),
+          // nobody added yet: nothing to chart or count (docs/app-issues.md U61, U62)
+          if (demo.needsPerson)
+            CardBox(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('No walks yet', style: head(17, weight: FontWeight.w700)),
+                  const SizedBox(height: 6),
+                  Text('Trends appear here once the camera has seen walks.', style: body(14, color: C.inkSoft)),
+                ],
+              ),
+            )
+          else ...[
+            _trend(),
+            _month(),
+            _recent(),
+          ],
         ],
       ),
     );
@@ -188,11 +202,7 @@ class _AnalysisScreenState extends State<AnalysisScreen> {
               digits: _digits(m.average),
               unit: m.longUnit,
             ),
-            if (m.today != '–')
-              Align(
-                alignment: Alignment.centerRight,
-                child: ChipBtn('Details', arrow: true, onTap: () => go(context, MetricScreen(m, value: m.today))),
-              ),
+            // no Details here: it opened the day chosen on Home, not the trend (docs/app-issues.md U56)
           ] else ...[
             Tap(
               onTap: () {

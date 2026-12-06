@@ -12,6 +12,8 @@ import 'widgets.dart';
   WalkTag.asUsual => ('Analysed', C.greenInk, C.greenTint),
   WalkTag.noResult => (w.reason ?? 'Too short', C.muted, C.divider),
   WalkTag.bigSway => ('Big sway', C.redInk, C.redTint),
+  WalkTag.fall when demo.checked.contains(w.alert) => ('Checked', C.greenInk, C.greenTint),
+  WalkTag.fall => ('Possible fall', C.redInk, C.redTint),
 };
 
 void openWalk(BuildContext context, Walk w, {String? date}) {
@@ -33,7 +35,7 @@ class WalksScreen extends StatelessWidget {
         Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
-            DateButton(date: date, onTap: () => showPastDays(context, replace: true)),
+            DateButton(date: date, onTap: () => showPastDays(context, replace: true, shown: date)),
             Pill('${walks.length} walks', color: const Color(0xFF44474E), bg: C.greyChip),
           ],
         ),
@@ -55,12 +57,12 @@ class _WalkRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final (tag, ink, tint) = walkTag(w);
     final bg = switch (w.tag) {
-      WalkTag.bigSway => C.redTint,
+      WalkTag.bigSway || WalkTag.fall => C.redTint,
       WalkTag.noResult => C.divider,
       _ => w.towards ? C.tealTint : C.skyTint,
     };
     final fg = switch (w.tag) {
-      WalkTag.bigSway => C.redInk,
+      WalkTag.bigSway || WalkTag.fall => C.redInk,
       WalkTag.noResult => C.muted,
       _ => w.towards ? C.teal : C.link,
     };
@@ -238,6 +240,8 @@ class MetricScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final inline = m.kind == MetricKind.estimate || m.kind == MetricKind.notAccurate;
+    // no day-by-day chart for the estimates, and no Last 7 days for sway (owner, 7 Dec 2026; docs/app-issues.md U67)
+    final noRecent = inline || m.name == sampleSway.name;
     // the value judged against the usual range shown, never a fixed "inside" (docs/app-issues.md U32)
     final flag = this.flag != Flag.none ? this.flag : (m.judge(value) ?? Flag.none);
     final (chip, ink, tint) = switch (m.kind) {
@@ -276,15 +280,17 @@ class MetricScreen extends StatelessWidget {
                 ],
               ),
               const SizedBox(height: 12),
-              switch (m.kind) {
-                // the connected app has no band positions: its usual range in words (docs/app-issues.md U18)
-                MetricKind.band when demo.live => Text(say(m.usual), style: body(13, color: C.muted)),
-                MetricKind.band => _Band(m, flag),
-                MetricKind.stance => _Stance(double.parse(value).round()),
-                MetricKind.leftRight => _LeftRight(double.parse(value)),
-                _ => _Week(m),
-              },
-              const SizedBox(height: 12),
+              if (!inline) ...[
+                switch (m.kind) {
+                  // the connected app has no band positions: its usual range in words (docs/app-issues.md U18)
+                  MetricKind.band when demo.live => Text(say(m.usual), style: body(13, color: C.muted)),
+                  MetricKind.band => _Band(m, flag),
+                  MetricKind.stance => _Stance(double.parse(value).round()),
+                  MetricKind.leftRight => _LeftRight(double.parse(value)),
+                  _ => _Week(m),
+                },
+                const SizedBox(height: 12),
+              ],
               Text(
                 say(switch (flag) {
                   Flag.low => 'Below his usual range',
@@ -296,9 +302,9 @@ class MetricScreen extends StatelessWidget {
             ],
           ),
         ),
-        if (!inline && (m.series?.length ?? 0) >= 2)
+        if (!noRecent && (m.series?.length ?? 0) >= 2)
           _Recent(m)
-        else if (!inline)
+        else if (!noRecent)
           CardBox(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,

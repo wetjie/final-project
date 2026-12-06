@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'auth_screens.dart' show LoginScreen, relations, serverCall;
+import 'auth_screens.dart' show LoginScreen, phoneProblem, relations, serverCall;
 import 'live.dart';
 import 'package:flutter/material.dart';
 import '../src/api/api_client.dart' show ApiException;
@@ -131,7 +131,7 @@ class ProfileScreen extends StatelessWidget {
             ),
           ),
         ),
-        if (live != null)
+        if (live != null && demo.elderName.isNotEmpty) // the first person is added above (docs/app-issues.md U64)
           Section(
             live!.others.isEmpty ? 'More people' : 'Switch person',
             child: RowsCard(
@@ -290,6 +290,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
         SoftButton(
           'Save',
           onTap: () async {
+            if (phoneProblem(_phone) case final p?) return toast(context, p); // U65
             // shown only once the server saved it; a refused value goes back (docs/app-issues.md U39)
             final before = (demo.userName, demo.email, demo.phone, demo.relation);
             demo
@@ -542,17 +543,19 @@ class _CameraScreenState extends State<CameraScreen> {
               title: 'Last contact',
               value: demo.live ? (camera.lastSeen ?? 'Never') : (on ? '2 min ago' : '10:50'),
             ),
-            RowTile(
-              leading: const IconBox(Icons.place_outlined, bg: C.tealTint, color: C.teal),
-              title: demo.live ? 'State' : 'Place',
-              value: camera.place,
-            ),
+            // the connected app: no "State" row, it repeated Status (docs/app-issues.md U52)
+            if (!demo.live)
+              RowTile(
+                leading: const IconBox(Icons.place_outlined, bg: C.tealTint, color: C.teal),
+                title: 'Place',
+                value: camera.place,
+              ),
             if (demo.live && activityLabel(camera.activity) != null)
               RowTile(
                 leading: const IconBox(Icons.sensors_rounded, bg: C.lilac, color: C.violetLink),
                 title: 'Now',
-                // "recording" is worked out from the camera's silence, so it says so (supervisor's request, 4 Dec)
-                subtitle: camera.activity == 'recording' ? 'Estimated from when it last called' : null,
+                // an estimate only when the server says so: older firmware without live frames (U53)
+                subtitle: camera.activityEstimated ? 'Estimated from when it last called' : null,
                 value: activityLabel(camera.activity),
               ),
           ],
@@ -1010,7 +1013,7 @@ class AboutScreen extends StatelessWidget {
       title: 'About these results',
       lines: [
         say('The app looks for changes in how he walks and tells you when it is worth checking on him.'),
-        'It is not a diagnosis. It cannot detect, predict or rule out a stroke. Its fall alert is new and can miss falls: in tests it found about 9 of 10 staged falls and wrongly alerted on about 3 in 10 other movements.',
+        'It is not a diagnosis. It cannot detect, predict or rule out a stroke. Its fall alert is new and can miss falls: in tests it found about 9 of 10 staged falls and wrongly alerted on about 4 in 10 other movements.',
         'Numbers that start with "about" are estimates. Values from the front camera are a guide, not an exact measurement.',
       ],
     );

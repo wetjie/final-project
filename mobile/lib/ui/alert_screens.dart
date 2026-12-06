@@ -15,12 +15,22 @@ import 'widgets.dart';
   AlertKind.check => (C.red, C.redTint, const Color(0xFF5A1410), Icons.person_rounded),
   AlertKind.look => (C.yellow, C.yellowTint, C.yellowDeep, Icons.priority_high_rounded),
   AlertKind.camera => (C.grey, C.greyTint, C.greyInk, Icons.videocam_off_outlined),
-  AlertKind.cameraBack => (C.teal, C.tealTint, C.greenInk, Icons.videocam_outlined),
-  AlertKind.info => (C.link, C.skyTint, C.link, Icons.insights_rounded),
+  AlertKind.cameraBack => (C.teal, C.tealTint, Colors.white, Icons.videocam_outlined), // white: 3:1 on the circle (7 Dec)
+  AlertKind.info => (C.link, C.skyTint, Colors.white, Icons.insights_rounded),
 };
 
-class NotificationsScreen extends StatelessWidget {
+/// How many alerts the list shows at first, and how many more each "More" adds (owner, 6 Dec 2026).
+const alertsPage = 15;
+
+class NotificationsScreen extends StatefulWidget {
   const NotificationsScreen({super.key});
+
+  @override
+  State<NotificationsScreen> createState() => _NotificationsScreenState();
+}
+
+class _NotificationsScreenState extends State<NotificationsScreen> {
+  int _shown = alertsPage;
 
   @override
   Widget build(BuildContext context) {
@@ -28,22 +38,28 @@ class NotificationsScreen extends StatelessWidget {
   }
 
   Widget _list() {
-    final all = demo.alerts;
+    final everything = demo.alerts;
+    final all = everything.take(_shown).toList();
     return AppPage(
       children: [
         Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
             Expanded(child: Text('Notifications', style: head(26, color: C.violet))),
-            ChipBtn('Mark all read', onTap: demo.markAllRead),
+            if (everything.any((a) => a.unread)) ChipBtn('Mark all read', onTap: demo.markAllRead),
           ],
         ),
+        // nothing yet: say so rather than a blank page (docs/app-issues.md U63)
+        if (everything.isEmpty)
+          CardBox(child: Text('No notifications yet', style: body(14, color: C.inkSoft))),
         // one header and card per day, newest first (docs/app-issues.md U7)
         for (final group in {for (final a in all) a.group})
           Section(
             group,
             child: RowsCard(rows: [for (final a in all.where((a) => a.group == group)) _AlertRow(a)]),
           ),
+        if (everything.length > all.length)
+          Center(child: ChipBtn('More', onTap: () => setState(() => _shown += alertsPage))),
       ],
     );
   }

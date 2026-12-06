@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../src/api/api_client.dart';
+import '../src/api/models.dart' as api;
 import 'live.dart';
 import 'loading_screen.dart';
 import 'sample_data.dart';
@@ -14,11 +15,20 @@ String _password = '';
 String _signUpName = '';
 
 /// What is wrong with Create account step 1, or null (docs/app-issues.md U39: it went on with every field empty).
-String? signUpProblem(String name, String email, String password) {
+String? signUpProblem(String name, String email, String password, {String phone = ''}) {
   if (name.trim().isEmpty) return 'Enter your name.';
   if (!RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(email.trim())) return 'Enter a valid email address.';
+  if (phoneProblem(phone) case final p?) return p;
   if (password.length < 8) return 'Use at least 8 characters for the password.';
   return null;
+}
+
+/// The phone number is optional; given, it has 7 to 15 digits (ITU-T E.164: at most 15) with an optional leading +
+/// and spaces, dashes or brackets. The server checks the same (backend/app/validation.py PHONE_RE; app-issues U65).
+String? phoneProblem(String phone) {
+  final p = phone.trim();
+  if (p.isEmpty || RegExp(r'^\+?(?:[ ()-]*\d){7,15}[ ()-]*$').hasMatch(p)) return null;
+  return 'Enter a phone number with 7 to 15 digits, or leave it empty.';
 }
 
 /// Runs a server call; a failure becomes a message on the page.
@@ -259,7 +269,7 @@ class RegisterScreen extends StatelessWidget {
             onChanged: (v) => _password = v,
           ),
           SoftButton('Next', onTap: () {
-            final problem = signUpProblem(_signUpName, _email, _password);
+            final problem = signUpProblem(_signUpName, _email, _password, phone: demo.phone);
             if (problem != null) return toast(context, problem);
             go(context, const RegisterElderScreen());
           }),
@@ -270,6 +280,14 @@ class RegisterScreen extends StatelessWidget {
   }
 }
 
+/// A person is added at sign-up only when a name is given; otherwise the account is made without one (U50).
+bool addsPerson(String name) => name.trim().isNotEmpty;
+
+/// Sign-up creates the account unless this same account is already signed in (a retry after the person could not
+/// be added). Owner, 7 Dec 2026: an account still signed in on the phone was entered instead of the new one.
+bool createsAccount(api.FamilyMember? member, String email) =>
+    member == null || (member.email ?? '').trim().toLowerCase() != email.trim().toLowerCase();
+
 class RegisterElderScreen extends StatelessWidget {
   const RegisterElderScreen({super.key});
 
@@ -277,7 +295,7 @@ class RegisterElderScreen extends StatelessWidget {
     final l = live;
     if (l != null) {
       final ok = await serverCall(context, () async {
-        if (l.session.member == null) {
+        if (createsAccount(l.session.member, _email)) {
           await l.session.register(
             email: _email,
             password: _password,
@@ -286,7 +304,7 @@ class RegisterElderScreen extends StatelessWidget {
             relationship: demo.relation,
           );
         }
-        if (withElder) await l.createElder();
+        if (withElder && addsPerson(demo.elderName)) await l.createElder();
         await l.load();
       });
       if (!ok) return;
@@ -312,7 +330,7 @@ class RegisterElderScreen extends StatelessWidget {
             children: [
               Expanded(
                 child: Field(
-                  label: 'Age',
+                  label: 'Age (optional)',
                   icon: Icons.cake_outlined,
                   hint: 'e.g. 72',
                   keyboard: TextInputType.number,
@@ -322,7 +340,7 @@ class RegisterElderScreen extends StatelessWidget {
               const SizedBox(width: 12),
               Expanded(
                 child: DropField(
-                  label: 'Gender',
+                  label: 'Gender (optional)',
                   icon: Icons.wc_rounded,
                   hint: 'Choose',
                   options: const ['Male', 'Female'],
@@ -332,7 +350,7 @@ class RegisterElderScreen extends StatelessWidget {
             ],
           ),
           Field(
-            label: 'Height (cm)',
+            label: 'Height (cm, optional)',
             icon: Icons.height_rounded,
             hint: 'e.g. 165',
             keyboard: TextInputType.number,
@@ -340,13 +358,24 @@ class RegisterElderScreen extends StatelessWidget {
           ),
           Text('Height lets the app estimate walking speed and stride length.', style: body(12, color: C.violetSoft)),
           SoftButton('Create account', onTap: () => _create(context, withElder: true)),
-          Center(
-            child: Tap(
-              onTap: () => _create(context, withElder: false),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(vertical: 10),
-                child: Text('Add later', style: body(14, weight: FontWeight.w600, color: C.violetLink)),
+          const SizedBox(height: 10),
+          Tap(
+            onTap: () => _create(context, withElder: false),
+            child: Container(
+              height: 52,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(26),
+                border: Border.all(color: C.violetLink.withValues(alpha: 0.4)),
               ),
+              child: Text('Skip for now', style: body(15, weight: FontWeight.w600, color: C.violetLink)),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Center(
+              child: Text('You can add the person later in Profile.', style: body(12, color: C.violetSoft)),
             ),
           ),
         ],

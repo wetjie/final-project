@@ -45,6 +45,7 @@ Future<void> main() async {
   pullToRefresh = live!.refresh;
   AppLifecycleListener(onResume: live!.resumed); // lives as long as the app
   await live!.restoreTextScale(); // before the first frame, so the text does not jump (U42)
+  await live!.restoreChecked(); // fall alerts already checked stay off Home
   runApp(const GaitSafeApp());
 }
 

@@ -84,7 +84,7 @@ them itself; the share stays mounted, so their frames are still found.
   (`analysis_error`); they need their status reset to be analysed again (not done).
 - Fix: the libglvnd libraries of Debian 12 (libegl1, libgles2, libglvnd0, libgl1, libglx0, version 1.6.0-1, from
   deb.debian.org; MIT / Apache-2.0, copyright files in `lib/licenses/`) are shipped in the package's `lib/` and loaded by
-  absolute path when `function_app.py` starts (`PAPA_GO_FUNC_LIBS` for build_package.py).
+  absolute path when `function_app.py` starts (`GAITSAFE_FUNC_LIBS` for build_package.py).
 - 17:31 MYT, test upload `b473f4a0` (a 25 Oct living-room webcam video, uploaded by the owner as **simulated** to
   "Corridor test"): **analysed by the Function in 32.5 s, no error**; the app then showed its cadence 86 /min, stride
   time 1.40 s, stance left 67 % (that these appear as real values is issue F5). The web app stays on

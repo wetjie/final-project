@@ -15,7 +15,7 @@ correctly; that needs recorded (safe, simulated) falls and its own rule later.
 
 ## What runs
 
-- A separate project, `firmware/fall_spike/`. The working camera firmware (`papa_go_cam`, Arduino core 2.0.17) is not
+- A separate project, `firmware/fall_spike/`. The working camera firmware (`gaitsafe_cam`, Arduino core 2.0.17) is not
   changed.
 - Espressif's ESP-DL `yolo11_pose` example (17 COCO keypoints per person; listed for ESP32-S3 with ESP-IDF 5.3 / 5.4),
   built with ESP-IDF 5.x for the owner's board (ESP32-S3, OPI PSRAM).

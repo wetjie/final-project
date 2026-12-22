@@ -1,4 +1,4 @@
-# Papa Go v2 API (Milestones 5 and 7)
+# GaitSafe AI API (Milestones 5 and 7)
 
 Base URL: `http://127.0.0.1:5000/api/v1` (local). The full machine-readable description is at `/api/v1/openapi.json`, with a copy in `docs/openapi.json`.
 
@@ -28,7 +28,9 @@ Passwords are stored as scrypt hashes, refresh tokens and device keys as SHA-256
 | GET | `/health` | Real service and database status |
 | POST | `/auth/register`, `/auth/login`, `/auth/refresh`, `/auth/logout` | Accounts and tokens |
 | GET / PATCH | `/me` | My profile (name, phone, relationship) |
-| GET / PUT | `/me/settings` | `notification_enabled`, `language` (`en` / `zh`, the language of the app and of this member's alerts and pushes), `alert_sway`, `alert_walking`, `alert_camera` (push that kind of alert or not; off = inbox only; app-issues U48); PUT takes any of them. GET and PUT also return the server's `camera_offline_after_s` and `recording_retention_hours` (read only; U41) |
+| GET / PUT | `/me/settings` | `notification_enabled`, `language` (`en` / `zh`, the language of the app and of this member's alerts and pushes), `alert_sway`, `alert_walking`, `alert_camera` (push that kind of alert or not; off = inbox only, and camera notices leave the inbox too; app-issues U48, U97); PUT takes any of them. GET and PUT also return the server's `camera_offline_after_s` and `recording_retention_hours` (read only; U41) |
+| POST | `/auth/password-reset/request` | `email`: emails a 6-digit code (works once, 15 minutes, 5 tries; only a keyed hash is stored). The reply is `{sent: true}` for every email, so accounts cannot be probed; asking again within 60 s sends nothing new. `503 email_unavailable` when no email can be sent (`EMAIL_PROVIDER=none`, or the service refused). U86 |
+| POST | `/auth/password-reset/confirm` | `email`, `code` (6 digits), `new_password` (sign-up rule): sets the password and ends every signed-in session of the account. A wrong, used or expired code, too many tries and an unknown email all give the same `400` |
 | POST | `/me/password` | `current_password`, `new_password` (sign-up rule): changes the password, ends every other signed-in session and returns new `tokens` for this one (U49) |
 | GET / POST | `/elderly` | Elderly users linked to me / create one |
 | GET / PATCH / DELETE | `/elderly/{id}` | Profile. DELETE while other family members are linked only unlinks you and your alerts about them (`{unlinked, scope: "your_link"}`); the last linked member's DELETE removes **all** its recordings, results and devices (`{deleted, scope: "everything"}`) |
@@ -45,7 +47,7 @@ Passwords are stored as scrypt hashes, refresh tokens and device keys as SHA-256
 | GET | `/elderly/{id}/trends?metric=&days=&simulated=` | Per-walk values and daily pooled values; `simulated=false` real walks only, `true` simulated only, absent both (the app asks for real walks: issue F5) |
 | GET | `/elderly/{id}/baseline?view=side\|front&simulated=` | Today's pooled values against the person's own baseline (M8; only cadence can alert) |
 | GET | `/elderly/{id}/day-assessments?days=` | The gait model on each day's walks pooled: `today` (provisional, never alerts) and final past `days` (docs/m4-daily-protocol.md) |
-| GET | `/notifications`; POST `/notifications/{id}/read`, `/notifications/read-all` | Alert inbox with push status (M8, docs/m8-protocol.md) |
+| GET | `/notifications`; POST `/notifications/{id}/read`, `/notifications/read-all` | Alert inbox with push status (M8, docs/m8-protocol.md). `message` is in the member's current language for alerts made after U73 (docs/language-protocol.md). `device_offline` and `device_online` are left out, also from the counts, while `alert_camera` is off (U97) |
 | POST | `/device/heartbeat`, `/device/control`, `/device/preview`, `/device/sessions`, `/device/sessions/{id}/frames?index=N`, `/device/sessions/{id}/finish` | **Camera only**, with the `X-Device-Key` header (see below) |
 | POST | `/device/live-frame` | Device key. One JPEG (`image/jpeg`, at most `LIVE_FRAME_MAX_BYTES`) while the camera records; optional `X-Frame-Time-Ms` (camera clock). 202 `{accepted, checked}`. With `LIVE_FALL` on, the shipped fall detector runs on the last `LIVE_WINDOW_S` and may raise `possible_fall` at once (docs/live-fall-protocol.md); frames are never stored |
 
@@ -107,7 +109,7 @@ The tables follow the ERD (Figure 4.5.1), with these deliberate deviations:
 | Account 1–1 FamilyMember, Setting | `accounts`, `family_members`, `settings` | `alertThreshold` omitted: no validated threshold exists; the M8 rules are fixed, documented design choices |
 | FamilyMember ↔ ElderlyUser | `elderly_users` + `family_elderly` link table | as in the ERD (many-to-many) |
 | GaitMonitoring → GaitVideo → GaitAnalysis | `monitoring_sessions` → `gait_videos` → `gait_analyses` + `gait_metrics` | Metrics are rows with a status, because stride length, step width and speed are never measured (one uncalibrated camera) |
-| StrokeRiskAssessment | `assessments` (method, outcome, reasons, disclaimer, optional RF model score) | No risk score or confidence without a validated model |
+| GaitAssessment (FYP1 report: StrokeRiskAssessment) | `assessments` (method, outcome, reasons, disclaimer, optional RF model score) | No risk score or confidence without a validated model |
 | GaitRecord, HistoricalTrend | computed by `/trends` | Avoids storing stale copies |
 | AlertNotification | `notifications` (+ `dedup_key`, `details`, `push_status`) | M8: one row per family member is the in-app inbox; push is a separate channel |
 | — | `devices`, `refresh_tokens` | Camera registration (M7); revocable logins |

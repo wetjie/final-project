@@ -37,3 +37,28 @@ measurement values or the engine's own reason codes beyond the texts the app sho
    sent to the account. Tests.
 3. App: every screen's text moved to the ARB files, Chinese dates. Tests and a check that both files have the same keys.
 4. Check on the phone (screenshots in both languages) and a Chinese push.
+
+## Status
+
+- **7 Dec 2026 (owner: "翻中文")**: steps 2 and 3 built. `flutter_localizations` added and `intl` pinned to 0.20.2
+  (the version it needs; owner's option A). 514 texts in `mobile/lib/l10n/app_en.arb` / `app_zh.arb`; the screens read
+  them through `tr` (`mobile/lib/ui/language.dart`), which every screen rebuilds with when the language changes.
+  Settings → Language switches at once and sends `language` to `PUT /me/settings` (LG-05 uses it for new alerts).
+  Values the app keeps as keys stay English (day labels, metric names, alert groups, camera states, gender, relation)
+  and are translated only where shown (`dayText`, `metricWords`, `groupText`, `placeText`, `genderText`,
+  `relationText`). `mobile/test/language_test.dart`: same keys in both files, no 正常 / 诊断为 / 中风风险, 这不是诊断 and
+  999 kept, Chinese dates with English day keys, 他/她/TA, the Settings switch (6 tests). App suite 366 pass, analyze
+  clean.
+- **U73 (owner, 14 Dec 2026: "切换语言没有变 ... notice应该变")**: the inbox now follows a later switch.
+  - `alerts._notify` keeps each alert's text key and values in `details._text` (`alert_texts.pack`). Dates and times are tagged, so they come back as dates.
+  - `GET /notifications` and `POST /notifications/{id}/read` render the message again in the member's current language (`alert_texts.message_in`), with the [Simulated] mark in that language too.
+  - `details._text` is not sent to the app.
+  - Alerts made before U73 (owner: "部署前的也要") are rebuilt from their details, walk, camera and dedup key (`alerts.text_spec`, `alert_texts.legacy_spec`), so they follow the switch too, in today's wording. On Azure 190 of 206 can be rebuilt; 16 keep their words (2 push tests, 14 offline alerts of deleted cameras).
+  - Deployed 14 Dec 2026: Function 02:28 MYT, web app 02:48 MYT.
+  - A push already sent stays as it was.
+  - Tests: `tests/test_language.py` 5 new, `tests/test_live_fall.py` 1 new, and a check after every test that each alert it made can be rebuilt. Backend 325 passed.
+- Still English in Chinese mode: alerts created before the switch and before U73, the gait engine's quality
+  sentence on a walk that failed the quality check (`issueMessage`; the short label is Chinese), the sample build's
+  made-up data. The login page has no language switch: it uses the last choice on the phone.
+- Step 4 (phone screenshots in both languages, a Chinese push) **not done yet**.
+

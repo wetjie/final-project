@@ -22,12 +22,13 @@ This repository is published as open access. Only components whose licences allo
 | [fl_chart](https://github.com/imaNNeo/fl_chart) 1.2.0 | MIT | App trend chart | 6 |
 | [http](https://pub.dev/packages/http) 1.6.0, [intl](https://pub.dev/packages/intl) 0.20.3 | BSD-3-Clause (Dart project authors) | App REST client, dates | 6 |
 | [flutter_secure_storage](https://github.com/juliansteenbakker/flutter_secure_storage) 11.2.0 | BSD-3-Clause | App refresh-token storage | 6 |
-| [file_picker](https://github.com/miguelpruivo/flutter_file_picker) 13.1.0 | MIT | App walk-video upload | 6 |
 | [flutter_reactive_ble](https://github.com/PhilipsHue/flutter_reactive_ble) 5.6.0 (with reactive_ble_mobile, reactive_ble_platform_interface; pulls in [protobuf](https://pub.dev/packages/protobuf) 6.1.0, [fixnum](https://pub.dev/packages/fixnum) 1.1.1, [functional_data](https://pub.dev/packages/functional_data) 1.2.0) | BSD-3-Clause (Signify; protobuf and fixnum: Dart project authors), functional_data MIT | App: binding a camera over Bluetooth (docs/camera-control.md); owner's approval 21 Nov 2026. flutter_blue_plus was not used: its licence charges for-profit use | camera control |
 | [permission_handler](https://github.com/Baseflow/flutter-permission-handler) 13.0.2 (and its platform packages) | MIT | App: asks for the Bluetooth "nearby devices" permission | camera control |
 | arduino-esp32 core libraries BLE and Preferences (part of the core above, not copied) | Apache-2.0 / LGPL-2.1 (core) | Firmware: Bluetooth binding mode and saved settings (NVS) | camera control |
 | [flutter_local_notifications](https://github.com/MaikuB/flutter_local_notifications) | BSD-3-Clause | Planned for push (not used yet) | 8+ |
 | [google-auth](https://github.com/googleapis/google-auth-library-python) | Apache-2.0 | Backend sign-in to Firebase Cloud Messaging with a service account (`PUSH_PROVIDER=fcm`) | push |
+| [PyMySQL](https://github.com/PyMySQL/PyMySQL) | MIT | Driver for Azure Database for MySQL | 10 |
+| [gunicorn](https://github.com/benoitc/gunicorn) | MIT | WSGI server on Azure App Service | 10 |
 | [Figtree](https://github.com/erikdkennedy/figtree) (Regular to ExtraBold) and [Noto Sans](https://github.com/notofonts/latin-greek-cyrillic) (Regular to Bold), the files google_fonts 8.2.1 downloads, fetched once on 28 Nov 2026 from fonts.gstatic.com and checked against the package's sha256 | SIL Open Font License 1.1 (texts in `mobile/google_fonts/*-OFL.txt`, shown in the app's licence page) | Bundled in the app (`mobile/google_fonts/`) so text never waits for a font download (docs/mobile-performance.md) | speed |
 
 ## Patterns adapted (rewritten, with attribution)

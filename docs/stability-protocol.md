@@ -334,3 +334,115 @@ no pictures and cannot be used. Reported side by side with §2 (shipped), §6 an
 **Known limits.** CLIP was never trained for falls; a picture of someone sitting on the floor on purpose matches the
 fall sentences; it is much heavier than the pose model (about 150 million parameters), so the server cost is a
 separate question if it ever wins.
+
+## 9. Seventh candidate: a fall along the camera's axis, "collapse" (fixed 13 Dec 2026, before any candidate score was computed)
+
+**Why.**
+- On the corridor camera, which looks down the corridor, the owner's forward and backward falls of 13 Dec 2026 raised no live alert:
+  - `dc6d68ca`, about 3 s: fell forward away from the camera, then curled on the floor.
+  - `771fff3b`, about 16 s: lay down on the back.
+  - `41626024`, about 3 s: sat down, then lay curled.
+- Measured with the live pose (IMAGE mode, 2 frames a second):
+  - The person was found in nearly every frame while standing, but in only 1 of about 16 frames in the 8 s on the floor (`dc6d68ca`) and 2 of about 14 (`771fff3b`).
+  - In the frames that were found, the body's vertical extent was about a quarter of the standing extent, and the hips were clearly lower in the picture. The body was never wider than tall, so §6 cannot fire.
+- So the new posture must work from the few frames around the drop, and must treat "not found afterwards" as "not seen getting up".
+
+**Candidate rule** (per recording, or per live window; image y grows downwards). It uses the raw per-frame values, with no running median: at the live check's 1 frame a second, a 5-frame median would spread over 5 s and hide the drop. The no-recovery condition below is what guards against a single wrong pose.
+- `ext` = vertical extent of the BODY landmarks (nose, shoulders, hips, knees, ankles) in pixels. `hip` = hip midpoint y in pixels.
+- **Collapse at posed frame i:**
+  - Let `S` be the largest `ext` of the posed frames in the `R` = 3 s before `t_i`, and `hip0` the `hip` of that frame. At least one such frame must exist.
+  - It is a collapse if `ext_i <= C * S` and `hip_i - hip0 >= D * S`.
+- **No recovery:**
+  - No posed frame in the `H` seconds after `t_i` has `ext >= 0.7 * S`. Frames with no pose count as "not seen getting up".
+  - The recording or live window must reach at least `t_i + H`. In the live check, the alert therefore comes `H` s after the collapse at the earliest.
+- **Result:** a fall at `t_i` when both hold. The candidate fires if this rule **or** the shipped §6 rule fires; §6 stays as frozen.
+- **Fixed now:** `R` = 3 s and the recovery level 0.7. These are engineering values, not tuned.
+- **Amended 13 Dec 2026, before any candidate score was computed:**
+  - The first draft also had a running median, and a drop window `W` = 1.5 s with `R` = 2 s.
+  - While the code was being written, those could not be met at 1 frame a second on the three clips quoted above, because the pose is found only every second or two. The rule was simplified to the version given here.
+
+**Grid** (fixed now): `C` 0.35, 0.45 or 0.55; `D` 0.1, 0.2 or 0.3; `H` 2, 3 or 4 s.
+- Chosen as in §6: maximise min(sensitivity, specificity); ties broken by balanced accuracy, then by the larger `H`, then by the smaller `C`.
+
+**Development data** (may be looked at freely):
+- **CAUCAFall:** the 100 clips, as in §6.
+- **Essex:** the 345 rows, as in §6.
+- **GMDCSA24:** the 160 videos. They were the §6/§8 test set; they are opened, so they can no longer be an unseen test, and they are development data here.
+- **Board recordings:** every recording on Azure on 13 Dec 2026: 14 from the owner's bedroom test of 6 Dec 2026 and 14 from the corridor tests of 13 Dec 2026. Each is labelled by watching it, before any candidate score is computed: fall (any direction) or no fall. Labels go in `training/evaluation/results/fall_v7_labels.json` (written 13 Dec 2026: 11 falls, 15 no fall, 2 left out because they start with the person already on the floor). The staged fall `4d220f03` is **not** among them and stays held out.
+- **Scoring:** per recording or row, as in §6. Board recordings are run through the engine's recorded path (VIDEO-mode pose, all frames) and, separately, through the live path (IMAGE-mode pose, 1 frame a second), and both are reported.
+
+**Test** (once, after the choice is frozen in this file):
+- A new staged session on the corridor camera, recorded after the freeze: at least 10 forward or backward falls, and at least 10 non-falls (walking towards and away from the camera, sitting on a chair, bending to pick something up, kneeling).
+- The owner's held-out fall `4d220f03`, on its own.
+- Reported side by side with §6. The pass rule stays 0.90 / 0.90, and on a fail the owner decides, as on 30 Nov and 6 Dec.
+
+**Known limits, stated now:**
+- Lying down on the floor on purpose, and bending low for longer than `H` with the person lost by the pose model, look like this posture and will alert.
+- The test session has one actor, who is young and staging the falls.
+
+**Development result and freeze (13 Dec 2026, `training/evaluation/results/fall_v7_dev.json`).** 657 rows (183 falls). Chosen on all development data and **frozen: C = 0.35, D = 0.3, H = 4 s**.
+
+| Data | Rows (falls) | §9 candidate sens / spec | §6 shipped sens / spec |
+| --- | --- | --- | --- |
+| All | 657 (183) | 0.852 / 0.741 | 0.831 / 0.757 |
+| CAUCAFall | 100 (50) | 0.860 / 0.760 | 0.860 / 0.840 |
+| Essex | 345 (32) | 0.688 / 0.754 | 0.656 / 0.767 |
+| GMDCSA24 | 160 (79) | 0.949 / 0.605 | 0.924 / 0.605 |
+| Board, recorded path | 26 (11) | 0.909 / 0.933 | 0.818 / 0.933 |
+| Board, live path (1 frame a second) | 26 (11) | 0.545 / 0.933 | 0.545 / 0.933 |
+
+What the numbers mean:
+- **Recorded path.** The candidate finds the forward fall `dc6d68ca` at 3.1 s, where §6 fired only at 0.0 s with the person still standing. It also finds `d8ba2b8d` at 2.8 s, which §6 missed, and `4c62d9c2` at 11.8 s, the real fall, where §6 fired at 2.9 s with the person standing by the chair.
+- **Live path.** One frame a second leaves too few posed frames on the floor. The candidate adds only the backward lie-down in `771fff3b` (17.0 s); the forward fall `dc6d68ca` is still missed live.
+- **New false alerts on CAUCAFall:** kneeling (1) and picking up an object (3).
+- Both paths still raise the false alert on `32bcbd55`: a bare wall, nobody in the picture, fired by §6.
+- **Not yet tested:** the test in this section (a new staged session) has not been recorded.
+
+**In the engine (13 Dec 2026).**
+- `gait_engine/stability.py` `detect_fall` now returns the earliest of the §2/§6 postures and the §9 collapse (C 0.35, D 0.3, H 4 s). The reason given is "sudden drop to the floor (fell towards or away from the camera)".
+- `python training/evaluation/fall_v7.py check 0.35 0.3 4.0`: the engine gives the same first firing as the evaluation script on 325 of 326 cached recordings.
+  - The one difference is `32bcbd55_live`: a single posed frame of 8. The engine has always skipped clips with fewer than 3 posed frames, and the script does not. It has nothing to do with §9.
+- Unit tests: `gait_engine/tests/test_stability.py` `CollapseTests` (simulated poses).
+- The live check also runs `detect_fall`. A §9 live alert comes at the earliest 4 s after the drop.
+- Full suites after the change (13 Dec 2026): engine `Ran 195 tests ... OK`; backend 319 passed (exit 0).
+- **Deployed 14 Dec 2026 01:23 MYT (Function) and 01:29 MYT (web app), on the owner's OK. Not yet tested on new recordings.**
+
+**Extra test: EVIORA-HAR (fixed 14 Dec 2026, before the file was downloaded).**
+- **Data:** EVIORA-HAR (Zenodo record 22239523, CC BY-NC 4.0; downloaded with the owner's OK).
+  - Only `EVIORA_Classed.zip` (1.73 GB) is used: the authors' MediaPipe pose CSVs of the untrimmed recordings, sorted by activity. There are no videos in it.
+  - Non-commercial licence: used **for this test only**, never for choosing values or training anything. Kept in `training/data/eviora/` (git-ignored).
+- **Rows:** every untrimmed recording, from each of the three cameras (FV, OV, PTZ) as separate rows.
+  - Falls: A06 forward, A07 sideward and A08 backward, staged by young adults in a laboratory.
+  - Non-falls: A01 walk, A02 stand-sit, A03 sit-stand, A04 sit-lay and A05 lay-sit, by older adults at home.
+- **Pose input:**
+  - The CSVs give x, y and z per landmark with no visibility. Visibility is set to 1, so the §6 "low on the floor" leg check sees every leg as visible.
+  - x and y are taken as image fractions of 1280 x 720 at 60 frames a second, as the README states. If the files show otherwise (for example pixel values), the conversion is fixed before any score is computed and noted here.
+- **Scored once, with the frozen values:** detect_fall as shipped (§6) and with §9 (C 0.35, D 0.3, H 4 s).
+  - Reported: sensitivity per fall direction, specificity per activity, and each camera separately.
+  - Also on a copy thinned to 1 frame a second (as the live check sees it).
+  - Nothing is changed after the result.
+- **Known limits, stated now:**
+  - The falls are young adults falling on purpose in a laboratory.
+  - A04 sit-lay is lying down on purpose and is expected to alert.
+  - The pose model version and settings are the authors', not ours.
+  - The camera views differ from the corridor camera.
+
+**EVIORA-HAR result (run once, 14 Dec 2026, `python training/evaluation/fall_eviora.py test`, `training/evaluation/results/fall_v7_eviora.json`).**
+- Format check before the run (`peek`): x and y are image fractions (0-1); rows with no pose are "NA". No conversion was needed.
+- 6,169 files (1,359 falls, 4,810 daily activities), three cameras as separate rows.
+
+| Path | Camera | §9 sens / spec | §6 shipped sens / spec |
+| --- | --- | --- | --- |
+| Recorded (60 fps) | all | 0.187 / 0.851 | 0.164 / 0.852 |
+| Recorded | CAM 1 | 0.243 / 0.780 | 0.212 / 0.780 |
+| Recorded | CAM 2 | 0.077 / 0.983 | 0.071 / 0.983 |
+| Recorded | PTZ | 0.253 / 0.789 | 0.220 / 0.789 |
+| Live (1 frame a second) | all | 0.115 / 0.922 | 0.099 / 0.922 |
+
+Per activity, recorded path, all cameras (fired / files): fall forward 18 / 470, fall sideward 150 / 433, fall backward 86 / 456; walk 0 / 992, stand-sit 1 / 957, sit-stand 1 / 939, sit-lay 445 / 975, lay-sit 268 / 947.
+
+What it means:
+- The test fails the 0.90 / 0.90 rule by a long way. §9 adds a little over §6 (0.164 to 0.187) and costs almost no specificity.
+- **Most falls have no pose on the floor in the authors' files.** A check on 25 CAM 1 files per activity (after the run, no value changed): forward falls have a pose in 9 % of frames and in none of the last 30 % of the clip, where the person lies. Backward and sideward falls keep a pose in about 37 % of the last 30 %. This is the same failure as the corridor camera (the pose model loses a person on the floor), so it is a limit of the pose step, not something the rule values can fix.
+- The false alerts are almost all lying down or getting up from lying (A04, A05), as stated before the run.
+- Nothing was changed after the result.

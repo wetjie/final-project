@@ -53,3 +53,9 @@ gait_engine/models/*.tflite
 
 # CLIP evaluation environment (docs/stability-protocol.md section 8)
 training/.venv-clip/
+
+# Local tools and generated files
+mobile/coverage/
+firmware/**/.dummy/
+firmware/**/sdkconfig.defaults
+.pytest_cache/

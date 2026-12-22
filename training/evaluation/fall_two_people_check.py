@@ -4,7 +4,7 @@ followed person) did not.
 
     ../.venv/Scripts/python.exe training/evaluation/fall_two_people_check.py cache [workers]   (slow, resumable)
     ../.venv/Scripts/python.exe training/evaluation/fall_two_people_check.py compare
-(from papa_go_v2/). The cache keeps every pose of every frame (the older caches have only the followed person).
+(from the project folder). The cache keeps every pose of every frame (the older caches have only the followed person).
 """
 import json
 import sys

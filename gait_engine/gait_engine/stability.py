@@ -100,13 +100,20 @@ BODY = [0, 11, 12, 23, 24, 25, 26, 27, 28]
 FALL_LOW = 0.2
 LEGS = (25, 26, 27, 28)       # MediaPipe knees and ankles
 LEG_VISIBILITY = 0.5
+# §9 "collapse" (frozen 13 Dec 2026: C 0.35, D 0.3, H 4 s): a fall along the camera's view, where the body is never
+# wider than tall and the pose model loses the person on the floor. Raw per-frame values, no running median.
+COLLAPSE_REF_S = 3.0          # the standing reference: tallest posed frame of the 3 s before
+COLLAPSE_HEIGHT = 0.35        # C: body height drops to this share of the reference or less
+COLLAPSE_DROP = 0.3           # D: and the hips drop by this share of the reference or more
+COLLAPSE_HOLD_S = 4.0         # H: and no posed frame of the next 4 s is back up (no pose = not seen getting up)
+COLLAPSE_RECOVER = 0.7        # "back up": at least this share of the reference
 
 
 @dataclass(frozen=True)
 class FallEvent:
     time_s: float             # start of the first second spent in a fallen posture
-    aspect: float             # body width / height: lowest value in that second
-    head_hip: float           # (hip y - nose y) / standing height: highest value in that second
+    aspect: float | None      # body width / height: lowest value in that second
+    head_hip: float | None    # (hip y - nose y) / standing height: highest value in that second
     reason: str
     low: float | None = None  # §6 value: highest in that second (None if no leg was visible)
 
@@ -154,8 +161,56 @@ def detect_fall_people(seq: PoseSequence, settings) -> FallEvent | None:
     return min(events, key=lambda e: e.time_s) if events else None
 
 
+def _first_collapse(t: np.ndarray, ext: np.ndarray, hip: np.ndarray) -> int | None:
+    """Index of the first §9 collapse (raw per-frame body height `ext` and hip y `hip`, pixels), or None."""
+    posed = ~np.isnan(hip) & (ext > 0)
+    idx = np.flatnonzero(posed)
+    if not len(t):
+        return None
+    end = t[-1]
+    for i in idx:
+        ti = t[i]
+        ref = idx[(t[idx] >= ti - COLLAPSE_REF_S) & (t[idx] < ti)]
+        if not len(ref):
+            continue
+        j = ref[np.argmax(ext[ref])]
+        tall = ext[j]
+        if not (ext[i] <= COLLAPSE_HEIGHT * tall and hip[i] - hip[j] >= COLLAPSE_DROP * tall):
+            continue
+        if end < ti + COLLAPSE_HOLD_S:
+            continue
+        after = idx[(t[idx] > ti) & (t[idx] <= ti + COLLAPSE_HOLD_S)]
+        if len(after) and np.any(ext[after] >= COLLAPSE_RECOVER * tall):
+            continue
+        return int(i)
+    return None
+
+
 def detect_fall(seq: PoseSequence) -> FallEvent | None:
-    """The first fall in the recording, or None. Image y grows downwards."""
+    """The first fall in the recording, or None. Image y grows downwards.
+
+    The earliest of the §2/§6 postures (held for a second) and the §9 collapse."""
+    first = _detect_posture(seq)
+    fps = seq.source.fps
+    if not fps or not seq.frames:
+        return first
+    h = seq.source.height or 1
+    n = len(seq.frames)
+    t = np.array([f.timestamp_ms / 1000 for f in seq.frames])
+    ext, hip = np.full(n, np.nan), np.full(n, np.nan)
+    for i, f in enumerate(seq.frames):
+        if f.landmarks is not None:
+            y = f.landmarks[:, Y] * h
+            ext[i], hip[i] = np.ptp(y[BODY]), y[[23, 24]].mean()
+    c = _first_collapse(t, ext, hip)
+    if c is None or (first is not None and first.time_s <= t[c]):
+        return first
+    return FallEvent(float(t[c]), None, None,
+                     "sudden drop to the floor (fell towards or away from the camera)")
+
+
+def _detect_posture(seq: PoseSequence) -> FallEvent | None:
+    """The first §2/§6 fallen posture held for a second, or None."""
     fps = seq.source.fps
     if not fps or not seq.frames:
         return None

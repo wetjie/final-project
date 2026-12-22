@@ -3,9 +3,9 @@ requires = ["setuptools>=69", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "papa-go-gait-engine"
+name = "gaitsafe-gait-engine"
 version = "0.1.0"
-description = "Gait analysis engine for Papa Go v2 (research prototype, not a medical device)"
+description = "Gait analysis engine for GaitSafe AI (research prototype, not a medical device)"
 requires-python = ">=3.10"
 dependencies = []  # see requirements.txt; installed separately so the schema stays importable alone
 

@@ -1,4 +1,4 @@
-"""Gait-analysis engine for Papa Go v2.
+"""Gait-analysis engine for GaitSafe AI.
 
 Milestone 1: data contract (`schemas`).
 Milestone 2: recording input, MediaPipe pose estimation and quality checks

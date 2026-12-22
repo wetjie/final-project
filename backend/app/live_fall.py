@@ -1,6 +1,6 @@
 """Live fall check, server side of plan B (docs/live-fall-protocol.md).
 
-While it records, the camera sends a small JPEG about twice a second. Each frame's pose goes into a per-camera window
+While it records, the camera sends a small JPEG every LIVE_FRAME_MS (firmware config.h). Each frame's pose goes into a per-camera window
 of the last LIVE_WINDOW_S seconds, held in memory only (LF-05), and the shipped fall detector
 (gait_engine.stability.detect_fall, unchanged) runs on that window after every frame. A fall raises `possible_fall`
 at once, at most once per LIVE_ALERT_GAP_S per camera (LF-02, LF-03). The recorded walk's later alert joins it (LF-04,
@@ -9,6 +9,7 @@ in alerts._check_fall).
 from __future__ import annotations
 
 import threading
+import time
 from collections import deque
 
 import numpy as np
@@ -17,43 +18,86 @@ from flask import current_app
 _lock = threading.Lock()
 _windows: dict[str, deque] = {}          # camera id -> deque of (seconds, [landmarks (33, 4) per person], width, height)
 _last_alert: dict[str, float] = {}       # camera id -> frame time of its last live alert
-# One fall, one alert; a new fall, a new alert (owner, 6 Dec 2026 23:30, "每次跌倒各一条"): after an alert, the person
-# seen upright for STOOD_UP_S means they got up, so the next fall is a new one.
+# One fall, one alert; a new fall, a new alert (owner, 6 Dec 2026 23:30, "每次跌倒各一条"): the person seen upright
+# for STOOD_UP_S (after an alert, or before any fall in this window) means the next fall is a new one.
 STOOD_UP_S = 2.0
+TRACK_GAP_S = 3.0      # [engineering] LF-14: a longer silence is a new recording, so the person is looked for afresh
+TRACK_IDLE_S = 60.0    # [engineering] a camera quiet this long gives its tracker's memory back
 _upright_since: dict[str, float] = {}    # camera id -> start of the current run of upright frames
-_stood_up: dict[str, bool] = {}          # camera id -> got up since its last live alert
+_stood_up: dict[str, bool] = {}          # camera id -> seen upright for STOOD_UP_S since its last live alert
 
 
 class LivePose:
-    """MediaPipe PoseLandmarker in IMAGE mode, opened on first use; one call at a time (one worker, threads).
-    One person per frame: the check for two people is built but not used (owner, 6 Dec 2026: "不用两个先")."""
+    """MediaPipe PoseLandmarker, opened on first use; one call at a time (one worker, threads). One person per frame:
+    the check for two people is built but not used (owner, 6 Dec 2026: "不用两个先").
+
+    track() follows the person from frame to frame (VIDEO mode, one landmarker per camera), as the recorded path does
+    (LF-14). Calling the object looks at one picture alone (IMAGE mode), as the live check did before 20 Dec 2026."""
 
     def __init__(self):
         self._landmarker = None
+        self._trackers: dict[str, dict] = {}      # camera id -> {marker, ms: last frame time, used: monotonic s}
+        self._model = None
         self._lock = threading.Lock()
+
+    def _new(self, video: bool):
+        from .analysis import load_engine
+        load_engine()
+        from mediapipe.tasks.python import BaseOptions
+        from mediapipe.tasks.python.vision import PoseLandmarker, PoseLandmarkerOptions, RunningMode
+        if self._model is None:
+            from gait_engine.config import EngineConfig
+            with open(EngineConfig.from_env().pose.model_path, "rb") as f:
+                self._model = f.read()
+        return PoseLandmarker.create_from_options(PoseLandmarkerOptions(
+            base_options=BaseOptions(model_asset_buffer=self._model),
+            running_mode=RunningMode.VIDEO if video else RunningMode.IMAGE, num_poses=1))
 
     def __call__(self, jpeg: bytes):
         """([landmarks (33, 4) per person found], width, height) of one JPEG; None when it does not decode."""
-        import cv2
-        image = cv2.imdecode(np.frombuffer(jpeg, np.uint8), cv2.IMREAD_COLOR)
+        image = _decode(jpeg)
         if image is None:
             return None
-        from .analysis import load_engine
-        load_engine()
-        import mediapipe as mp
-        from mediapipe.tasks.python import BaseOptions
-        from mediapipe.tasks.python.vision import PoseLandmarker, PoseLandmarkerOptions, RunningMode
-        from gait_engine.config import EngineConfig
         with self._lock:
             if self._landmarker is None:
-                path = EngineConfig.from_env().pose.model_path
-                self._landmarker = PoseLandmarker.create_from_options(PoseLandmarkerOptions(
-                    base_options=BaseOptions(model_asset_buffer=open(path, "rb").read()),
-                    running_mode=RunningMode.IMAGE, num_poses=1))
-            rgb = cv2.cvtColor(image, cv2.COLOR_BGR2RGB)
-            result = self._landmarker.detect(mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb))
-        h, w = image.shape[:2]
-        return [np.array([[p.x, p.y, p.z, p.visibility] for p in lm]) for lm in result.pose_landmarks], w, h
+                self._landmarker = self._new(video=False)
+            result = self._landmarker.detect(_mp_image(image))
+        return _people(result, image)
+
+    def track(self, camera_id: str, t_ms: int, jpeg: bytes):
+        """As __call__, with the person followed from this camera's frame before. Tracking starts again when the
+        camera's clock went back or it was quiet for more than TRACK_GAP_S (a new recording)."""
+        image = _decode(jpeg)
+        if image is None:
+            return None
+        with self._lock:
+            now = time.monotonic()
+            for cid, t in list(self._trackers.items()):
+                restarted = cid == camera_id and not t["ms"] < t_ms <= t["ms"] + TRACK_GAP_S * 1000
+                if restarted or now - t["used"] > TRACK_IDLE_S:
+                    self._trackers.pop(cid)["marker"].close()
+            t = self._trackers.get(camera_id)
+            if t is None:
+                t = self._trackers[camera_id] = {"marker": self._new(video=True)}
+            t.update(ms=t_ms, used=now)
+            result = t["marker"].detect_for_video(_mp_image(image), t_ms)
+        return _people(result, image)
+
+
+def _decode(jpeg: bytes):
+    import cv2
+    image = cv2.imdecode(np.frombuffer(jpeg, np.uint8), cv2.IMREAD_COLOR)
+    return None if image is None else cv2.cvtColor(image, cv2.COLOR_BGR2RGB)
+
+
+def _mp_image(rgb):
+    import mediapipe as mp
+    return mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb)
+
+
+def _people(result, rgb):
+    h, w = rgb.shape[:2]
+    return [np.array([[p.x, p.y, p.z, p.visibility] for p in lm]) for lm in result.pose_landmarks], w, h
 
 
 def _estimator():
@@ -63,9 +107,12 @@ def _estimator():
     return est
 
 
-def add_frame(device, jpeg: bytes, t_s: float):
-    """Pose of one live frame into the camera's window, then the fall check. Returns the new alert or None."""
-    out = _estimator()(jpeg)
+def add_frame(device, jpeg: bytes, t_s: float, seen_at=None):
+    """Pose of one live frame into the camera's window, then the fall check. Returns the new alert or None.
+    seen_at: when the web app received this frame (UTC); defaults to now."""
+    est = _estimator()
+    track = getattr(est, "track", None) if current_app.config["LIVE_TRACK"] else None
+    out = track(device.id, int(round(t_s * 1000)), jpeg) if track else est(jpeg)
     if out is None:
         return None
     landmarks, w, h = out
@@ -84,10 +131,13 @@ def add_frame(device, jpeg: bytes, t_s: float):
             _upright_since.pop(device.id, None)
         else:
             since = _upright_since.setdefault(device.id, t_s)
-            if device.id in _last_alert and t_s - since >= STOOD_UP_S:
-                del _last_alert[device.id]            # got up after the alert: the next fall is a new one
+            # Upright for STOOD_UP_S: the next fall is a new one. This is seen in the frames themselves, not only
+            # after an alert held in memory: each recording may run on a new Function instance (board test,
+            # 13 Dec 2026), so the person walking in upright and then falling is a new fall, a new alert.
+            if t_s - since >= STOOD_UP_S and not _stood_up.get(device.id):
+                _last_alert.pop(device.id, None)      # got up after the alert
                 _stood_up[device.id] = True
-                while win and win[0][0] < since:      # and the old fall leaves the window
+                while win and win[0][0] < since:      # and an old fall leaves the window
                     win.popleft()
         while win and win[0][0] < t_s - window_s:
             win.popleft()
@@ -103,8 +153,12 @@ def add_frame(device, jpeg: bytes, t_s: float):
     with _lock:
         _last_alert[device.id] = t_s
         new_fall = _stood_up.pop(device.id, False)
+    from datetime import timedelta
     from .alerts import live_fall_alert
-    return live_fall_alert(device, event, jpeg, new_fall=new_fall)
+    from .models import utcnow
+    fall_t = frames[0][0] + event.time_s             # the fall's first frame, on the camera's clock
+    frame_at = (seen_at or utcnow()) - timedelta(seconds=max(0.0, t_s - fall_t))
+    return live_fall_alert(device, event, jpeg, new_fall=new_fall, frame_at=frame_at)
 
 
 def _upright(lm, aspect: float) -> bool:
@@ -128,14 +182,14 @@ _worker = None
 skipped = 0
 
 
-def submit(device, jpeg: bytes, t_s: float):
+def submit(device, jpeg: bytes, t_s: float, seen_at=None):
     """Hand one frame to the background check and return at once."""
     global _worker, skipped
     app = current_app._get_current_object()
     with _cond:
         if device.id in _pending:
             skipped += 1
-        _pending[device.id] = (app, jpeg, t_s)
+        _pending[device.id] = (app, jpeg, t_s, seen_at)
         if _worker is None or not _worker.is_alive():
             _worker = threading.Thread(target=_run, name="live-fall", daemon=True)
             _worker.start()
@@ -150,14 +204,14 @@ def _run():
         with _cond:
             while not _pending:
                 _cond.wait()
-            device_id, (app, jpeg, t_s) = next(iter(_pending.items()))
+            device_id, (app, jpeg, t_s, seen_at) = next(iter(_pending.items()))
             del _pending[device_id]
             _busy += 1
         try:
             with app.app_context():
                 device = db.session.get(Device, device_id)
                 if device is not None:
-                    add_frame(device, jpeg, t_s)
+                    add_frame(device, jpeg, t_s, seen_at)
                 db.session.remove()
         except Exception:                               # one bad frame must not stop the live check
             app.logger.exception("live fall check failed")
@@ -180,16 +234,23 @@ SEP = bytes([10])             # newline between the JSON header and the JPEG
 RESTART_GAP_S = 30            # a frame this much older than the newest one means the camera restarted its clock
 
 
-def pack(device_id: str, t_s: float, jpeg: bytes) -> bytes:
+def pack(device_id: str, t_s: float, jpeg: bytes, seen_at=None) -> bytes:
+    """seen_at: when the web app received the frame (UTC), kept as epoch seconds."""
     import json
-    return json.dumps({"d": device_id, "t": t_s}).encode() + SEP + jpeg
+    from datetime import timezone
+    head = {"d": device_id, "t": t_s}
+    if seen_at is not None:
+        head["w"] = seen_at.replace(tzinfo=timezone.utc).timestamp()
+    return json.dumps(head).encode() + SEP + jpeg
 
 
 def unpack(body: bytes):
     import json
+    from datetime import datetime, timezone
     head, jpeg = body.split(SEP, 1)
     h = json.loads(head)
-    return h["d"], float(h["t"]), jpeg
+    seen_at = datetime.fromtimestamp(h["w"], timezone.utc).replace(tzinfo=None) if "w" in h else None
+    return h["d"], float(h["t"]), jpeg, seen_at
 
 
 def wire(body: bytes) -> str:
@@ -209,10 +270,10 @@ def _live_queue(app):
     return client
 
 
-def enqueue(device, jpeg: bytes, t_s: float) -> bool:
+def enqueue(device, jpeg: bytes, t_s: float, seen_at=None) -> bool:
     """Put one frame on the live queue for the Function. False when it was not sent (too big, queue error)."""
     app = current_app._get_current_object()
-    body = pack(device.id, t_s, jpeg)
+    body = pack(device.id, t_s, jpeg, seen_at)
     if len(body) > QUEUE_MAX_RAW:
         return False
     try:
@@ -229,7 +290,7 @@ def handle_message(app, body: bytes):
     import base64
     from .extensions import db
     from .models import Device
-    device_id, t_s, jpeg = unpack(base64.b64decode(body))
+    device_id, t_s, jpeg, seen_at = unpack(base64.b64decode(body))
     with app.app_context():
         try:
             device = db.session.get(Device, device_id)
@@ -239,7 +300,7 @@ def handle_message(app, body: bytes):
             if last is not None and last - RESTART_GAP_S < t_s <= last:
                 return None                                # older than a frame already checked: out of order
             _seen[device_id] = t_s
-            return add_frame(device, jpeg, t_s)
+            return add_frame(device, jpeg, t_s, seen_at)
         finally:
             db.session.remove()
 

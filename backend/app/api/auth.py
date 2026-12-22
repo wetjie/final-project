@@ -1,12 +1,19 @@
-"""Accounts: register, login, refresh, logout, profile and settings."""
+"""Accounts: register, login, refresh, logout, forgot password, profile and settings."""
 from __future__ import annotations
+
+import hashlib
+import hmac
+import re
+import secrets
+from datetime import timedelta
 
 from flask import current_app, g
 from sqlalchemy.exc import IntegrityError
-from werkzeug.exceptions import Conflict, Unauthorized
+from werkzeug.exceptions import BadRequest, Conflict, Unauthorized
 
 from ..extensions import db
-from ..models import Account, FamilyMember, PushToken, RefreshToken, Setting, utcnow
+from ..mailer import EmailUnavailable, send_email
+from ..models import Account, FamilyMember, PasswordReset, PushToken, RefreshToken, Setting, utcnow
 from ..responses import ok
 from ..security import find_refresh_token, hash_password, issue_tokens, require_auth, verify_password
 from ..alert_texts import LANGUAGES
@@ -75,6 +82,86 @@ def logout():
         row.revoked_at = utcnow()
         db.session.commit()
     return ok({"logged_out": True})
+
+
+RESET_CODE_MINUTES = 15
+RESET_MAX_TRIES = 5
+RESET_RESEND_WAIT_S = 60
+CODE_RE = re.compile(r"^\d{6}$")
+RESET_TEXTS = {
+    "en": ("GaitSafe AI password reset code",
+           "Your GaitSafe AI password reset code is {code}. It works for {minutes} minutes.\n\n"
+           "If you did not ask to reset your password, you can ignore this email; your password stays the same."),
+    "zh": ("GaitSafe AI 重设密码验证码",
+           "你的 GaitSafe AI 重设密码验证码是 {code}，{minutes} 分钟内有效。\n\n"
+           "如果你没有要求重设密码，请忽略这封邮件，你的密码不会改变。"),
+}
+
+
+def _code_hash(account_id: str, code: str) -> str:
+    key = current_app.config["SECRET_KEY"].encode()
+    return hmac.new(key, f"{account_id}:{code}".encode(), hashlib.sha256).hexdigest()
+
+
+@api_v1.post("/auth/password-reset/request")
+def request_password_reset():
+    """Email a 6-digit code to the account (docs/app-issues.md U86). The reply is the same whether or not the email
+    has an account, so accounts cannot be probed; asking again within a minute sends nothing new."""
+    v = Fields(json_body()).string("email", required=True, max_len=254, pattern=EMAIL_RE, lower=True).done()
+    if current_app.config.get("EMAIL_PROVIDER", "none") == "none":
+        raise EmailUnavailable("EMAIL_PROVIDER=none")             # before the lookup: the same for every email
+    account = Account.query.filter_by(email=v["email"]).first()
+    if account is None or account.status != "active":
+        return ok({"sent": True})
+    now = utcnow()
+    last = (PasswordReset.query.filter_by(account_id=account.id)
+            .order_by(PasswordReset.created_at.desc()).first())
+    if last is not None and (now - last.created_at).total_seconds() < RESET_RESEND_WAIT_S:
+        return ok({"sent": True})
+    for row in PasswordReset.query.filter_by(account_id=account.id, used_at=None):
+        row.used_at = now                                          # a newer code ends the older ones
+    code = f"{secrets.randbelow(10 ** 6):06d}"
+    db.session.add(PasswordReset(account_id=account.id, code_hash=_code_hash(account.id, code), created_at=now,
+                                 expires_at=now + timedelta(minutes=RESET_CODE_MINUTES)))
+    setting = account.family_member.setting if account.family_member else None
+    subject, text = RESET_TEXTS.get(setting.language if setting else "en", RESET_TEXTS["en"])
+    try:
+        send_email(account.email, subject, text.format(code=code, minutes=RESET_CODE_MINUTES))
+    except EmailUnavailable:
+        db.session.rollback()                                      # no working code is left behind
+        raise
+    db.session.commit()
+    return ok({"sent": True})
+
+
+@api_v1.post("/auth/password-reset/confirm")
+def confirm_password_reset():
+    """Set a new password with the emailed code. Every phone of the account must sign in again. A wrong, used or
+    expired code, too many tries and an unknown email all get the same answer."""
+    v = (Fields(json_body())
+         .string("email", required=True, max_len=254, lower=True)
+         .string("code", required=True, max_len=6, pattern=CODE_RE)
+         .string("new_password", required=True, min_len=PASSWORD_MIN, max_len=128)
+         .done())
+    wrong = BadRequest("The code is wrong or has expired. Ask for a new code.")
+    account = Account.query.filter_by(email=v["email"]).first()
+    if account is None or account.status != "active":
+        raise wrong
+    now = utcnow()
+    row = (PasswordReset.query.filter_by(account_id=account.id, used_at=None)
+           .order_by(PasswordReset.created_at.desc()).first())
+    if row is None or row.expires_at <= now or row.attempts >= RESET_MAX_TRIES:
+        raise wrong
+    if not hmac.compare_digest(row.code_hash, _code_hash(account.id, v["code"])):
+        row.attempts += 1
+        db.session.commit()
+        raise wrong
+    row.used_at = now
+    account.password_hash = hash_password(v["new_password"])
+    for token in RefreshToken.query.filter_by(account_id=account.id, revoked_at=None):
+        token.revoked_at = now
+    db.session.commit()
+    return ok({"reset": True})
 
 
 @api_v1.post("/me/password")

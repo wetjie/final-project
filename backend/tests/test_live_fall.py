@@ -261,8 +261,17 @@ def test_the_camera_gets_its_answer_without_waiting_for_the_check(app, client, c
     assert slow.calls == 1
 
 
-def test_a_busy_check_keeps_only_the_newest_frame_and_still_alerts(app, client, camera, live):
-    from app import live_fall
+def test_a_busy_check_keeps_only_the_newest_frame_and_still_alerts(app, client, camera, live, monkeypatch):
+    import threading
+    from app import alerts, live_fall
+    # sqlite:// is one connection for both threads: a request's commit in the middle of the alert's savepoint ends it
+    # ("no such savepoint"). In MySQL each thread has its own connection. So here they take turns with the database.
+    turn, alert = threading.Lock(), alerts.live_fall_alert
+
+    def alert_alone(*a, **k):
+        with turn:
+            return alert(*a, **k)
+    monkeypatch.setattr(alerts, "live_fall_alert", alert_alone)
     load_engine()                                      # loaded before: only the very first frame pays for it
     import gait_engine.stability  # noqa: F401
     import gait_engine.config  # noqa: F401
@@ -272,7 +281,8 @@ def test_a_busy_check_keeps_only_the_newest_frame_and_still_alerts(app, client, 
     import time
     for i in range(40):                                # camera clock: 4 frames a second, 3 s standing, 7 s lying
         slow.lying = i >= 12
-        send(client, camera, i * 250)
+        with turn:
+            send(client, camera, i * 250)
         time.sleep(0.1)                                # they arrive faster than the 0.3 s check runs
     assert live_fall.drain(10)
     assert slow.calls < 40                             # frames that waited behind a newer one were skipped
@@ -304,8 +314,8 @@ def test_the_web_app_only_queues_the_frame(app, client, camera, live, queued):
     assert live.calls == 0                                    # no pose model in the web app
     (body,) = queued.sent
     from app import live_fall
-    device_id, t_s, jpeg = live_fall.unpack(base64.b64decode(body))
-    assert device_id == camera["id"] and t_s == 1.5 and jpeg == JPEG
+    device_id, t_s, jpeg, seen_at = live_fall.unpack(base64.b64decode(body))
+    assert device_id == camera["id"] and t_s == 1.5 and jpeg == JPEG and seen_at is not None   # arrival time, UTC
 
 
 def test_the_queue_message_is_text_the_functions_host_can_read(app, client, camera, live, queued):
@@ -362,11 +372,15 @@ def test_the_function_drops_a_frame_of_an_unknown_camera(app, live):
 # ---- One fall, one alert (owner, 6 Dec 2026: the staged fall gave a live alert at 02:35 and a second possible_fall
 # at 02:37 from the next recording while the owner still lay on the floor; "我觉得应该合并").
 
-def recording_with_fall(elderly, camera, captured_at, fall=True, fall_at=5.0):
+def recording_with_fall(elderly, camera, captured_at, fall=True, fall_at=5.0, burst=False):
+    """burst: with the camera's frame folder, as on the board (its duration, 10 s, comes from the analysis)."""
     load_engine()
     from gait_engine.schemas import PossibleFall
+    from app.models import GaitVideo
     s = MonitoringSession(elderly_id=elderly["id"], device_id=camera["id"], origin="device", status="done",
                           captured_at=captured_at, finished_at=captured_at + timedelta(seconds=30))
+    if burst:
+        s.video = GaitVideo(stored_path=None, original_filename="Corridor burst", video_format="jpeg_burst")
     db.session.add(s)
     db.session.flush()
     store_result(s, fake_result(passed=False, origin="device",
@@ -385,6 +399,24 @@ def test_the_next_recording_of_the_same_fall_joins_the_live_alert(app, client, u
     (only,) = falls()
     assert only.id == n.id and only.session_id == first.id
     assert second.id in only.details.get("later_recordings", [])
+
+
+# Board test, 13 Dec 2026 18:32-18:34: recordings came one after another, and each live alert was joined to the first
+# recording analysed within its time window: the 18:32 fall got an earlier 8 s recording with no fall in it, and the
+# 18:34 fall got the 18:32 fall's video. A live alert now keeps when its fall was seen (frame_at), and only the
+# recording that was filming then takes it. A device recording's captured_at is when its upload began, right after
+# filming (the board records first), so it was filmed from captured_at - duration to captured_at.
+def test_a_live_alert_goes_to_the_recording_that_was_filming_its_fall(app, client, user, elderly, camera, live):
+    app.config["FALL_ALERT"] = True
+    n = raise_live_alert(client, camera, live)
+    assert n.details.get("frame_at")
+    before = recording_with_fall(elderly, camera, utcnow() - timedelta(seconds=30), fall=False, burst=True)  # ended 30 s ago
+    during = recording_with_fall(elderly, camera, utcnow() + timedelta(seconds=3), burst=True)   # filmed 7 s ago to now + 3 s
+    (only,) = falls()
+    assert only.id == n.id and only.session_id == during.id
+    ready = Notification.query.filter_by(alert_type="fall_video_ready").all()
+    assert [r.session_id for r in ready] == [during.id]
+    assert before.id != during.id
 
 
 def test_two_recordings_of_one_fall_give_one_alert(app, user, elderly, camera):
@@ -442,6 +474,22 @@ def test_a_live_alert_right_after_a_recorded_one_is_not_sent_again(app, client, 
     for i in range(12):
         send(client, camera, i * 500)
     assert len(falls()) == 1
+
+
+# Board test, 13 Dec 2026 17:21-17:28: every recording ran on a new Function instance, so the memory of the person
+# getting up was empty, and four new falls within FALL_MERGE_S of the last alert were dropped as the same fall (no live
+# alert, no picture). Seen upright in this window before the fall is enough: a new fall, a new live alert.
+def test_walking_in_then_falling_soon_after_an_earlier_fall_is_a_new_live_alert(app, client, user, elderly, camera,
+                                                                                live):
+    app.config["FALL_ALERT"] = True
+    recording_with_fall(elderly, camera, utcnow() - timedelta(minutes=3))   # the earlier fall, already alerted
+    live.lying = False
+    for i in range(12):                               # a new instance, nothing in memory: 6 s walking in upright
+        send(client, camera, i * 500)
+    live.lying = True
+    for i in range(12, 24):                           # then the fall
+        send(client, camera, i * 500)
+    assert len(falls()) == 2
 
 
 # Board test, 7 Dec 2026 00:06 (owner fell, got up during the upload, fell again): the first recording took both live
@@ -510,3 +558,103 @@ def test_the_answer_says_fall_in_the_web_check_too(client, camera, live):
 def test_switched_off_has_no_fall_key(app, client, camera):
     app.config["LIVE_FALL"] = False
     assert "fall" not in send(client, camera, 0).get_json()["data"]
+
+
+def test_a_live_alert_made_before_u73_follows_the_language_switch(client, user, camera, live):
+    """docs/app-issues.md U73 (owner, 14 Dec 2026: "部署前的也要"): an old live alert, without its stored text key,
+    is rebuilt from its camera and the time it was made."""
+    from app.alert_texts import TEXT_KEY
+    from app.alerts import _local_time
+    settings = "/api/v1/me/settings"
+    client.put(settings, json={"language": "zh"}, headers=user["h"])
+    n = raise_live_alert(client, camera, live)
+    assert "Corridor" in n.message and "看到" in n.message
+    n.details = {k: v for k, v in n.details.items() if k != TEXT_KEY}
+    db.session.commit()
+    client.put(settings, json={"language": "en"}, headers=user["h"])
+    msg = client.get("/api/v1/notifications", headers=user["h"]).get_json()["data"][0]["message"]
+    assert "Corridor" in msg and _local_time(n.created_at).strftime("%d %b %H:%M") in msg
+    assert not any("一" <= ch <= "鿿" for ch in msg)
+
+
+# ---- LF-14: the person is tracked from frame to frame (owner, 20 Dec 2026)
+
+class FakeMarker:
+    """Stands in for one MediaPipe landmarker."""
+    def __init__(self, video):
+        self.video, self.seen, self.closed = video, [], False
+
+    def detect(self, image):
+        self.seen.append(None)
+        return type("R", (), {"pose_landmarks": []})()
+
+    def detect_for_video(self, image, ms):
+        self.seen.append(ms)
+        return type("R", (), {"pose_landmarks": []})()
+
+    def close(self):
+        self.closed = True
+
+
+@pytest.fixture()
+def markers(monkeypatch):
+    from app.live_fall import LivePose
+    made = []
+
+    def new(self, video):
+        made.append(FakeMarker(video))
+        return made[-1]
+    monkeypatch.setattr(LivePose, "_new", new)
+    return made
+
+
+def real_jpeg() -> bytes:
+    import cv2
+    return cv2.imencode(".jpg", np.zeros((24, 32, 3), np.uint8))[1].tobytes()
+
+
+def test_one_tracker_per_camera(markers):
+    from app.live_fall import LivePose
+    est, jpg = LivePose(), real_jpeg()
+    for ms in (1000, 1333, 1666):
+        assert est.track("a", ms, jpg) == ([], 32, 24)
+    est.track("b", 500, jpg)
+    est.track("a", 2000, jpg)
+    assert [m.seen for m in markers] == [[1000, 1333, 1666, 2000], [500]] and all(m.video for m in markers)
+    assert est.track("a", 2333, b"not a jpeg") is None
+
+
+def test_tracking_starts_again_after_a_gap_or_a_camera_restart(markers):
+    from app.live_fall import TRACK_GAP_S, LivePose
+    est, jpg = LivePose(), real_jpeg()
+    est.track("a", 10_000, jpg)
+    est.track("a", 10_000 + int(TRACK_GAP_S * 1000), jpg)          # a few lost frames: still the same person
+    est.track("a", 60_000, jpg)                                    # the next recording
+    est.track("a", 2_000, jpg)                                     # the camera restarted its clock
+    assert [len(m.seen) for m in markers] == [2, 1, 1]
+    assert [m.closed for m in markers] == [True, True, False]
+
+
+def test_a_quiet_cameras_tracker_is_closed(markers, monkeypatch):
+    from app import live_fall
+    est, jpg, now = live_fall.LivePose(), real_jpeg(), [0.0]
+    monkeypatch.setattr(live_fall.time, "monotonic", lambda: now[0])
+    est.track("a", 1000, jpg)
+    now[0] = live_fall.TRACK_IDLE_S + 1
+    est.track("b", 1000, jpg)
+    assert [m.closed for m in markers] == [True, False]
+    est.track("a", 1333, jpg)                                      # back again: a new tracker
+    assert len(markers) == 3
+
+
+def test_the_live_check_tracks_unless_switched_off(app, client, camera, live, markers):
+    from app.live_fall import LivePose
+    app.extensions["live_pose"] = LivePose()
+    jpg = real_jpeg()
+    head = {**camera["h"], "Content-Type": "image/jpeg"}
+    for ms in (1000, 1333):
+        client.post(LIVE, data=jpg, headers={**head, "X-Frame-Time-Ms": str(ms)})
+    app.config["LIVE_TRACK"] = False
+    client.post(LIVE, data=jpg, headers={**head, "X-Frame-Time-Ms": "1666"})
+    app.config["LIVE_TRACK"] = True
+    assert [(m.video, m.seen) for m in markers] == [(True, [1000, 1333]), (False, [None])]

@@ -12,6 +12,8 @@ Deviations from the ERD, and why (see docs/api.md):
 - Setting.alertThreshold is omitted: no validated threshold exists; the M8 alert rules are
   fixed design choices (docs/m8-protocol.md), not a per-user sensitivity.
 - `devices` is added (not in the ERD) for the ESP32 camera (M7).
+- `password_resets` is added (19 Dec 2026, docs/app-issues.md U86) for forgot-password codes sent by email; the FYP2
+  report's ERD shows it as PasswordReset.
 
 IDs are UUID4 strings; times are stored as naive UTC and serialised with "Z".
 """
@@ -76,6 +78,19 @@ class RefreshToken(db.Model):
     created_at = db.Column(db.DateTime, nullable=False, default=utcnow)
 
 
+class PasswordReset(db.Model):
+    """A forgot-password code emailed to the account (docs/app-issues.md U86). Only a keyed hash of the code is kept;
+    it works once (used_at), until expires_at, for at most a few tries (attempts). A newer code ends the older ones."""
+    __tablename__ = "password_resets"
+    id = db.Column(db.String(36), primary_key=True, default=new_id)
+    account_id = db.Column(db.String(36), db.ForeignKey("accounts.id", ondelete="CASCADE"), nullable=False, index=True)
+    code_hash = db.Column(db.String(64), nullable=False)       # HMAC-SHA256(SECRET_KEY, account id + code)
+    expires_at = db.Column(db.DateTime, nullable=False)
+    attempts = db.Column(db.Integer, nullable=False, default=0)
+    used_at = db.Column(db.DateTime)
+    created_at = db.Column(db.DateTime, nullable=False, default=utcnow)
+
+
 class FamilyMember(db.Model):
     __tablename__ = "family_members"
     id = db.Column(db.String(36), primary_key=True, default=new_id)
@@ -101,7 +116,8 @@ class Setting(db.Model):
     notification_enabled = db.Column(db.Boolean, nullable=False, default=True)
     # en | zh: the app's language and the language of this member's alerts and pushes (docs/language-protocol.md)
     language = db.Column(db.String(8), nullable=False, default="en", server_default="en")
-    # push each kind of alert to this member's phone (docs/app-issues.md U48); off = inbox only
+    # push each kind of alert to this member's phone (docs/app-issues.md U48); off = inbox only, and the camera
+    # notices leave the inbox too (U97)
     alert_sway = db.Column(db.Boolean, nullable=False, default=True, server_default=sa.true())
     alert_walking = db.Column(db.Boolean, nullable=False, default=True, server_default=sa.true())
     alert_camera = db.Column(db.Boolean, nullable=False, default=True, server_default=sa.true())
@@ -274,6 +290,11 @@ class MonitoringSession(db.Model):
             "cycles_detected": None if a is None else a.cycles_detected,
             "sway_peak": None if a is None else a.sway_peak,
             "assessment_outcome": None if a is None or a.assessment is None else a.assessment.outcome,
+            # yellow walk (docs/yellow-walk-plan.md): the level and the names of the metrics that are off
+            "attention": None if a is None or a.attention is None else {
+                "level": a.attention.get("level"), "basis": a.attention.get("basis"),
+                "metrics": [m["metric"] for m in a.attention.get("metrics", [])],
+                "baseline_days": a.attention.get("baseline_days"), "needed_days": a.attention.get("needed_days")},
             # why a walk has no result (docs/app-issues.md U22): the failure's code, or the first quality issue
             "error_code": self.error_code,
             "quality_issue": (None if a is None or a.quality_passed or not a.quality_issues
@@ -335,6 +356,9 @@ class GaitAnalysis(db.Model):
     # (s into the recording) and the posture of a possible fall; None = no fall seen, never "did not fall"
     fall_at_s = db.Column(db.Float)
     fall_reason = db.Column(db.String(120))
+    # yellow walks (docs/yellow-walk-plan.md): {level: yellow | none | not_judged, basis, metrics, ...}; NULL = not
+    # checked (walks before 7 Dec 2026, or YELLOW_WALKS off)
+    attention = db.Column(db.JSON)
     session = db.relationship("MonitoringSession", back_populates="analysis")
     metrics = db.relationship("GaitMetric", back_populates="analysis", cascade="all, delete-orphan",
                               order_by="GaitMetric.name")
@@ -363,6 +387,7 @@ class GaitAnalysis(db.Model):
             "engine_versions": self.engine_versions,
             "analysed_at": iso(self.analysed_at),
             "assessment": None if self.assessment is None else self.assessment.to_dict(),
+            "attention": self.attention,
         }
 
 
@@ -444,9 +469,11 @@ class DayAssessment(db.Model):
     model_score = db.Column(db.Float)                        # RF only; a model score, not a probability
     disclaimer = db.Column(db.String(300), nullable=False)
     assessed_at = db.Column(db.DateTime, nullable=False, default=utcnow)
+    attention = db.Column(db.JSON)        # the day's yellow level (app.attention.day_attention); NULL = not yet
 
     def to_dict(self):
         return {"date": self.day.isoformat(), "view": self.view, "simulated": self.simulated, "final": True,
+                "attention": self.attention,
                 "walks": self.walks, "strides": self.strides, "method": self.method, "outcome": self.outcome,
                 "reasons": self.reasons, "model_version": self.model_version, "model_score": self.model_score,
                 "disclaimer": self.disclaimer, "assessed_at": iso(self.assessed_at)}
@@ -474,8 +501,16 @@ class Notification(db.Model):
     created_at = db.Column(db.DateTime, nullable=False, default=utcnow, index=True)
     __table_args__ = (db.UniqueConstraint("family_member_id", "dedup_key"),)
 
-    def to_dict(self):
+    def to_dict(self, lang: str | None = None):
+        """`lang`: show the message in that language when the notification kept its text key (U73)."""
+        from .alert_texts import TEXT_KEY, message_in
+        details = {k: v for k, v in (self.details or {}).items() if k != TEXT_KEY}
+        if lang is None:
+            message = self.message
+        else:
+            from .alerts import text_spec
+            message = message_in(self.message, text_spec(self), self.is_simulated, lang)
         return {"id": self.id, "elderly_id": self.elderly_id, "session_id": self.session_id,
-                "alert_type": self.alert_type, "message": self.message, "details": self.details,
+                "alert_type": self.alert_type, "message": message, "details": details,
                 "is_simulated": self.is_simulated, "push_status": self.push_status, "sent_at": iso(self.sent_at),
                 "is_read": self.is_read, "created_at": iso(self.created_at)}

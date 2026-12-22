@@ -118,6 +118,9 @@ def load_config(instance_path: str | os.PathLike, overrides: dict | None = None)
         "BASELINE_ASYMMETRY_ALERT": _bool("BASELINE_ASYMMETRY_ALERT", False),
         # docs/sway-alert-protocol.md: per-walk sudden-sway alert, experimental, off until its home test passes
         "SWAY_ALERT": _bool("SWAY_ALERT", False),
+        # docs/yellow-walk-plan.md (owner, 7 Dec 2026): yellow walks and days; a push only after RUN_LENGTH yellow
+        # walks in a row; the day-level walking alerts (gait_change, gait_pattern_flag) become a yellow day instead
+        "YELLOW_WALKS": _bool("YELLOW_WALKS", True),
         # experimental possible-fall alert, shipped below its validation bar on the owner's decision (30 Nov 2026;
         # docs/stability-protocol.md); off unless set
         "FALL_ALERT": _bool("FALL_ALERT", False),
@@ -128,6 +131,8 @@ def load_config(instance_path: str | os.PathLike, overrides: dict | None = None)
         # Function runs the check (owner, 6 Dec 2026), so the pose model does not share the web app's CPU
         "LIVE_FALL_MODE": os.environ.get("LIVE_FALL_MODE", "").strip().lower() or "web",
         "LIVE_QUEUE_NAME": os.environ.get("LIVE_QUEUE_NAME", "").strip() or "live-frames",
+        # LF-14: follow the person from one live frame to the next; off = each picture alone (before 20 Dec 2026)
+        "LIVE_TRACK": _bool("LIVE_TRACK", True),
         "LIVE_WINDOW_S": _int("LIVE_WINDOW_S", 15, minimum=5),
         "LIVE_ALERT_GAP_S": _int("LIVE_ALERT_GAP_S", 120, minimum=10),
         "LIVE_FALL_FLAG_S": _int("LIVE_FALL_FLAG_S", 60, minimum=5),   # LF-10
@@ -151,6 +156,13 @@ def load_config(instance_path: str | os.PathLike, overrides: dict | None = None)
         "PUSH_PROVIDER": os.environ.get("PUSH_PROVIDER", "none").strip().lower(),
         # fcm: path of the Firebase service account JSON (a secret: keep it git-ignored, e.g. under backend/instance/)
         "FCM_SERVICE_ACCOUNT_FILE": os.environ.get("FCM_SERVICE_ACCOUNT_FILE", "").strip(),
+        # Forgot-password emails (docs/app-issues.md U86): none = not available (the app says so); log = write them to
+        # the log (development only: the log then holds the code); acs = Azure Communication Services Email (app.mailer)
+        "EMAIL_PROVIDER": os.environ.get("EMAIL_PROVIDER", "none").strip().lower(),
+        # acs: the Communication Services resource's connection string (a secret: app setting, never in the repo)
+        "ACS_CONNECTION_STRING": os.environ.get("ACS_CONNECTION_STRING", "").strip(),
+        # acs: the sender address of the linked email domain, e.g. DoNotReply@<id>.azurecomm.net
+        "EMAIL_SENDER": os.environ.get("EMAIL_SENDER", "").strip(),
         # Browser origins allowed to call the API (the Flutter web build during development, M6).
         # Empty = no CORS headers at all. The Android app is not a browser and does not need this.
         "CORS_ORIGINS": [o.strip().rstrip("/") for o in os.environ.get("CORS_ORIGINS", "").split(",") if o.strip()],
@@ -169,6 +181,10 @@ def load_config(instance_path: str | os.PathLike, overrides: dict | None = None)
         raise ConfigError(f"PUSH_PROVIDER must be 'none', 'log' or 'fcm', got {config['PUSH_PROVIDER']!r}")
     if config["PUSH_PROVIDER"] == "fcm" and not os.path.isfile(config["FCM_SERVICE_ACCOUNT_FILE"]):
         raise ConfigError("PUSH_PROVIDER=fcm needs FCM_SERVICE_ACCOUNT_FILE: the path of the Firebase service account JSON.")
+    if config["EMAIL_PROVIDER"] not in ("none", "log", "acs"):
+        raise ConfigError(f"EMAIL_PROVIDER must be 'none', 'log' or 'acs', got {config['EMAIL_PROVIDER']!r}")
+    if config["EMAIL_PROVIDER"] == "acs" and not (config["ACS_CONNECTION_STRING"] and config["EMAIL_SENDER"]):
+        raise ConfigError("EMAIL_PROVIDER=acs needs ACS_CONNECTION_STRING and EMAIL_SENDER.")
     if config["MODEL_FLAG_ALERTS"] not in ("on", "off", "with_baseline_change"):
         raise ConfigError(f"MODEL_FLAG_ALERTS must be on, off or with_baseline_change, got {config['MODEL_FLAG_ALERTS']!r}")
     if "*" in config["CORS_ORIGINS"]:

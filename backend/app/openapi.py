@@ -66,6 +66,18 @@ def spec() -> dict:
         "/auth/refresh": {"post": _op("Exchange a refresh token (single use) for new tokens", auth=False,
                                       body=_ref("RefreshBody"), errors=("401", "422"))},
         "/auth/logout": {"post": _op("Revoke a refresh token", body=_ref("RefreshBody"), errors=("401", "422"))},
+        "/auth/password-reset/request": {"post": _op(
+            "Forgot password: email a 6-digit code (15 minutes, 5 tries). The same reply for every email; asking again "
+            "within a minute sends nothing new", auth=False,
+            body={"type": "object", "required": ["email"], "properties": {"email": {"type": "string", "format": "email"}}},
+            errors=("422", "503"))},
+        "/auth/password-reset/confirm": {"post": _op(
+            "Set a new password with the emailed code; every signed-in phone of the account must sign in again",
+            auth=False,
+            body={"type": "object", "required": ["email", "code", "new_password"], "properties": {
+                "email": {"type": "string", "format": "email"}, "code": {"type": "string", "pattern": "^[0-9]{6}$"},
+                "new_password": {"type": "string", "minLength": 8}}},
+            errors=("400", "422"))},
         "/me": {"get": _op("Signed-in family member", errors=("401",)),
                 "patch": _op("Update name / phone / relationship", body=_ref("FamilyMemberUpdate"), errors=("401", "422"))},
         "/me/settings": {"get": _op("Settings", errors=("401",)),
@@ -191,7 +203,7 @@ def spec() -> dict:
                                       errors=("401", "422"))},
         "/notifications/{notification_id}/read": {"post": _op("Mark a notification as read")},
         "/notifications/{notification_id}/snapshot": {"get": _op(
-            "The frame that raised a live fall alert (JPEG), for the alert's own family member only", binary=True,
+            "The frame that raised a fall alert (JPEG), for the alert's own family member only", binary=True,
             errors=("401", "404"))},
         "/notifications/read-all": {"post": _op("Mark all my notifications as read", errors=("401",))},
     }
@@ -206,7 +218,7 @@ def spec() -> dict:
 
     return {
         "openapi": "3.0.3",
-        "info": {"title": "Papa Go v2 API", "version": __version__,
+        "info": {"title": "GaitSafe AI API", "version": __version__,
                  "description": "Abnormal-gait awareness prototype. It does not diagnose, predict or rule out stroke. "
                                 "Every response uses the envelope {data, error, meta}; timestamps are UTC ISO 8601 "
                                 "with 'Z'; ids are UUID4 strings. Metrics carry status measured / estimated / "
@@ -219,7 +231,9 @@ def spec() -> dict:
             "responses": {"E401": err(401, "Missing, invalid or expired token"), "E403": err(403, "Not allowed"),
                           "E404": err(404, "Not found, or not linked to your account"),
                           "E409": err(409, "Conflict with the current state"),
-                          "E422": err(422, "Validation error; error.details lists each field")},
+                          "E422": err(422, "Validation error; error.details lists each field"),
+                          "E400": err(400, "The reset code is wrong, used, expired or out of tries"),
+                          "E503": err(503, "No email could be sent (error.code email_unavailable)")},
             "schemas": {
                 "Error": {"type": "object", "nullable": True, "properties": {
                     "code": {"type": "string", "example": "validation_error"}, "message": s,

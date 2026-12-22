@@ -1,4 +1,4 @@
-"""Papa Go v2 backend: Flask application factory."""
+"""GaitSafe AI backend: Flask application factory."""
 from __future__ import annotations
 
 import logging

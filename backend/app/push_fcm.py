@@ -59,6 +59,7 @@ BODIES = {
         "device_online": "A camera is back online.",
         "day_result": "{name}'s daily walking check is ready.{open}",
         "day_result_none": "No walking check for {name} yesterday.{open}",
+        "day_result_different": "{name} walked differently from usual yesterday.{open}",
         "fall_video_ready": "The video of {name}'s possible fall is ready.{open}",
         "possible_fall": "Possible fall: check on {name} now.{open}",
     },
@@ -70,6 +71,7 @@ BODIES = {
         "device_online": "有一个摄像头已恢复连接。",
         "day_result": "{name}的每日步态检查结果已出。{open}",
         "day_result_none": "{name}昨天没有步态检查结果。{open}",
+        "day_result_different": "{name}昨天走路和平时不一样。{open}",
         "fall_video_ready": "{name}可能跌倒的录像已可查看。{open}",
         "possible_fall": "可能跌倒：请马上联系或去看看{name}。{open}",
     },
@@ -108,8 +110,9 @@ class FcmSender:
         person = db.session.get(ElderlyUser, n.elderly_id) if n.elderly_id else None
         name = person.full_name if person is not None else SOMEONE[lang]
         kind = n.alert_type
-        if kind == "day_result" and (getattr(n, "details", None) or {}).get("outcome") == "not_assessed":
-            kind = "day_result_none"            # a day with no result: never "is ready"
+        if kind == "day_result":                # a day with no result is never "is ready"; a yellow day says so
+            outcome = (getattr(n, "details", None) or {}).get("outcome")
+            kind = {"not_assessed": "day_result_none", "different": "day_result_different"}.get(outcome, kind)
         template = BODIES[lang].get(kind, DEFAULT_BODY[lang])
         body = (SIMULATED[lang] if n.is_simulated else "") + template.format(
             name=name, nd=NOT_DIAGNOSIS[lang], open=OPEN_APP[lang])

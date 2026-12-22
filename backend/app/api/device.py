@@ -200,14 +200,15 @@ def live_frame():
     from .. import live_fall
     from ..models import utcnow
     raw = request.headers.get("X-Frame-Time-Ms", "")
-    t_s = int(raw) / 1000 if raw.isdigit() else utcnow().timestamp()
+    seen_at = utcnow()                                 # when the frame arrived: matches a live alert to its recording
+    t_s = int(raw) / 1000 if raw.isdigit() else seen_at.timestamp()
     if current_app.config["LIVE_FALL_MODE"] == "queue":   # the Azure Function checks it (owner, 6 Dec 2026)
-        checked = live_fall.enqueue(g.device, data, t_s)
+        checked = live_fall.enqueue(g.device, data, t_s, seen_at)
     elif current_app.config["LIVE_FALL_ASYNC"]:
-        live_fall.submit(g.device, data, t_s)          # answer at once; the check runs beside the uploads
+        live_fall.submit(g.device, data, t_s, seen_at)   # answer at once; the check runs beside the uploads
         checked = True
     else:
-        live_fall.add_frame(g.device, data, t_s)
+        live_fall.add_frame(g.device, data, t_s, seen_at)
         checked = True
     # LF-10: tell the board a fall was seen, so it keeps and uploads the seconds around it
     alert = live_fall.fall_seen(g.device)

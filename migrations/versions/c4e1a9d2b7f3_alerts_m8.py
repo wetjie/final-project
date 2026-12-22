@@ -22,9 +22,7 @@ def upgrade():
     with op.batch_alter_table('monitoring_sessions', schema=None) as batch_op:
         batch_op.add_column(sa.Column('alerts_checked_at', sa.DateTime(), nullable=True))
 
-    with op.batch_alter_table('notifications', schema=None) as batch_op:
-        batch_op.drop_index(batch_op.f('ix_notifications_created_at'))
-        batch_op.drop_index(batch_op.f('ix_notifications_family_member_id'))
+    # dropping the table drops its indexes; dropping the foreign key's index first fails on MySQL (error 1553)
     op.drop_table('notifications')
     op.create_table('notifications',
     sa.Column('id', sa.String(length=36), nullable=False),
@@ -54,10 +52,7 @@ def upgrade():
 
 
 def downgrade():
-    with op.batch_alter_table('notifications', schema=None) as batch_op:
-        batch_op.drop_index(batch_op.f('ix_notifications_elderly_id'))
-        batch_op.drop_index(batch_op.f('ix_notifications_family_member_id'))
-        batch_op.drop_index(batch_op.f('ix_notifications_created_at'))
+    # dropping the table drops its indexes; dropping the foreign key's index first fails on MySQL (error 1553)
     op.drop_table('notifications')
     op.create_table('notifications',
     sa.Column('id', sa.String(length=36), nullable=False),

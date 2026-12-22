@@ -14,6 +14,7 @@ from app.models import DayAssessment, Notification, utcnow
 @pytest.fixture(autouse=True)
 def baseline_rule(app):
     app.config["MODEL_FLAG_ALERTS"] = "with_baseline_change"   # as on Azure (owner's decision)
+    app.config["YELLOW_WALKS"] = True                          # as on Azure
 
 
 def day(elderly_id, outcome, days_ago=1):
@@ -170,3 +171,120 @@ def test_the_texts_in_chinese_and_one_recording(app):
     en = render("day_none_usable", "en", name="Grandpa", date=date(2026, 12, 4), recordings=1, usable=0,
                 reason="something_new")
     assert en.startswith("1 recording for") and "other reasons" in en
+
+
+# ---- the person's own range in the daily check (owner, 21 Dec 2026: "一天就发"; docs/yellow-walk-plan.md) ----
+from app.push_fcm import BODIES                               # noqa: E402
+from test_yellow_walks import walk                            # noqa: E402
+
+USUAL = [100, 101, 99, 100, 102, 98, 100]                     # 7 reliable days before yesterday (test fixtures)
+
+
+def usual_days(eid, first=2):
+    for i, v in enumerate(USUAL):
+        walk(eid, days_ago=first + i, cadence=v, cycles=24, origin="device")
+
+
+def results():
+    return [n for n in notes("day_result")]
+
+
+def model_day(eid, outcome):
+    """The walks of yesterday with a Random Forest result already stored."""
+    row = DayAssessment(elderly_id=eid, day=local_date(utcnow()) - timedelta(days=1), view="side", simulated=False,
+                        walks=2, strides=12, method="random_forest", outcome=outcome, reasons=[], model_version="t",
+                        model_score=0.1, disclaimer="t")
+    db.session.add(row)
+    db.session.commit()
+    return row
+
+
+def test_a_yellow_day_is_told_once_though_the_model_has_no_result(client, user, elderly):
+    camera(elderly["id"])
+    usual_days(elderly["id"])
+    for m in (0, 5):                                  # two short walks: 12 strides together, none judged alone
+        walk(elderly["id"], days_ago=1, cadence=75.0, cycles=6, minutes_ago=m, origin="device")
+    now = clock()[0]
+    finalize(now)
+    finalize(now)
+    n = results()
+    assert len(n) == 1 and n[0].details["outcome"] == "different"
+    assert "slower than usual" in n[0].message and "2 walks" in n[0].message
+    assert "Not enough" not in n[0].message and "normal" not in n[0].message.lower()
+
+
+def test_a_usual_day_says_so_instead_of_not_enough(client, user, elderly):
+    camera(elderly["id"])
+    usual_days(elderly["id"])
+    walk(elderly["id"], days_ago=1, cadence=99.0, cycles=12, origin="device")
+    finalize(clock()[0])
+    n = results()
+    assert len(n) == 1 and n[0].details["outcome"] == "usual" and "usual range" in n[0].message
+    assert "1 walk)" in n[0].message and "normal" not in n[0].message.lower()
+
+
+def test_too_few_strides_in_the_whole_day_still_says_not_enough(client, user, elderly):
+    camera(elderly["id"])
+    usual_days(elderly["id"])
+    walk(elderly["id"], days_ago=1, cadence=75.0, cycles=9, origin="device")
+    finalize(clock()[0])
+    n = results()
+    assert len(n) == 1 and n[0].details["case"] == "too_few"
+
+
+def test_while_learning_his_usual_walking_the_day_is_not_judged_by_it(client, user, elderly):
+    camera(elderly["id"])
+    walk(elderly["id"], days_ago=2, cadence=100.0, origin="device")
+    walk(elderly["id"], days_ago=1, cadence=75.0, origin="device")
+    finalize(clock()[0])
+    assert [n.details.get("case") for n in results()] == ["too_few"]
+
+
+@pytest.mark.parametrize("outcome,cadence,says", [
+    ("no_flag_raised", 75.0, "slower than usual"),     # either check asking for a look wins
+    ("flagged", 99.0, "worth watching"),
+    ("flagged", 75.0, "slower than usual"),
+    ("no_flag_raised", 99.0, "no flag raised"),
+])
+def test_the_model_and_his_own_range_together(client, user, elderly, outcome, cadence, says):
+    usual_days(elderly["id"])
+    walk(elderly["id"], days_ago=1, cadence=cadence, origin="device")
+    row = model_day(elderly["id"], outcome)
+    check_day(row)
+    check_day(row)
+    n = results()
+    assert len(n) == 1 and says in n[0].message
+
+
+def test_a_day_already_told_as_not_enough_is_not_told_again(client, user, elderly):
+    from app.alerts import day_without_result
+    from app.models import ElderlyUser
+    usual_days(elderly["id"])
+    walk(elderly["id"], days_ago=1, cadence=99.0, origin="device")
+    yesterday = local_date(utcnow()) - timedelta(days=1)
+    day_without_result(db.session.get(ElderlyUser, elderly["id"]), yesterday, "too_few", 1, 1, None)
+    check_day(model_day(elderly["id"], "not_assessed"))       # the first sweep after the new rule is deployed
+    assert len(results()) == 1
+
+
+def test_with_yellow_walks_off_the_daily_check_is_the_model_only(app, client, user, elderly):
+    app.config["YELLOW_WALKS"] = False
+    camera(elderly["id"])
+    usual_days(elderly["id"])
+    walk(elderly["id"], days_ago=1, cadence=99.0, origin="device")
+    finalize(clock()[0])
+    assert [n.details.get("case") for n in results()] == ["too_few"]
+
+
+def test_the_own_range_texts_in_both_languages():
+    from datetime import date
+
+    from app.alert_texts import render
+    v = dict(name="爷爷", date=date(2026, 12, 21), walks=5)
+    assert "走得比平时慢" in render("day_own_slower", "zh", **v) and "5 次行走" in render("day_own_slower", "zh", **v)
+    assert "左右脚" in render("day_own_uneven", "zh", **v) and "uneven" in render("day_own_uneven", "en", **v)
+    assert "平时的范围" in render("day_own_usual", "zh", **v)
+    for kind in ("day_own_slower", "day_own_uneven", "day_own_usual"):
+        assert "正常" not in render(kind, "zh", **v) and "normal" not in render(kind, "en", **v).lower()
+    for lang in ("en", "zh"):
+        assert "day_result_different" in BODIES[lang]

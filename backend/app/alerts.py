@@ -260,13 +260,14 @@ def _check_fall(session: MonitoringSession) -> list[Notification]:
     created = _notify(session.elderly, "possible_fall", (
         "possible_fall", dict(name=session.elderly.full_name, time=_local_time(session.captured_at),
                               at=round(a.fall_at_s))),
-        {"fall": {"time_s": a.fall_at_s, "reason": a.fall_reason}}, f"possible_fall:{session.id}", session,
-        session.origin == SIMULATED)
+        {"fall": {"time_s": a.fall_at_s, "reason": a.fall_reason}, "snapshot": _recorded_snapshot(session)},
+        f"possible_fall:{session.id}", session, session.origin == SIMULATED)
     db.session.commit()
     return created
 
 
 LIVE_MATCH_S = 120     # a live alert belongs to a recording from the same camera that starts up to this long before it
+LIVE_FRAME_SLACK_S = 3.0   # a live frame reaches the server about 1.4 s after it is filmed (5 Dec 2026, board log)
 LIVE_BEFORE_S = 60     # ... or up to this long after it: the fall clip (LF-11) of a fall seen during an upload
 FALL_MERGE_S = 300     # a possible fall on the same camera within this long of an earlier one may be the same fall
 FALL_AT_START_S = 2.0  # ... when the recording starts with the person already down (the detector holds 1 s)
@@ -309,13 +310,31 @@ def _live_alert_for(session: MonitoringSession) -> list[Notification]:
                                                  Notification.created_at <= start + timedelta(seconds=LIVE_MATCH_S)).all()
             if (n.details or {}).get("live") and (n.details or {}).get("device_id") == session.device_id]
     mine = [n for n in rows if n.session_id == session.id]
-    if mine or not rows:
+    if mine:
         return mine
+    rows = [n for n in rows if _filmed_by(session, n)]
+    if not rows:
+        return []
     first = min(rows, key=lambda n: (n.created_at, n.dedup_key)).dedup_key
     return [n for n in rows if n.dedup_key == first]
 
 
-SNAPSHOT_DIR = "alert_snapshots"   # under UPLOAD_DIR: the frame that raised a live fall alert (LF-08)
+def _filmed_by(session: MonitoringSession, n: Notification) -> bool:
+    """Whether this recording was filming when the live alert's fall was seen (board test, 13 Dec 2026: back-to-back
+    recordings took each other's alerts). A device recording's captured_at is when its upload began, right after the
+    board finished filming, so it was filmed from captured_at - duration to captured_at. Alerts raised before
+    frame_at was kept, and recordings without a duration, keep the time window alone."""
+    seen = (n.details or {}).get("frame_at")
+    duration = session.video.duration_s if session.video is not None else None
+    if not seen or not duration:
+        return True
+    t = datetime.fromisoformat(seen)
+    end = session.captured_at
+    return end - timedelta(seconds=duration + LIVE_FRAME_SLACK_S) <= t <= end + timedelta(seconds=LIVE_FRAME_SLACK_S)
+
+
+SNAPSHOT_DIR = "alert_snapshots"   # under UPLOAD_DIR: the frame that raised a fall alert (LF-08)
+SNAPSHOT_AFTER_S = 0.5             # into the second the detector holds: at its start the person may still be falling
 
 
 def snapshot_path(event_id: str) -> str:
@@ -323,10 +342,36 @@ def snapshot_path(event_id: str) -> str:
     return os.path.join(current_app.config["UPLOAD_DIR"], SNAPSHOT_DIR, f"{event_id}.jpg")
 
 
-def live_fall_alert(device, event, jpeg: bytes | None = None, new_fall: bool = False) -> list[Notification]:
+def _save_snapshot(event_id: str, jpeg: bytes) -> None:
+    import os
+    os.makedirs(os.path.dirname(snapshot_path(event_id)), exist_ok=True)
+    with open(snapshot_path(event_id), "wb") as f:
+        f.write(jpeg)
+
+
+def _recorded_snapshot(session: MonitoringSession) -> str | None:
+    """The camera recording's frame of the person on the floor, kept as its alert's snapshot (owner, 20 Dec 2026:
+    "录像分析也应该有"). One file per recording, so a re-check writes the same one. None for an uploaded video file, or
+    when the frames cannot be read: the alert is sent all the same."""
+    import os
+    from .api.device import read_burst
+    v = session.video
+    if v is None or not v.stored_path or not os.path.isdir(v.stored_path):
+        return None
+    try:
+        frames = read_burst(v.stored_path)
+        at_ms = frames[0][0] + (session.analysis.fall_at_s + SNAPSHOT_AFTER_S) * 1000
+        _save_snapshot(session.id, min(frames, key=lambda f: abs(f[0] - at_ms))[1])
+    except Exception:
+        log.exception("No snapshot for the fall alert of %s", session.id)
+        return None
+    return session.id
+
+
+def live_fall_alert(device, event, jpeg: bytes | None = None, new_fall: bool = False,
+                    frame_at: datetime | None = None) -> list[Notification]:
     """possible_fall from the live check (docs/live-fall-protocol.md LF-02): at once, before the walk is uploaded.
     The frame that raised it is kept as the alert's snapshot, seen only in the app (LF-08, owner's option A)."""
-    import os
     import uuid
     now = utcnow()
     if not new_fall and _same_fall(device.elderly_id, device.id, now):
@@ -334,12 +379,12 @@ def live_fall_alert(device, event, jpeg: bytes | None = None, new_fall: bool = F
     event_id = None
     if jpeg:
         event_id = str(uuid.uuid4())
-        os.makedirs(os.path.dirname(snapshot_path(event_id)), exist_ok=True)
-        with open(snapshot_path(event_id), "wb") as f:
-            f.write(jpeg)
+        _save_snapshot(event_id, jpeg)
     created = _notify(device.elderly, "possible_fall", (
         "possible_fall_live", dict(name=device.elderly.full_name, time=_local_time(now), camera=device.name)),
-        {"live": True, "device_id": device.id, "fall": {"reason": event.reason}, "snapshot": event_id},
+        {"live": True, "device_id": device.id, "fall": {"reason": event.reason}, "snapshot": event_id,
+         # when the fall was seen (server time, UTC), so that the recording filming it takes this alert
+         "frame_at": frame_at.isoformat(timespec="milliseconds") if frame_at else None},
         f"possible_fall_live:{device.id}:{now.strftime('%Y%m%dT%H%M%S%f')}", None, device.is_simulated)
     db.session.commit()
     return created
@@ -349,15 +394,28 @@ def _check_walk(session: MonitoringSession) -> list[Notification]:
     """Alert rules for one analysed walk. Idempotent (dedup keys). Commits. A walk uploaded later than
     LATE_UPLOAD after it was filmed (an older video with captured_at) still counts in every baseline and in its
     day's assessment, but sends no per-walk alert: those tell the family to check in now."""
+    from . import attention
     created = []
     a = session.analysis
     late = session.created_at is not None and session.created_at - session.captured_at > LATE_UPLOAD
+    yellow = attention.enabled()
+    if yellow and a is not None:
+        a.attention = attention.walk_attention(session)      # stored for every walk, late ones too
+        db.session.flush()
     if session.status == "done" and a is not None and a.quality_passed and not late:
         simulated = session.origin == SIMULATED
         day = local_date(session.captured_at)
         name = session.elderly.full_name
+        # docs/yellow-walk-plan.md: a push only after RUN_LENGTH yellow walks in a row (own range only)
+        run = attention.yellow_run(session) if yellow and a.attention.get("level") == "yellow" else None
+        if run:
+            metrics = sorted({m["metric"] for m in a.attention["metrics"]})
+            created += _notify(session.elderly, "gait_change", (
+                "gait_change_walks", dict(name=name, walks=len(run), metrics=metrics)),
+                {"walks": run, "attention": a.attention},
+                f"gait_change_walks:{session.elderly_id}:{session.id}", session, simulated)
         # walk-level flags no longer alert: gait_pattern_flag comes from the final day (check_day)
-        if a.view in CADENCE_ERROR:
+        if a.view in CADENCE_ERROR and not yellow:            # YELLOW_WALKS: a day off its range is yellow only
             b = baseline(session.elderly_id, ALERT_METRIC, a.view, simulated, day)
             if b["status"] == "changed":
                 t = b["today"]
@@ -380,19 +438,44 @@ def _check_walk(session: MonitoringSession) -> list[Notification]:
 
 def check_day(row) -> list[Notification]:
     """The day's alerts, then the day's result as plain information (owner, 30 Nov 2026: "虽然没提醒，但还是要普通通知
-    结果"): flagged or no_flag_raised, once per person, view and day; not_assessed days send nothing. After the
-    alerts, so an alert is pushed first. Commits."""
+    结果"), once per person, view and day. Two checks (owner, 21 Dec 2026, docs/yellow-walk-plan.md): the Random
+    Forest, and the day against his own usual walking, which needs fewer steps. Either one asking for a look wins; a
+    day neither could check sends nothing here (`days_without_result` says why). After the alerts, so an alert is
+    pushed first. Commits."""
     created = _check_day_alerts(row)
-    if row.outcome in ("flagged", "no_flag_raised"):
+    kind, outcome = _day_result(row)
+    if kind is not None:
         from .models import ElderlyUser
         elderly = db.session.get(ElderlyUser, row.elderly_id)
         created += _notify(elderly, "day_result", (
-            "day_result_flagged" if row.outcome == "flagged" else "day_result_clear",
-            dict(name=elderly.full_name, date=row.day, walks=row.walks)),
-            {"date": row.day.isoformat(), "view": row.view, "outcome": row.outcome, "walks": row.walks},
+            kind, dict(name=elderly.full_name, date=row.day, walks=row.walks)),
+            {"date": row.day.isoformat(), "view": row.view, "outcome": outcome, "walks": row.walks,
+             "model_outcome": row.outcome, "metrics": (row.attention or {}).get("metrics") or []},
             f"day_result:{row.elderly_id}:{row.view}:{row.day.isoformat()}", None, row.simulated)
         db.session.commit()
     return created
+
+
+def _day_result(row) -> tuple[str | None, str | None]:
+    """(text kind, outcome) of a final day's notice; (None, None) when there is nothing to tell."""
+    from .attention import own_range_level
+    own = own_range_level(row.attention)
+    if own == "yellow":
+        slower = ALERT_METRIC in row.attention["metrics"]
+        return ("day_own_slower" if slower else "day_own_uneven"), "different"
+    if row.outcome == "flagged":
+        return "day_result_flagged", "flagged"
+    if row.outcome == "no_flag_raised":
+        return "day_result_clear", "no_flag_raised"
+    if own == "none" and not (not row.simulated and _told_no_result(row)):
+        return "day_own_usual", "usual"
+    return None, None
+
+
+def _told_no_result(row) -> bool:
+    """The family was already told that this day has no result: a usual day is not worth a second notice."""
+    return Notification.query.filter_by(
+        dedup_key=f"day_result:{row.elderly_id}:none:{row.day.isoformat()}").first() is not None
 
 
 DAY_CASES = {"no_recordings": "day_none_recorded", "none_usable": "day_none_usable", "too_few": "day_too_few"}
@@ -417,9 +500,17 @@ def _check_day_alerts(row) -> list[Notification]:
     view and day, and the repeated-flag rule over final days; the asymmetry alert on any final day.
     Idempotent (dedup keys). Commits."""
     from .models import DayAssessment, ElderlyUser
+    from . import attention
     created = []
     elderly = db.session.get(ElderlyUser, row.elderly_id)
     name, day = elderly.full_name, row.day
+    if attention.enabled():
+        # docs/yellow-walk-plan.md: the day becomes yellow (Home), without a push or an inbox entry; worked out once
+        # per final result (finalize clears it when a late walk changes the day)
+        if row.attention is None:
+            row.attention = attention.day_attention(row.elderly_id, row.view, row.simulated, day, row.outcome)
+            db.session.commit()
+        return created
     change_key = f"gait_change:{row.elderly_id}:{row.view}:{day.isoformat()}"          # the cadence alert's key
     asym_key = f"gait_change_asymmetry:{row.elderly_id}:{row.view}:{day.isoformat()}"
     mode = _cfg("MODEL_FLAG_ALERTS")
@@ -492,10 +583,30 @@ def camera_back(d: Device, last_contact) -> list[Notification]:
         f"device_online:{d.id}:{last_contact.isoformat()}", None, d.is_simulated)
 
 
+def text_spec(n: Notification) -> dict | None:
+    """The notification's text key and values, so it can be shown in the member's current language (U73): the
+    stored one, or for an alert made before U73 one rebuilt from its details, walk and camera."""
+    from .alert_texts import TEXT_KEY, legacy_spec, unpack
+    from .models import Device, ElderlyUser, MonitoringSession
+    details = n.details or {}
+    if TEXT_KEY in details:
+        return unpack(details[TEXT_KEY])
+    person = db.session.get(ElderlyUser, n.elderly_id) if n.elderly_id else None
+    if person is None:
+        return None
+    walk = db.session.get(MonitoringSession, n.session_id) if n.session_id else None
+    device = db.session.get(Device, details["device_id"]) if isinstance(details.get("device_id"), str) else None
+    return legacy_spec(n.dedup_key, details, n.created_at, walk.captured_at if walk else None,
+                       device.name if device else None, person.full_name, _local_time, DAY_CASES)
+
+
 def _notify(elderly, alert_type, text, details, dedup_key, session, simulated) -> list[Notification]:
     """`text` is (kind, values) in app.alert_texts: each member gets the message in their own language."""
-    from .alert_texts import SIMULATED, language, render
+    from .alert_texts import SIMULATED, TEXT_KEY, language, pack, render
     kind, values = text
+    spec = pack(kind, values)
+    if spec is not None:                           # U73: the inbox renders it again in the member's language
+        details = {**(details or {}), TEXT_KEY: spec}
     created = []
     for member in elderly.family_members:
         if Notification.query.filter_by(family_member_id=member.id, dedup_key=dedup_key).first() is not None:

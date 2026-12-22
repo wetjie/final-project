@@ -5,6 +5,7 @@ that document: 这不是诊断 for "This is not a diagnosis", never 正常 ("nor
 """
 from __future__ import annotations
 
+import json
 from datetime import date, datetime
 
 LANGUAGES = ("en", "zh")
@@ -22,6 +23,11 @@ TEXTS = {
     "gait_change": {
         "en": "{name} walked more slowly than usual today ({today:.0f} steps/min, usually about {mean:.0f}). Check in with {name}.",
         "zh": "{name}今天走路比平时慢（每分钟 {today:.0f} 步，平时约 {mean:.0f} 步）。请联系一下{name}。",
+    },
+    # docs/yellow-walk-plan.md: RUN_LENGTH yellow walks in a row (own range); the metric names in the member's language
+    "gait_change_walks": {
+        "en": "{name}'s last {walks} walks were different from usual ({metrics}). Check in with {name}.",
+        "zh": "{name}最近 {walks} 次走路都和平时不一样（{metrics}）。请联系一下{name}。",
     },
     "sway_change": {
         "en": "{name} swayed from side to side more than usual on a walk at {time}. Check in with {name} now.",
@@ -65,6 +71,19 @@ TEXTS = {
         "en": "Walking check for {name} on {date}: worth watching ({walks} walks).",
         "zh": "{name} {date} 的步态检查：需留意（{walks} 次行走）。",
     },
+    # the day against his own usual walking (owner, 21 Dec 2026: one yellow day is enough to tell the family)
+    "day_own_slower": {
+        "en": "Walking check for {name} on {date}: slower than usual ({walk_count}). Check in with {name}.",
+        "zh": "{name} {date} 的步态检查：走得比平时慢（{walk_count}），请留意。",
+    },
+    "day_own_uneven": {
+        "en": "Walking check for {name} on {date}: left and right steps more uneven than usual ({walk_count}). Check in with {name}.",
+        "zh": "{name} {date} 的步态检查：左右脚比平时更不平均（{walk_count}），请留意。",
+    },
+    "day_own_usual": {
+        "en": "Walking check for {name} on {date}: inside {name}'s usual range ({walk_count}).",
+        "zh": "{name} {date} 的步态检查：在平时的范围内（{walk_count}）。",
+    },
     "day_none_recorded": {
         "en": "No walks were recorded for {name} on {date}. Check that the camera is on and can see the walking area.",
         "zh": "{name} {date} 没有录到行走。请确认摄像头已打开，并能看到走路的地方。",
@@ -97,6 +116,14 @@ REASON = {
 }
 
 
+METRIC = {
+    "en": {"cadence": "pace", "stride_time": "stride time", "step_time": "step time",
+           "stance_pct_left": "left foot on the ground", "stance_pct_right": "right foot on the ground"},
+    "zh": {"cadence": "步频", "stride_time": "跨步时间", "step_time": "单步时间",
+           "stance_pct_left": "左脚着地时间", "stance_pct_right": "右脚着地时间"},
+}
+
+
 def _count(key: str, n: int, lang: str) -> str:
     if lang == "zh":
         return f"{n} 段录像" if key == "recordings" else f"{n} 次可用的行走"
@@ -126,7 +153,106 @@ def render(kind: str, lang: str, **values) -> str:
         v["view"] = VIEW[lang].get(v["view"], v["view"])
     if "reason" in v:
         v["reason"] = REASON[lang].get(v["reason"], REASON[lang]["other"])
+    if isinstance(v.get("metrics"), list):
+        v["metrics"] = ("、" if lang == "zh" else ", ").join(METRIC[lang].get(m, m) for m in v["metrics"])
+    if isinstance(v.get("walks"), int):
+        v["walk_count"] = f"{v['walks']} 次行走" if lang == "zh" else f"{v['walks']} walk" + "s" * (v["walks"] != 1)
     for key in ("recordings", "usable"):
         if isinstance(v.get(key), int):
             v[key] = _count(key, v[key], lang)
     return TEXTS[kind][lang].format(nd=NOT_DIAGNOSIS[lang], fast=FAST_ADVICE[lang], **v)
+
+
+# U73 (owner, 14 Dec 2026: "切换语言没有变 ... notice应该变"): each notification keeps its text key and values, so the
+# inbox shows it in the language the member uses now, not only the one they used when it was made.
+TEXT_KEY = "_text"
+
+
+def pack(kind: str, values: dict) -> dict | None:
+    """The text key and values as JSON, or None when a value cannot be kept (the stored words are used then)."""
+    out = {}
+    for k, v in values.items():
+        if isinstance(v, datetime):
+            out[k] = {"$dt": v.isoformat()}
+        elif isinstance(v, date):
+            out[k] = {"$d": v.isoformat()}
+        else:
+            out[k] = v
+    try:
+        json.dumps(out)
+    except (TypeError, ValueError):
+        return None
+    return {"kind": kind, "values": out}
+
+
+def _unpack(values: dict) -> dict:
+    def one(v):
+        if isinstance(v, dict) and "$dt" in v:
+            return datetime.fromisoformat(v["$dt"])
+        if isinstance(v, dict) and "$d" in v:
+            return date.fromisoformat(v["$d"])
+        return v
+    return {k: one(v) for k, v in values.items()}
+
+
+def unpack(spec) -> dict | None:
+    """A stored text key (`details._text`) as {kind, values} with its dates back, or None."""
+    if not isinstance(spec, dict) or spec.get("kind") not in TEXTS:
+        return None
+    return {"kind": spec["kind"], "values": _unpack(spec.get("values") or {})}
+
+
+def legacy_spec(dedup_key: str, details: dict | None, created_at, captured_at, camera, name, to_local,
+                day_cases: dict) -> dict | None:
+    """The text key and values of an alert made before U73 (no `details._text`), rebuilt from what it stored: its
+    details, its dedup key (which starts with the text key and ends with the day), the walk's capture time, the
+    camera's name and the person's name. None when it cannot be rebuilt (it keeps its stored words then).
+    `to_local` turns a UTC time into local time, as the alert rules did."""
+    d = details or {}
+    kind = (dedup_key or "").split(":", 1)[0]
+    v = {"name": name}
+    try:
+        if kind == "gait_change" and "today" in d.get("baseline", {}):
+            v.update(today=d["baseline"]["today"]["value"], mean=d["baseline"]["mean"])
+        elif kind == "gait_change_walks":
+            v.update(walks=len(d["walks"]), metrics=sorted({m["metric"] for m in d["attention"]["metrics"]}))
+        elif kind == "gait_change_asymmetry":
+            v.update(date=date.fromisoformat(dedup_key.rsplit(":", 1)[1]))
+        elif kind in ("sway_change", "possible_fall", "fall_video_ready") and captured_at is not None:
+            v.update(time=to_local(captured_at))
+        elif kind == "possible_fall_live" and camera is not None:
+            v.update(time=to_local(created_at), camera=camera)
+        elif kind == "day_result" and d.get("case") in day_cases:
+            kind = day_cases[d["case"]]
+            v.update(date=date.fromisoformat(d["date"]), recordings=d["recordings"], usable=d["usable"],
+                     reason=d.get("reason") or "other")
+        elif kind == "day_result" and "walks" in d:
+            kind = {"flagged": "day_result_flagged", "usual": "day_own_usual", "different": (
+                "day_own_slower" if "cadence" in d.get("metrics", []) else "day_own_uneven")
+                    }.get(d["outcome"], "day_result_clear")
+            v.update(date=date.fromisoformat(d["date"]), walks=d["walks"])
+        elif kind == "gait_pattern_flag":
+            v.update(date=date.fromisoformat(d["date"]), walks=d["walks"], strides=d["strides"], view=d["view"])
+        elif kind == "gait_pattern_flag_repeated":
+            v.update(flag_days=len(d["flag_days"]), window=d["window_days"])
+        elif kind == "device_offline" and camera is not None:
+            v.update(time=to_local(datetime.fromisoformat(d["last_seen_at"])), camera=camera)
+        elif kind == "device_online" and camera is not None:
+            v.update(time=to_local(created_at), camera=camera)
+        else:
+            return None
+    except (KeyError, TypeError, ValueError, AttributeError):
+        return None
+    return {"kind": kind, "values": v} if kind in TEXTS else None
+
+
+def message_in(stored: str, spec: dict | None, simulated: bool, lang: str) -> str:
+    """The notification's message in `lang` from its text key ({kind, values}); the stored words when there is
+    none or it cannot be rendered."""
+    if not spec or spec.get("kind") not in TEXTS:
+        return stored
+    lang = lang if lang in LANGUAGES else "en"
+    try:
+        return (SIMULATED[lang] if simulated else "") + render(spec["kind"], lang, **spec["values"])
+    except (KeyError, ValueError, TypeError, IndexError):
+        return stored

@@ -19,12 +19,42 @@ def app(tmp_path, monkeypatch):
             "UPLOAD_DIR": str(tmp_path / "uploads"),
             "ANALYSIS_MODE": "sync",
             "GAIT_MODEL_PATHS": [],         # tests never depend on a locally trained model
+            # the older day-level walking alerts are what most alert tests check; tests/test_yellow_walks.py turns
+            # the yellow walks on (the shipped default, docs/yellow-walk-plan.md)
+            "YELLOW_WALKS": False,
         }
     )
     with application.app_context():
         db.create_all()
         yield application
+        db.session.rollback()
+        rebuilt_texts_match()
         db.drop_all()
+
+
+# the time of these comes from created_at when rebuilt (the alert itself used "now"), so they are checked apart
+_REBUILT_FROM_CREATED = ("possible_fall_live", "device_online")
+
+
+def rebuilt_texts_match():
+    """U73: every alert a test made can be shown again in either language from what an alert made before U73 also
+    stored (its details, walk, camera and dedup key): the rebuilt text equals the text the alert was made with."""
+    from app.alert_texts import TEXT_KEY, legacy_spec, message_in, unpack
+    from app.alerts import DAY_CASES, _local_time
+    from app.models import Device, ElderlyUser, MonitoringSession, Notification
+    for n in Notification.query.all():
+        spec = unpack((n.details or {}).get(TEXT_KEY))
+        if spec is None or spec["kind"] in _REBUILT_FROM_CREATED:
+            continue
+        details = {k: v for k, v in n.details.items() if k != TEXT_KEY}
+        walk = db.session.get(MonitoringSession, n.session_id) if n.session_id else None
+        device = db.session.get(Device, details["device_id"]) if isinstance(details.get("device_id"), str) else None
+        person = db.session.get(ElderlyUser, n.elderly_id)
+        old = legacy_spec(n.dedup_key, details, n.created_at, walk.captured_at if walk else None,
+                          device.name if device else None, person.full_name, _local_time, DAY_CASES)
+        assert old is not None, (n.dedup_key, sorted(details))
+        for lang in ("en", "zh"):
+            assert message_in("", old, n.is_simulated, lang) == message_in("", spec, n.is_simulated, lang), n.dedup_key
 
 
 @pytest.fixture()

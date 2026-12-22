@@ -153,8 +153,15 @@ def assess_day(elderly: ElderlyUser, day: date, view: str, simulated: bool) -> d
 
 def today_so_far(elderly: ElderlyUser) -> list[dict]:
     """Provisional assessments of the current local day: shown, never stored, never alerting."""
+    from . import attention
     day = local_date(utcnow())
-    return [{**assess_day(elderly, day, v, sim), "final": False} for v, sim in groups(elderly.id, day)]
+    out = []
+    for v, sim in groups(elderly.id, day):
+        r = {**assess_day(elderly, day, v, sim), "final": False}
+        if attention.enabled():                            # docs/yellow-walk-plan.md: Home's colour, no push
+            r["attention"] = attention.day_attention(elderly.id, v, sim, day, r["outcome"])
+        out.append(r)
+    return out
 
 
 def finalize(now: datetime | None = None) -> list[DayAssessment]:
@@ -184,6 +191,7 @@ def finalize(now: datetime | None = None) -> list[DayAssessment]:
                         for k in ("walks", "strides", "method", "outcome", "reasons", "model_version",
                                   "model_score", "disclaimer"):
                             setattr(done, k, r[k])
+                        done.attention = None                # worked out again by check_day
                         db.session.commit()
                         created.append(done)
                     continue
@@ -226,11 +234,12 @@ def _why(s: MonitoringSession) -> str:
 
 def days_without_result(now: datetime) -> list:
     """The local day just ended, for each person with a real camera registered before it ended: when no real day
-    result (flagged / no_flag_raised) exists and none of that day's real recordings is still busy, tell the family
+    result (the model's, or against his own usual walking) exists and none of that day's real recordings is still busy, tell the family
     why (docs/m8-protocol.md `day_result` (not assessed)). Only that day, so an outage never sends a late batch."""
     from collections import Counter
 
     from .alerts import day_without_result
+    from .attention import own_range_level
     day = local_date(now) - timedelta(days=1)
     start, end = _utc_range(day)
     if now < end + FINALIZE_AFTER:
@@ -242,10 +251,10 @@ def days_without_result(now: datetime) -> list:
         real = _sessions(eid, day, simulated=False, passed=False)
         if real.filter(MonitoringSession.status.in_(BUSY)).count():
             continue
-        if DayAssessment.query.filter(DayAssessment.elderly_id == eid, DayAssessment.day == day,
-                                      DayAssessment.simulated.is_(False),
-                                      DayAssessment.outcome.in_(("flagged", "no_flag_raised"))).count():
-            continue
+        days = DayAssessment.query.filter(DayAssessment.elderly_id == eid, DayAssessment.day == day,
+                                          DayAssessment.simulated.is_(False)).all()
+        if any(d.outcome in ("flagged", "no_flag_raised") or own_range_level(d.attention) for d in days):
+            continue                                    # the model or his own usual walking gave a result
         rows = real.all()
         usable = _sessions(eid, day, simulated=False).filter(GaitAnalysis.view.in_(VIEWS)).count()
         if not rows:

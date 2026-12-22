@@ -1,4 +1,4 @@
-# Continuous integration for Papa Go v2 (docs: README.md "Commands").
+# Continuous integration for GaitSafe AI (docs: README.md "Commands").
 # Runs the same tests as on the owner's PC. Nothing here uses real recordings, datasets, trained models or secrets:
 # tests that need them (training/models, gait_engine/tests/clips) skip themselves, as they do on a fresh clone.
 name: CI
@@ -69,14 +69,14 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: ~/.platformio
-          key: platformio-${{ hashFiles('firmware/papa_go_cam/platformio.ini') }}
+          key: platformio-${{ hashFiles('firmware/gaitsafe_cam/platformio.ini') }}
       # secrets.h is git-ignored; the example's placeholders are enough to compile (nothing is flashed).
       - name: Placeholder secrets
-        run: cp firmware/papa_go_cam/include/secrets.h.example firmware/papa_go_cam/include/secrets.h
+        run: cp firmware/gaitsafe_cam/include/secrets.h.example firmware/gaitsafe_cam/include/secrets.h
       - name: Install PlatformIO
         run: pip install platformio
       - name: Build
-        run: pio run -d firmware/papa_go_cam -e esp32-s3-devkitc-1
+        run: pio run -d firmware/gaitsafe_cam -e esp32-s3-devkitc-1
 
   mobile:
     name: Flutter app (analyze and test)

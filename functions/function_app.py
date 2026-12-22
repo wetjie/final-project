@@ -1,4 +1,4 @@
-"""Azure Functions for Papa Go (docs/azure-functions.md), Python v2 model, Linux Consumption plan.
+"""Azure Functions for GaitSafe AI (docs/azure-functions.md), Python v2 model, Linux Consumption plan.
 
 - analyse_walk: a session id from the Storage queue ANALYSIS_QUEUE_NAME -> app.analysis.process (gait engine, store,
   alerts). host.json runs one message at a time and the app setting WEBSITE_MAX_DYNAMIC_APPLICATION_SCALE_OUT=1 keeps

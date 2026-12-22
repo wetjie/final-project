@@ -1,6 +1,6 @@
 """The mock device against a real HTTP server running the backend (fake analyser, in-memory DB).
 
-Run from papa_go_v2/:  python -m pytest tools/mock_device
+Run from the project folder:  python -m pytest tools/mock_device
 """
 import sys
 import tempfile

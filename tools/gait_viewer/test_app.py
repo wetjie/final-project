@@ -1,4 +1,4 @@
-"""Gait viewer server tests. Run from papa_go_v2/:  python -m pytest tools/gait_viewer"""
+"""Gait viewer server tests. Run from the project folder:  python -m pytest tools/gait_viewer"""
 import importlib.util
 import io
 import sys

@@ -3,7 +3,7 @@
 
 Contents: function_app.py, host.json, requirements.txt (backend + gait engine + azure-functions), backend/app,
 gait_engine/gait_engine, the MediaPipe pose model (Apache-2.0) and the trained day models from training/models
-(git-ignored; model cards included), and lib/ (shared libraries MediaPipe needs, if PAPA_GO_FUNC_LIBS points to them).
+(git-ignored; model cards included), and lib/ (shared libraries MediaPipe needs, if GAITSAFE_FUNC_LIBS points to them).
 Never included: .env, backend/instance/, uploads, recordings, secrets.
 
     python functions/build_package.py <out_dir>
@@ -17,7 +17,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 HERE = ROOT / "functions"
-MODELS_DIR = Path(os.environ.get("PAPA_GO_MODELS", ROOT / "training" / "models"))
+MODELS_DIR = Path(os.environ.get("GAITSAFE_MODELS", ROOT / "training" / "models"))
 MODELS = ["gait_rf_v2.joblib", "gait_rf_v2.card.json", "gait_rf_v2_noage.joblib", "gait_rf_v2_noage.card.json",
           "stance_cadence_norms.json"]
 POSE_MODEL = ROOT / "gait_engine" / "models" / "pose_landmarker_heavy.task"
@@ -42,7 +42,7 @@ def main() -> None:
     (out / "training" / "models").mkdir(parents=True)
     for m in MODELS:
         shutil.copy2(MODELS_DIR / m, out / "training" / "models" / m)
-    libs = os.environ.get("PAPA_GO_FUNC_LIBS")
+    libs = os.environ.get("GAITSAFE_FUNC_LIBS")
     if libs:
         shutil.copytree(libs, out / "lib")
     files = [p for p in out.rglob("*") if p.is_file()]

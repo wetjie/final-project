@@ -9,4 +9,4 @@ Shows how far the HC-SR501 detects someone. The camera, recording and Wi-Fi are 
 
 After the light goes off the HC-SR501 ignores motion for a few seconds. Wait a few seconds with the light off, out of its view, before the next walk.
 
-Flash `papa_go_cam` again afterwards.
+Flash `gaitsafe_cam` again afterwards.

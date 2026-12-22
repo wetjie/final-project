@@ -1,8 +1,8 @@
-// Papa Go camera settings. Values are engineering defaults (not tuned on
+// GaitSafe AI camera settings. Values are engineering defaults (not tuned on
 // the installed camera yet); change them here, not in main.cpp.
 #pragma once
 
-#define FIRMWARE_VERSION      "0.12.1"
+#define FIRMWARE_VERSION      "0.13.0"
 
 // ---- On/off switch ----
 // The board starts with detection OFF, so plugging it in records nothing. The BOOT button turns
@@ -28,7 +28,7 @@
 // first empty-room picture exists, movement in the picture keeps it going instead.
 // Recording into PSRAM first and uploading afterwards keeps the frame rate steady: on the owner's
 // board VGA frames were ~9 KB at ~11 fps (22 Oct 2026), so 6 MB holds about 45-60 s.
-#define RECORD_MAX_MS         30000    // longest recording (LF-12, owner 5 Dec 2026; was 45 s)
+#define RECORD_MAX_MS         25000    // longest recording (LF-13, owner 20 Dec 2026; was 30 s, before that 45 s)
 #define RECORD_MIN_MS         4000     // always record this long (the HC-SR501 pulse can be ~1 s)
 #define STILL_STOP_MS         3000     // stop when nobody was seen in the picture this long
 #define PRESENCE_MIN_PERMILLE 8        // someone in view: more than this per mille differs from the empty room.
@@ -69,7 +69,7 @@
 // 1 = the camera is mounted upside down: the sensor turns the picture 180 degrees (vertical AND horizontal flip
 // together, so left and right are NOT mirrored and the pose model's LEFT/RIGHT labels stay correct)
 #ifndef CAMERA_UPSIDE_DOWN
-#define CAMERA_UPSIDE_DOWN    0        // the owner's board is mounted upside down: 1 there
+#define CAMERA_UPSIDE_DOWN    0        // 1 if the board is mounted upside down
 #endif
 
 // ---- Live frames (plan B, docs/live-fall-protocol.md, 0.10.0) ----
@@ -78,7 +78,7 @@
 #ifndef ENABLE_LIVE_FRAMES
 #define ENABLE_LIVE_FRAMES    1
 #endif
-#define LIVE_FRAME_MS         1000     // about 25 kB/s at VGA, well below the measured 80 kB/s upload
+#define LIVE_FRAME_MS         333      // LF-13 (owner, 20 Dec 2026; was 1000): about 3 a second, about 33 kB/s at 11 kB a frame
 #define LIVE_FRAME_MAX_BYTES  120000   // a larger frame is skipped (the server refuses above 200 kB)
 #define LIVE_TIMEOUT_MS       2000     // one try per frame: a late answer is worth less than the next frame
 #define LIVE_CONNECT_TIMEOUT_MS 6000

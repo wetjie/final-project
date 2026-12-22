@@ -1,4 +1,4 @@
-// Papa Go v2 camera firmware (Milestone 7).
+// GaitSafe AI camera firmware (Milestone 7).
 // Based on the owner's original PIR_Test main.cpp: same OV5640 pin map, camera
 // tuning and PIR pin. Adds PIR-triggered frame bursts, chunked upload to the
 // backend with the device key, heartbeat and frame-rate measurement.
@@ -1351,7 +1351,7 @@ static esp_err_t stream_handler(httpd_req_t* req) {
 static esp_err_t page_handler(httpd_req_t* req) {
   static const char* PAGE =
       "<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width'>"
-      "<title>Papa Go camera</title><body style='margin:0;background:#111;color:#ddd;font:14px sans-serif'>"
+      "<title>GaitSafe AI camera</title><body style='margin:0;background:#111;color:#ddd;font:14px sans-serif'>"
       "<p id=s style='padding:8px'>Camera preview (the board keeps recording normally)</p>"
       "<img id=i style='width:100%;max-width:960px;display:block;margin:auto'>"
       "<script>const i=document.getElementById('i'),s=document.getElementById('s');"
@@ -1403,7 +1403,7 @@ void setup() {
     light(OFF);
     delay(150);
   }
-  Serial.printf("\n--- Papa Go camera %s ---\n", FIRMWARE_VERSION);
+  Serial.printf("\n--- GaitSafe AI camera %s ---\n", FIRMWARE_VERSION);
   if (bindingRequested()) runBinding();            // never returns: Bluetooth only, then a restart
   // Not binding: Bluetooth is not used until the next restart, so its controller and host memory is freed for TLS
   // (README "Room for live frames"). Binding mode starts after a restart, where this has not run.
@@ -1459,7 +1459,7 @@ void setup() {
   startServer();
   logHeap("web server");
   // New firmware over Wi-Fi (the board can stay where it is mounted); the device key is the password.
-  ArduinoOTA.setHostname("papa-go-cam");
+  ArduinoOTA.setHostname("gaitsafe-cam");
   ArduinoOTA.setPassword(cfg.key.c_str());
   ArduinoOTA.onStart([]() {
     detectionWanted = false;

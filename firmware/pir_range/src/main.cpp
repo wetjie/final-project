@@ -6,10 +6,10 @@
 #include <Arduino.h>
 #include <WiFi.h>
 
-#define PIR_PIN         1      // same as papa_go_cam
-#define STATUS_RGB_PIN  48     // same as papa_go_cam
-#define STATUS_LED_PIN  2      // same as papa_go_cam
-#define BRIGHTNESS      120    // brighter than papa_go_cam, to be seen from several metres
+#define PIR_PIN         1      // same as gaitsafe_cam
+#define STATUS_RGB_PIN  48     // same as gaitsafe_cam
+#define STATUS_LED_PIN  2      // same as gaitsafe_cam
+#define BRIGHTNESS      120    // brighter than gaitsafe_cam, to be seen from several metres
 #define WARMUP_MS       60000  // HC-SR501 settles ~30-60 s after power-up
 
 static void light(uint8_t r, uint8_t g, uint8_t b) {

@@ -1,6 +1,6 @@
 # Firmware — ESP32-S3-CAM + HC-SR501 (PlatformIO)
 
-`papa_go_cam/` is a PlatformIO project based on the owner's `PIR_Test` project. It uses the same board settings, OV5640 pin map, camera tuning and PIR pin, and adds PIR-triggered frame bursts, upload to the backend, heartbeat and frame-rate measurement.
+`gaitsafe_cam/` is a PlatformIO project based on the owner's `PIR_Test` project. It uses the same board settings, OV5640 pin map, camera tuning and PIR pin, and adds PIR-triggered frame bursts, upload to the backend, heartbeat and frame-rate measurement.
 
 ## Hardware assumed
 
@@ -13,7 +13,7 @@
 ## Set up and flash (VS Code + PlatformIO, or the `pio` CLI)
 
 1. Register the camera in the backend: `POST /api/v1/elderly/<elderly_id>/devices` with `{"name": "Hall camera"}`. Copy the `device_key` from the response; it's shown only once.
-2. Copy `papa_go_cam/include/secrets.h.example` to `papa_go_cam/include/secrets.h` (git-ignored) and fill in:
+2. Copy `gaitsafe_cam/include/secrets.h.example` to `gaitsafe_cam/include/secrets.h` (git-ignored) and fill in:
    - Wi-Fi name and password (2.4 GHz)
    - `API_BASE_URL`: your PC's LAN address, e.g. `http://192.168.1.10:5000` (find it with `ipconfig`)
    - `DEVICE_KEY`
@@ -21,7 +21,7 @@
 4. Build and flash:
 
 ```powershell
-cd papa_go_v2\firmware\papa_go_cam
+cd firmware\gaitsafe_cam
 pio run                 # compile
 pio run -t upload       # flash the board (USB)
 pio device monitor      # serial log at 115200
@@ -30,7 +30,7 @@ pio device monitor      # serial log at 115200
 From 0.9.1 a mounted board can be updated over Wi-Fi (ArduinoOTA, password = the device key; Windows Firewall must let the board connect back to the PC):
 
 ```powershell
-$env:PAPA_GO_OTA_KEY = "<DEVICE_KEY from include/secrets.h>"
+$env:GAITSAFE_OTA_KEY = "<DEVICE_KEY from include/secrets.h>"
 pio run -e ota -t upload --upload-port <board IP>
 ```
 
@@ -334,7 +334,7 @@ Literature checked before the run (29 Nov 2026):
     (2.0.17: 1,625,853 and 94,116).
   - The `default_8MB.csv` partition tables are identical apart from a final newline, so the saved Wi-Fi and binding
     settings (NVS) stay in place.
-  - The sketch entry is `papa_go_cam.ino`, and `src/` uses `#include "../include/..."`. The PlatformIO build still
+  - The sketch entry is `gaitsafe_cam.ino`, and `src/` uses `#include "../include/..."`. The PlatformIO build still
     compiles (`pio run`, 22:40).
   - Board settings for arduino-cli: `esp32:esp32:esp32s3:PSRAM=opi,FlashMode=qio,FlashSize=8M,PartitionScheme=default_8MB,CPUFreq=160,CDCOnBoot=default`.
 - **Fix found on the board** (23:14): with 3.3.13 the camera did not start ("cam_dma_config: frame buffer malloc
@@ -562,3 +562,15 @@ Literature checked before the run (29 Nov 2026):
 - 0.12.1: at most 12 fps kept (`RECORD_FRAME_MS` 83). The sensor's auto exposure gave 11 fps (90 ms a frame) in one
   recording and 15-19 fps (55 ms) in others the same night, so the data per second nearly doubled and a 30 s recording
   filled the 4325 KB buffer at 28.4 s. Flashed 7 Dec. Board check 00:42: 196 frames in 16.6 s, 11.77 fps, 1930 KB; frame gaps median 86 ms, 153 of 195 between 83 and 88 ms (the cap at work; the sensor alone gave 55 or 90 ms).
+- 0.12.2 (20 Dec 2026, owner: "改成GaitSafe"): the Bluetooth name in binding mode is `GaitSafe-XXXX` instead of `PapaGo-XXXX`
+  (XXXX = the last two bytes of the board's MAC). Nothing else changed; the app finds the camera by its service UUID, not by
+  name. Env `release` built and flashed over USB 20 Dec; boot log: version 0.12.2, binding kept, camera ready. Wi-Fi was not
+  reached in that first log. Same night: the phone listed `GaitSafe-DE60`, the owner bound it to another Wi-Fi from the
+  app, heartbeat 200, and the app showed the camera online. Walks were recorded with 0.12.2 on 20 Dec, 02:35-03:05.
+- 0.13.0 (20 Dec 2026, owner: "25秒，实时3张"; LF-13): recordings of at most 25 s (was 30 s) and about 3 live frames a
+  second (was 1). Env `release` builds. **Flashed 20 Dec 2026, about 22:29** (esptool, hash verified): the boot log
+  shows 0.13.0, the binding kept, camera ready, live frames every 333 ms. First fall recorded at 22:40 (11.3 fps):
+  alerted live, but live frames came at about 1 a second, not 3 (the board waits for each answer). The replay in `docs/live-fall-protocol.md` shows that 3 a
+  second needs pose tracking on the server, or false alerts rise; the server got it the same evening (LF-14).
+- 22 Dec 2026 (project renamed to GaitSafe AI, not flashed yet): the stored settings moved to the Preferences
+  namespace `gaitsafe`. A board flashed with this build no longer finds its Wi-Fi and device key: bind it again once.

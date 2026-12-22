@@ -14,7 +14,7 @@
 #include "../include/config.h"
 #include "../include/secrets.h"
 
-static const char* NS = "papago";
+static const char* NS = "gaitsafe";
 
 Settings loadSettings() {
   Preferences p;
@@ -192,7 +192,7 @@ void runBinding() {
   uint8_t mac[6];
   WiFi.macAddress(mac);
   char name[20];
-  snprintf(name, sizeof(name), "PapaGo-%02X%02X", mac[4], mac[5]);
+  snprintf(name, sizeof(name), "GaitSafe-%02X%02X", mac[4], mac[5]);
   BLEDevice::init(name);
   BLEDevice::setMTU(512);
   BLEServer* server = BLEDevice::createServer();

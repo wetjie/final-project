@@ -359,12 +359,6 @@
   "bigSwayToday": "Big sway today",
   "noWalkingChangeThisWeek": "No walking change this week",
   "thisWeek": "This week",
-  "noAlertOnDays": "No alert on {count} of the last 7 days",
-  "@noAlertOnDays": {
-    "placeholders": {
-      "count": {}
-    }
-  },
   "days": "days",
   "nothingFlagged": "nothing flagged",
   "takeALook2": "take a look",

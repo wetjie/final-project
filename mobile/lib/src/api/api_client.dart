@@ -115,24 +115,6 @@ class ApiClient {
 
   Future<ApiResponse> delete(String path, [Object? body]) => _send('DELETE', path, body: body);
 
-  /// Multipart upload (one file field plus text fields).
-  Future<ApiResponse> upload(
-    String path, {
-    required String field,
-    required List<int> bytes,
-    required String filename,
-    Map<String, String>? fields,
-  }) {
-    return _authorised(() async {
-      final req = http.MultipartRequest('POST', _uri(path))
-        ..headers.addAll(_headers(json: false))
-        ..fields.addAll(fields ?? const {})
-        ..files.add(http.MultipartFile.fromBytes(field, bytes, filename: filename));
-      final streamed = await _http.send(req).timeout(const Duration(minutes: 2));
-      return http.Response.fromStream(streamed);
-    });
-  }
-
   /// Calls that do not need a token (login, register, refresh).
   Future<ApiResponse> postPublic(String path, Object body) async {
     final res = await _guard(

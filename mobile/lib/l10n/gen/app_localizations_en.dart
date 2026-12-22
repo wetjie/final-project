@@ -875,11 +875,6 @@ class AppLocalizationsEn extends AppLocalizations {
   String get thisWeek => 'This week';
 
   @override
-  String noAlertOnDays(Object count) {
-    return 'No alert on $count of the last 7 days';
-  }
-
-  @override
   String get days => 'days';
 
   @override

@@ -1652,12 +1652,6 @@ abstract class AppLocalizations {
   /// **'This week'**
   String get thisWeek;
 
-  /// No description provided for @noAlertOnDays.
-  ///
-  /// In en, this message translates to:
-  /// **'No alert on {count} of the last 7 days'**
-  String noAlertOnDays(Object count);
-
   /// No description provided for @days.
   ///
   /// In en, this message translates to:

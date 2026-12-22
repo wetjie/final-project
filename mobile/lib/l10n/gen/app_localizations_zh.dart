@@ -829,11 +829,6 @@ class AppLocalizationsZh extends AppLocalizations {
   String get thisWeek => '这周';
 
   @override
-  String noAlertOnDays(Object count) {
-    return '过去 7 天中有 $count 天没有提醒';
-  }
-
-  @override
   String get days => '天';
 
   @override

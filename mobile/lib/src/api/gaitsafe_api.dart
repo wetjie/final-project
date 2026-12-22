@@ -212,27 +212,8 @@ class GaitSafeApi {
   Future<Recording> recording(String id) async =>
       Recording.fromJson((await client.get('/recordings/$id')).data as Json);
 
-  Future<void> deleteRecording(String id) => client.delete('/recordings/$id');
-
   Future<RecordingSummary> retryRecording(String id) async =>
       RecordingSummary.fromJson((await client.post('/recordings/$id/retry')).data as Json);
-
-  Future<RecordingSummary> uploadRecording(
-    String elderlyId, {
-    required List<int> bytes,
-    required String filename,
-    required bool simulated,
-    double? vfovDeg,
-  }) async {
-    final r = await client.upload(
-      '/elderly/$elderlyId/recordings',
-      field: 'video',
-      bytes: bytes,
-      filename: filename,
-      fields: {'origin': simulated ? 'simulated' : 'local_video', if (vfovDeg != null) 'camera_vfov_deg': '$vfovDeg'},
-    );
-    return RecordingSummary.fromJson(r.data as Json);
-  }
 
   // ---------------------------------------------------------------- trends, baseline, alerts
 

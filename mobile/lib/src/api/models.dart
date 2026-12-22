@@ -101,7 +101,17 @@ class RecordingSummary {
       outcome = j['assessment_outcome'] as String?,
       errorCode = j['error_code'] as String?,
       issueCode = (j['quality_issue'] as Json?)?['code'] as String?,
-      issueMessage = (j['quality_issue'] as Json?)?['message'] as String?;
+      issueMessage = (j['quality_issue'] as Json?)?['message'] as String?,
+      attentionLevel = (j['attention'] as Json?)?['level'] as String?,
+      attentionBasis = (j['attention'] as Json?)?['basis'] as String?,
+      attentionMetrics = [for (final m in (j['attention'] as Json?)?['metrics'] as List? ?? const []) m.toString()];
+
+  /// Yellow walk (docs/yellow-walk-plan.md): yellow | none | not_judged, null from an older server or before it was
+  /// checked; `own_range` (his usual walking) or `model` (before his own range exists); the server names of the
+  /// metrics that are off.
+  final String? attentionLevel;
+  final String? attentionBasis;
+  final List<String> attentionMetrics;
 
   /// Why there is no result (docs/app-issues.md U22): the failure's code, e.g. `upload_incomplete`, or the first
   /// quality issue of a walk that did not pass, e.g. `low_frame_rate`, with the engine's own sentence.
@@ -310,9 +320,12 @@ class MemberSettings {
       walking = j['alert_walking'] as bool? ?? true,
       camera = j['alert_camera'] as bool? ?? true,
       cameraOfflineAfterS = (j['camera_offline_after_s'] as num?)?.toInt(),
-      retentionHours = (j['recording_retention_hours'] as num?)?.toInt();
+      retentionHours = (j['recording_retention_hours'] as num?)?.toInt(),
+      language = j['language'] as String? ?? 'en';
 
   final bool pushOn, sway, walking, camera;
+  /// en | zh: the app's language and the language of this member's alerts and pushes (docs/language-protocol.md).
+  final String language;
   final int? cameraOfflineAfterS;
   final int? retentionHours;
 }
@@ -373,7 +386,15 @@ class DayAssessment {
       outcome = j['outcome'] as String,
       reasons = [for (final r in j['reasons'] as List? ?? const []) r.toString()],
       modelVersion = j['model_version'] as String?,
-      disclaimer = j['disclaimer'] as String;
+      disclaimer = j['disclaimer'] as String,
+      attentionLevel = (j['attention'] as Json?)?['level'] as String?,
+      attentionBasis = (j['attention'] as Json?)?['basis'] as String?,
+      attentionMetrics = [for (final m in (j['attention'] as Json?)?['metrics'] as List? ?? const []) m.toString()];
+
+  /// The day's yellow level (docs/yellow-walk-plan.md), as on [RecordingSummary].
+  final String? attentionLevel;
+  final String? attentionBasis;
+  final List<String> attentionMetrics;
 
   /// The server's local day.
   final DateTime date;

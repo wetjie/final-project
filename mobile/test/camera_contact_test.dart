@@ -1,7 +1,7 @@
 // docs/app-issues.md U13 (found 22 Nov 2026): the connected app showed sample texts as real ones: Home "Camera on, last
 // seen 2 min ago" / "Since 10:50", and every camera in Profile "Last contact 2 min ago" with Home's on/off state.
 import 'package:flutter_test/flutter_test.dart';
-import 'package:papa_go/ui/sample_data.dart';
+import 'package:gaitsafe/ui/sample_data.dart';
 
 void main() {
   final now = DateTime(2026, 11, 22, 23, 30);

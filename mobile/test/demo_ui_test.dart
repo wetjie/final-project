@@ -3,17 +3,17 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:papa_go/main_demo.dart';
-import 'package:papa_go/ui/alert_screens.dart';
-import 'package:papa_go/ui/auth_screens.dart';
-import 'package:papa_go/ui/home_screen.dart';
-import 'package:papa_go/ui/loading_screen.dart';
-import 'package:papa_go/ui/pixel_frames.dart';
-import 'package:papa_go/ui/profile_screens.dart';
-import 'package:papa_go/ui/sample_data.dart';
-import 'package:papa_go/ui/shell.dart';
-import 'package:papa_go/ui/tokens.dart';
-import 'package:papa_go/ui/walk_screens.dart';
+import 'package:gaitsafe/main_demo.dart';
+import 'package:gaitsafe/ui/alert_screens.dart';
+import 'package:gaitsafe/ui/auth_screens.dart';
+import 'package:gaitsafe/ui/home_screen.dart';
+import 'package:gaitsafe/ui/loading_screen.dart';
+import 'package:gaitsafe/ui/pixel_frames.dart';
+import 'package:gaitsafe/ui/profile_screens.dart';
+import 'package:gaitsafe/ui/sample_data.dart';
+import 'package:gaitsafe/ui/shell.dart';
+import 'package:gaitsafe/ui/tokens.dart';
+import 'package:gaitsafe/ui/walk_screens.dart';
 
 Future<void> show(WidgetTester t, Widget page, {Size size = const Size(390, 844)}) async {
   t.view.physicalSize = size;

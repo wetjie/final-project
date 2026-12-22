@@ -1,9 +1,9 @@
 // Simulated alerts stay in the inbox but never colour the person's days (the project rules: simulated data is kept apart).
 // Found 20 Nov 2026: two simulated push-test alerts turned 19 Nov yellow ("Please take a look").
 import 'package:flutter_test/flutter_test.dart';
-import 'package:papa_go/src/api/models.dart' as api;
-import 'package:papa_go/ui/live.dart';
-import 'package:papa_go/ui/sample_data.dart';
+import 'package:gaitsafe/src/api/models.dart' as api;
+import 'package:gaitsafe/ui/live.dart';
+import 'package:gaitsafe/ui/sample_data.dart';
 
 api.AlertItem alert(String type, String createdAt, {bool simulated = false, Map<String, Object?>? details}) =>
     api.AlertItem.fromJson({

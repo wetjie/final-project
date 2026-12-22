@@ -1,12 +1,12 @@
 // docs/app-issues.md U1/U2 (owner's phone, 22 Nov 2026): Home stayed on a day picked long before ("Tue 10 Nov"), so a
 // walk just recorded seemed to have no result; and a profile shared with the owner appeared only after restarting.
 import 'package:flutter_test/flutter_test.dart';
-import 'package:papa_go/src/api/api_client.dart';
-import 'package:papa_go/src/api/papa_go_api.dart';
-import 'package:papa_go/src/api/token_store.dart';
-import 'package:papa_go/src/session.dart';
-import 'package:papa_go/ui/live.dart';
-import 'package:papa_go/ui/sample_data.dart';
+import 'package:gaitsafe/src/api/api_client.dart';
+import 'package:gaitsafe/src/api/gaitsafe_api.dart';
+import 'package:gaitsafe/src/api/token_store.dart';
+import 'package:gaitsafe/src/session.dart';
+import 'package:gaitsafe/ui/live.dart';
+import 'package:gaitsafe/ui/sample_data.dart';
 
 import 'push_session_test.dart' show FakePush, FakeServer, settle;
 
@@ -53,7 +53,7 @@ void main() {
   test('pull-to-refresh brings Home back to today and reads the people again', () async {
     final server = FakeServer();
     final session = Session(
-      PapaGoApi(ApiClient(baseUrl: 'http://test.local/api/v1', tokens: MemoryTokenStore(), httpClient: server.client)),
+      GaitSafeApi(ApiClient(baseUrl: 'http://test.local/api/v1', tokens: MemoryTokenStore(), httpClient: server.client)),
       push: FakePush(),
     );
     final data = CountingLive(session);
@@ -70,7 +70,7 @@ void main() {
 
   test('coming back to the app refreshes, but not while signed out', () async {
     final session = Session(
-      PapaGoApi(ApiClient(baseUrl: 'http://test.local/api/v1', tokens: MemoryTokenStore(), httpClient: FakeServer().client)),
+      GaitSafeApi(ApiClient(baseUrl: 'http://test.local/api/v1', tokens: MemoryTokenStore(), httpClient: FakeServer().client)),
       push: FakePush(),
     );
     final data = CountingLive(session);

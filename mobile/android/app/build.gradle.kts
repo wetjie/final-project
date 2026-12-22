@@ -2,8 +2,17 @@ plugins {
     id("com.android.application")
     // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
     id("dev.flutter.flutter-gradle-plugin")
-    // Firebase settings from app/google-services.json (git-ignored; Firebase console > Project settings > Your apps)
-    id("com.google.gms.google-services")
+    // Firebase settings from app/google-services.json (git-ignored; Firebase console > Project settings > Your apps).
+    // Applied below, only for the live app.
+    id("com.google.gms.google-services") apply false
+}
+
+// The sample-data build (`flutter build apk -t lib/main_demo.dart`) is its own app, com.gaitsafe.app.sample,
+// "GaitSafe Sample", so it installs next to the live app instead of replacing it (owner, 18 Dec 2026). It needs no
+// push, so it gets no Firebase settings and needs no second app registered in Firebase.
+val sampleBuild = (project.findProperty("target") as String?)?.replace('\\', '/')?.endsWith("lib/main_demo.dart") == true
+if (!sampleBuild) {
+    apply(plugin = "com.google.gms.google-services")
 }
 
 android {
@@ -27,6 +36,8 @@ android {
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+        if (sampleBuild) applicationIdSuffix = ".sample"
+        manifestPlaceholders["appLabel"] = if (sampleBuild) "GaitSafe Sample" else "GaitSafe AI"
     }
 
     buildTypes {

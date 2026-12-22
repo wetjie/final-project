@@ -6,11 +6,11 @@ import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
-import 'package:papa_go/src/api/api_client.dart';
-import 'package:papa_go/src/api/papa_go_api.dart';
-import 'package:papa_go/src/api/token_store.dart';
-import 'package:papa_go/src/push.dart';
-import 'package:papa_go/src/session.dart';
+import 'package:gaitsafe/src/api/api_client.dart';
+import 'package:gaitsafe/src/api/gaitsafe_api.dart';
+import 'package:gaitsafe/src/api/token_store.dart';
+import 'package:gaitsafe/src/push.dart';
+import 'package:gaitsafe/src/session.dart';
 
 http.Response envelope(Object? data, {int status = 200}) => http.Response(
   jsonEncode({
@@ -27,7 +27,7 @@ class FakePush implements PushService {
   final String? token;
   int disabled = 0;
   final refresh = StreamController<String>.broadcast();
-  final incoming = StreamController<void>.broadcast();
+  final incoming = StreamController<PushMessage>.broadcast();
   final taps = StreamController<void>.broadcast();
 
   @override
@@ -43,7 +43,7 @@ class FakePush implements PushService {
   Stream<String> get tokenRefresh => refresh.stream;
 
   @override
-  Stream<void> get received => incoming.stream;
+  Stream<PushMessage> get received => incoming.stream;
 
   @override
   Stream<void> get opened => taps.stream;
@@ -86,7 +86,7 @@ void main() {
     server = FakeServer();
     push = FakePush();
     session = Session(
-      PapaGoApi(ApiClient(baseUrl: 'http://test.local/api/v1', tokens: MemoryTokenStore(), httpClient: server.client)),
+      GaitSafeApi(ApiClient(baseUrl: 'http://test.local/api/v1', tokens: MemoryTokenStore(), httpClient: server.client)),
       push: push,
     );
   });
@@ -114,7 +114,7 @@ void main() {
     push = FakePush(token: null);
     server.pushStatus = 503;
     session = Session(
-      PapaGoApi(ApiClient(baseUrl: 'http://test.local/api/v1', tokens: MemoryTokenStore(), httpClient: server.client)),
+      GaitSafeApi(ApiClient(baseUrl: 'http://test.local/api/v1', tokens: MemoryTokenStore(), httpClient: server.client)),
       push: push,
     );
     await session.signIn('a@b.c', 'secret123');
@@ -123,7 +123,7 @@ void main() {
     expect(server.calls, isNot(contains('POST /me/push-token')));       // no permission: nothing registered
 
     session = Session(                                                   // permission given, server answers 503
-      PapaGoApi(ApiClient(baseUrl: 'http://test.local/api/v1', tokens: MemoryTokenStore(), httpClient: server.client)),
+      GaitSafeApi(ApiClient(baseUrl: 'http://test.local/api/v1', tokens: MemoryTokenStore(), httpClient: server.client)),
       push: FakePush(),
     );
     await session.signIn('a@b.c', 'secret123');
@@ -146,7 +146,7 @@ void main() {
   test('a tapped notification asks the shell to show the alerts; one arriving in the app reloads it', () async {
     final rev = session.revision;
     push.taps.add(null);
-    push.incoming.add(null);
+    push.incoming.add(const PushMessage());
     await settle();
     expect(session.alertOpened.value, 1);
     expect(session.revision, rev + 1);

@@ -2,11 +2,11 @@
 // account's person. The person's details, cameras and family list are kept for the screens and were not cleared
 // when the shown account had nobody.
 import 'package:flutter_test/flutter_test.dart';
-import 'package:papa_go/src/api/models.dart' as api;
-import 'package:papa_go/ui/auth_screens.dart';
-import 'package:papa_go/ui/live.dart';
-import 'package:papa_go/ui/sample_data.dart';
-import 'package:papa_go/ui/tokens.dart';
+import 'package:gaitsafe/src/api/models.dart' as api;
+import 'package:gaitsafe/ui/auth_screens.dart';
+import 'package:gaitsafe/ui/live.dart';
+import 'package:gaitsafe/ui/sample_data.dart';
+import 'package:gaitsafe/ui/tokens.dart';
 
 import 'add_remove_person_test.dart' show calls, people, signedIn;
 import 'demo_ui_test.dart' show loadRoboto;

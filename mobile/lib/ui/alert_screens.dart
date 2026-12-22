@@ -10,6 +10,7 @@ import 'tokens.dart';
 import 'walk_player.dart';
 import 'walk_screens.dart';
 import 'widgets.dart';
+import 'language.dart';
 
 (Color, Color, Color, IconData) alertStyle(AlertKind k) => switch (k) {
   AlertKind.check => (C.red, C.redTint, const Color(0xFF5A1410), Icons.person_rounded),
@@ -19,7 +20,7 @@ import 'widgets.dart';
   AlertKind.info => (C.link, C.skyTint, Colors.white, Icons.insights_rounded),
 };
 
-/// How many alerts the list shows at first, and how many more each "More" adds (owner, 6 Dec 2026).
+/// How many alerts the list shows at first, and how many more each tr.more adds (owner, 6 Dec 2026).
 const alertsPage = 15;
 
 class NotificationsScreen extends StatefulWidget {
@@ -45,21 +46,21 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
         Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
-            Expanded(child: Text('Notifications', style: head(26, color: C.violet))),
-            if (everything.any((a) => a.unread)) ChipBtn('Mark all read', onTap: demo.markAllRead),
+            Expanded(child: Text(tr.notifications, style: head(26, color: C.violet))),
+            if (everything.any((a) => a.unread)) ChipBtn(tr.markAllRead, onTap: demo.markAllRead),
           ],
         ),
         // nothing yet: say so rather than a blank page (docs/app-issues.md U63)
         if (everything.isEmpty)
-          CardBox(child: Text('No notifications yet', style: body(14, color: C.inkSoft))),
+          CardBox(child: Text(tr.noNotificationsYet, style: body(14, color: C.inkSoft))),
         // one header and card per day, newest first (docs/app-issues.md U7)
         for (final group in {for (final a in all) a.group})
           Section(
-            group,
+            groupText(group),
             child: RowsCard(rows: [for (final a in all.where((a) => a.group == group)) _AlertRow(a)]),
           ),
         if (everything.length > all.length)
-          Center(child: ChipBtn('More', onTap: () => setState(() => _shown += alertsPage))),
+          Center(child: ChipBtn(tr.more, onTap: () => setState(() => _shown += alertsPage))),
       ],
     );
   }
@@ -71,9 +72,10 @@ class _AlertRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final (circle, _, icon, glyph) = alertStyle(a.kind);
-    final unread = a.unread && !demo.read.contains(a.id);
     final done = demo.checked.contains(a.id);
+    // a checked alert is grey, not red; checked is not green either: green means nothing flagged (U76)
+    final (circle, _, icon, glyph) = done ? (C.grey, C.greyTint, C.greyInk, alertStyle(a.kind).$4) : alertStyle(a.kind);
+    final unread = a.unread && !demo.read.contains(a.id);
     void open() => go(context, AlertDetailScreen(a));
     return Column(
       children: [
@@ -107,10 +109,10 @@ class _AlertRow extends StatelessWidget {
                     ],
                   ),
                 ),
-                if (done) const Pill('Checked', color: C.greenInk, bg: C.greenTint),
+                if (done) Pill(tr.checked, color: C.greyInk, bg: C.greyTint),
                 if (unread)
                   Semantics(
-                    label: 'Unread',
+                    label: tr.unread,
                     child: Container(
                       width: 9,
                       height: 9,
@@ -161,7 +163,7 @@ class _AlertDetailScreenState extends State<AlertDetailScreen> {
       AlertKind.cameraBack => (C.greenInk, C.greenInk),
       AlertKind.info => (C.ink, C.inkSoft),
     };
-    final when = a.group == 'Today' || a.group == 'Yesterday' ? '${a.group}, ${a.when}' : a.when;
+    final when = a.group == 'Today' || a.group == 'Yesterday' ? tr.groupAndTime(groupText(a.group), a.when) : a.when;
     final done = demo.checked.contains(a.id);
     return SubPage(
       title: when,
@@ -197,14 +199,15 @@ class _AlertDetailScreenState extends State<AlertDetailScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text('What to do', style: head(17, weight: FontWeight.w700)),
+              Text(tr.whatToDo, style: head(17, weight: FontWeight.w700)),
               const SizedBox(height: 10),
               Text(say(switch (a.kind) {
-                AlertKind.check => 'Call or visit him and ask how he feels.',
-                AlertKind.look => 'Ask him how he is feeling today.',
-                AlertKind.camera => 'Check that the camera is plugged in and the Wi-Fi is on.',
-                AlertKind.cameraBack => 'Nothing to do: walks are watched again.',
-                AlertKind.info => "Nothing to do. This is the day's result, for your information.",
+                AlertKind.check when a.fall => tr.fallWhatToDo, // fall advice, not stroke (U78)
+                AlertKind.check => tr.callOrVisitHimAndAsk,
+                AlertKind.look => tr.askHimHowHeIsFeeling,
+                AlertKind.camera => tr.checkThatTheCameraIsPlugged,
+                AlertKind.cameraBack => tr.nothingToDoWalksAreWatched,
+                AlertKind.info => tr.nothingToDoThisIsThe,
               }), style: body(14)),
               if (a.kind == AlertKind.check || a.kind == AlertKind.look) ...[
                 const SizedBox(height: 10),
@@ -217,7 +220,7 @@ class _AlertDetailScreenState extends State<AlertDetailScreen> {
                       const SizedBox(width: 10),
                       Expanded(
                         child: Text(
-                          'Face drooping, arm weakness or slurred speech: call 999 now.',
+                          a.fall ? say(tr.fallCall999) : tr.faceDroopingArmWeaknessOrSlurred,
                           style: body(13, color: C.redSoft),
                         ),
                       ),
@@ -226,7 +229,7 @@ class _AlertDetailScreenState extends State<AlertDetailScreen> {
                 ),
                 const SizedBox(height: 10),
                 Text(
-                  'This is not a diagnosis. The app cannot detect a stroke, and its fall alert can miss falls.',
+                  tr.thisIsNotADiagnosisThe,
                   style: body(12, color: C.muted),
                 ),
               ],
@@ -237,21 +240,21 @@ class _AlertDetailScreenState extends State<AlertDetailScreen> {
           AlertKind.check when done => Container(
             height: 52,
             alignment: Alignment.center,
-            decoration: BoxDecoration(color: C.greenTint, borderRadius: BorderRadius.circular(16)),
-            child: Text(say('You checked on him'), style: head(16, weight: FontWeight.w700, color: C.greenInk)),
+            decoration: BoxDecoration(color: C.greyTint, borderRadius: BorderRadius.circular(16)),
+            child: Text(say(tr.youCheckedOnHim), style: head(16, weight: FontWeight.w700, color: C.greyInk)),
           ),
           AlertKind.check => SoftButton(
-            say("I checked, he's fine"),
+            say(tr.iCheckedHeSFine),
             icon: Icons.check_rounded,
             onTap: () {
               demo.check(a.id);
               Navigator.pop(context);
             },
           ),
-          AlertKind.look => SoftButton('See the walks', onTap: () => go(context, const WalksScreen())),
-          AlertKind.camera => SoftButton('Get the camera back', onTap: () => go(context, const CameraHelpScreen())),
-          AlertKind.cameraBack => SoftButton('Close', onTap: () => Navigator.pop(context)),
-          AlertKind.info => SoftButton('See the walks', onTap: () => go(context, const WalksScreen())),
+          AlertKind.look => SoftButton(tr.seeTheWalks, onTap: () => go(context, const WalksScreen())),
+          AlertKind.camera => SoftButton(tr.getTheCameraBack, onTap: () => go(context, const CameraHelpScreen())),
+          AlertKind.cameraBack => SoftButton(tr.close, onTap: () => Navigator.pop(context)),
+          AlertKind.info => SoftButton(tr.seeTheWalks, onTap: () => go(context, const WalksScreen())),
         },
       ],
     );
@@ -263,32 +266,32 @@ class _AlertDetailScreenState extends State<AlertDetailScreen> {
       // the walk behind the alert, as the camera filmed it, to see whether he is all right (owner, 23 Nov 2026)
       if (sid == null) {
         return CardBox(child: Text(a.live
-            ? 'The video will appear here once the camera has uploaded the walk, usually within 1-2 minutes.'
-            : 'No recording belongs to this alert.', style: body(14, color: C.inkSoft)));
+            ? tr.theVideoWillAppearHereOnce
+            : tr.noRecordingBelongsToThisAlert, style: body(14, color: C.inkSoft)));
       }
       return CardBox(
         child: Row(
           children: [
             const IconBox(Icons.play_circle_outline_rounded, bg: C.redTint, color: C.redInk),
             const SizedBox(width: 12),
-            Expanded(child: Text('Watch the walk to see whether he is all right.', style: body(14, color: C.inkSoft))),
-            ChipBtn('Watch', arrow: true, onTap: () => go(
+            Expanded(child: Text(say(tr.watchTheWalkToSeeWhether), style: body(14, color: C.inkSoft))),
+            ChipBtn(tr.watch, arrow: true, onTap: () => go(
               context,
-              WalkPlayerScreen(title: 'Walk at ${a.when}', load: () => live!.walkFrames(sid)),
+              WalkPlayerScreen(title: tr.walkAt(a.when), load: () => live!.walkFrames(sid)),
             )),
           ],
         ),
       );
     }
     if (!a.recording) {
-      return CardBox(child: Text('This recording was deleted after 7 days.', style: body(14, color: C.inkSoft)));
+      return CardBox(child: Text(tr.thisRecordingWasDeletedAfter7, style: body(14, color: C.inkSoft)));
     }
     if (!demo.clipsOn) {
       return CardBox(
         child: Row(
           children: [
-            Expanded(child: Text('Alert recordings are off.', style: body(14, color: C.inkSoft))),
-            ChipBtn('Settings', arrow: true, onTap: () => go(context, const SettingsScreen())),
+            Expanded(child: Text(tr.alertRecordingsAreOff, style: body(14, color: C.inkSoft))),
+            ChipBtn(tr.settings, arrow: true, onTap: () => go(context, const SettingsScreen())),
           ],
         ),
       );
@@ -304,9 +307,9 @@ class _AlertDetailScreenState extends State<AlertDetailScreen> {
             child: Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                Flexible(child: Text('Recording of the ${a.walk} walk', style: body(12, color: C.muted))),
+                Flexible(child: Text(tr.recordingOfWalk('${a.walk}'), style: body(12, color: C.muted))),
                 const SizedBox(width: 8),
-                Text('Deleted after 7 days', style: body(12, color: C.muted)),
+                Text(tr.deletedAfter7Days, style: body(12, color: C.muted)),
               ],
             ),
           ),
@@ -339,7 +342,7 @@ class _RecordingScreenState extends State<RecordingScreen> with SingleTickerProv
   @override
   Widget build(BuildContext context) {
     return SubPage(
-      title: '${widget.time} walk',
+      title: tr.timeWalk(widget.time),
       children: [
         CardBox(
           padding: const EdgeInsets.all(12),
@@ -359,7 +362,7 @@ class _RecordingScreenState extends State<RecordingScreen> with SingleTickerProv
                 Row(
                   children: [
                     IconButton(
-                      tooltip: _play.isAnimating ? 'Pause' : 'Play',
+                      tooltip: _play.isAnimating ? tr.pause : tr.play,
                       color: C.violetText,
                       icon: Icon(_play.isAnimating ? Icons.pause_rounded : Icons.play_arrow_rounded),
                       onPressed: () {
@@ -390,7 +393,7 @@ class _RecordingScreenState extends State<RecordingScreen> with SingleTickerProv
             ),
           ),
         ),
-        Text('Placeholder picture. The real recording plays here.', style: body(12, color: C.muted)),
+        Text(tr.placeholderPictureTheRealRecordingPlays, style: body(12, color: C.muted)),
       ],
     );
   }
@@ -406,7 +409,7 @@ class _SwayCard extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text('Sideways sway', style: head(17, weight: FontWeight.w700)),
+          Text(tr.sidewaysSway, style: head(17, weight: FontWeight.w700)),
           // the connected app leads with the sentence; the numbers below are the sway check's (U24)
           if (a.swayNote != null) ...[
             const SizedBox(height: 8),
@@ -420,15 +423,15 @@ class _SwayCard extends StatelessWidget {
               Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(a.swayNote == null ? 'This walk' : 'Sway check, this walk', style: body(12, color: C.muted)),
+                  Text(a.swayNote == null ? tr.thisWalk : tr.swayCheckThisWalk, style: body(12, color: C.muted)),
                   Text(a.sway, style: head(a.swayNote == null ? 28 : 18, color: C.redInk)),
                 ],
               ),
               Column(
                 crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
-                  Text(a.swayNote == null ? say('His usual') : 'His highest before', style: body(12, color: C.muted)),
-                  Text(a.swayNote == null ? a.swayUsual : a.swayUsual.replaceFirst('up to ', ''),
+                  Text(a.swayNote == null ? say(tr.hisUsual) : say(tr.hisHighestBefore), style: body(12, color: C.muted)),
+                  Text(a.swayNote == null ? a.swayUsual : a.swayUsual.replaceFirst(RegExp(r'^(up to |最高 )'), ''),
                       style: head(a.swayNote == null ? 20 : 18, weight: FontWeight.w700)),
                 ],
               ),
@@ -439,7 +442,7 @@ class _SwayCard extends StatelessWidget {
           LayoutBuilder(
             builder: (context, box) => Semantics(
               image: true,
-              label: say('This walk is far above his usual range'),
+              label: say(tr.thisWalkIsFarAboveHis),
               child: SizedBox(
                 height: 20,
                 child: Stack(
@@ -481,12 +484,12 @@ class CameraHelpScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return const InfoScreen(
-      title: 'Get the camera back',
+    return InfoScreen(
+      title: tr.getTheCameraBack,
       lines: [
-        '1. Check the camera has power.',
-        '2. Check the Wi-Fi at home is on.',
-        '3. Unplug the camera and plug it back in.',
+        tr.t1CheckTheCameraHasPower,
+        tr.t2CheckTheWiFiAt,
+        tr.t3UnplugTheCameraAndPlug,
       ],
     );
   }
@@ -511,12 +514,12 @@ class AlertSnapshot extends StatelessWidget {
           if (bytes == null) {
             return Padding(
               padding: const EdgeInsets.all(8),
-              child: Text('The picture is no longer kept.', style: body(14, color: C.inkSoft)),
+              child: Text(tr.thePictureIsNoLongerKept, style: body(14, color: C.inkSoft)),
             );
           }
           return ClipRRect(
             borderRadius: BorderRadius.circular(14),
-            child: Image.memory(bytes, fit: BoxFit.contain, semanticLabel: 'Picture when the fall was seen'),
+            child: Image.memory(bytes, fit: BoxFit.contain, semanticLabel: tr.pictureWhenTheFallWasSeen),
           );
         },
       ),

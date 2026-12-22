@@ -2,19 +2,32 @@ import 'package:flutter/material.dart';
 
 import 'alert_screens.dart';
 import 'home_screen.dart';
+import 'live.dart' show live, lookWhy;
 import 'sample_data.dart';
 import 'tokens.dart';
 import 'trend_chart.dart';
+import 'walk_player.dart';
 import 'widgets.dart';
+import 'language.dart';
 
 /// A walk's pill: a walk without a result shows why (docs/app-issues.md U22); sample walks keep 'Too short'.
 (String, Color, Color) walkTag(Walk w) => switch (w.tag) {
-  WalkTag.asUsual => ('Analysed', C.greenInk, C.greenTint),
-  WalkTag.noResult => (w.reason ?? 'Too short', C.muted, C.divider),
-  WalkTag.bigSway => ('Big sway', C.redInk, C.redTint),
-  WalkTag.fall when demo.checked.contains(w.alert) => ('Checked', C.greenInk, C.greenTint),
-  WalkTag.fall => ('Possible fall', C.redInk, C.redTint),
+  WalkTag.asUsual => (tr.analysed, C.greenInk, C.greenTint),
+  // one meaning per pill (U82): the pill says there is no result, the row's second line says why
+  WalkTag.noResult => (w.id == null ? w.reason ?? tr.tooShort : tr.noResult, C.muted, C.divider),
+  WalkTag.bigSway => (tr.bigSway, C.redInk, C.redTint),
+  // checked is grey: green means nothing flagged (docs/app-issues.md U76)
+  WalkTag.fall when demo.checked.contains(w.alert) => (tr.checked, C.greyInk, C.greyTint),
+  WalkTag.fall => (tr.possibleFall, C.redInk, C.redTint),
+  WalkTag.look => (tr.takeALook, C.yellowInk, C.yellowTint), // no "I checked" (docs/yellow-walk-plan.md)
 };
+
+/// Fewer strides than this are not judged on their own by the server (backend/app/attention.py WALK_MIN_STRIDES).
+const walkMinStrides = 10;
+
+/// Only a yellow walk offers its recording (owner, 7 Dec 2026: "Yellow only"); red walks open their alert, which has
+/// its own Watch; green walks have none.
+bool canWatch(Walk w) => w.tag == WalkTag.look && w.id != null;
 
 void openWalk(BuildContext context, Walk w, {String? date}) {
   final on = date ?? demo.todayLabel;
@@ -30,17 +43,17 @@ class WalksScreen extends StatelessWidget {
     final date = this.date.isEmpty ? demo.todayLabel : this.date;
     final walks = demo.walksOn(date);
     return SubPage(
-      title: 'Walks',
+      title: tr.walks,
       children: [
         Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
             DateButton(date: date, onTap: () => showPastDays(context, replace: true, shown: date)),
-            Pill('${walks.length} walks', color: const Color(0xFF44474E), bg: C.greyChip),
+            Pill(tr.nWalks(walks.length), color: const Color(0xFF44474E), bg: C.greyChip),
           ],
         ),
         if (walks.isEmpty)
-          CardBox(child: Text('No walks on this day.', style: body(14, color: C.inkSoft)))
+          CardBox(child: Text(tr.noWalksOnThisDay, style: body(14, color: C.inkSoft)))
         else
           RowsCard(rows: [for (final w in walks) _WalkRow(w, date)]),
       ],
@@ -56,13 +69,18 @@ class _WalkRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final (tag, ink, tint) = walkTag(w);
+    final done = w.tag == WalkTag.fall && demo.checked.contains(w.alert); // a checked fall is not red any more (U76)
     final bg = switch (w.tag) {
+      _ when done => C.greyTint,
       WalkTag.bigSway || WalkTag.fall => C.redTint,
+      WalkTag.look => C.yellowTint,
       WalkTag.noResult => C.divider,
       _ => w.towards ? C.tealTint : C.skyTint,
     };
     final fg = switch (w.tag) {
+      _ when done => C.greyInk,
       WalkTag.bigSway || WalkTag.fall => C.redInk,
+      WalkTag.look => C.yellowInk,
       WalkTag.noResult => C.muted,
       _ => w.towards ? C.teal : C.link,
     };
@@ -86,6 +104,8 @@ class _WalkRow extends StatelessWidget {
                 children: [
                   Text(w.time, style: head(16)),
                   if (w.direction.isNotEmpty) Text(w.direction, style: body(13, color: C.muted)),
+                  if (w.tag == WalkTag.noResult && w.id != null && w.reason != null)
+                    Text(w.reason!, style: body(13, color: C.muted)),
                 ],
               ),
             ),
@@ -116,7 +136,7 @@ class WalkDetailScreen extends StatelessWidget {
   Widget _build(BuildContext context, Map<String, String>? values) {
     final (tag, ink, tint) = walkTag(walk);
     return SubPage(
-      title: '${walk.time} walk',
+      title: tr.timeWalk(walk.time),
       children: [
         CardBox(
           child: Row(
@@ -134,11 +154,11 @@ class WalkDetailScreen extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      walk.direction.isEmpty ? date : walk.direction,
+                      walk.direction.isEmpty ? dayText(date) : walk.direction,
                       style: body(15, weight: FontWeight.w600),
                     ),
                     if (walk.direction.isNotEmpty)
-                      Text(walk.analysed ? '$date, ${walk.strides} strides' : date, style: body(13, color: C.muted)),
+                      Text(walk.analysed ? tr.dateStrides(dayText(date), walk.strides) : dayText(date), style: body(13, color: C.muted)),
                   ],
                 ),
               ),
@@ -146,15 +166,51 @@ class WalkDetailScreen extends StatelessWidget {
             ],
           ),
         ),
+        if (walk.tag == WalkTag.look)
+          CardBox(
+            child: Row(
+              children: [
+                const IconBox(Icons.priority_high_rounded, bg: C.yellowTint, color: C.yellowInk),
+                const SizedBox(width: 12),
+                Expanded(child: Text(lookWhy(walk), style: body(14, color: C.yellowInk))),
+              ],
+            ),
+          ),
+        // a yellow walk's recording (docs/yellow-walk-plan.md); kept like every recording for FRAME_RETENTION_HOURS
+        if (canWatch(walk) && live != null)
+          CardBox(
+            child: Row(
+              children: [
+                const IconBox(Icons.play_circle_outline_rounded, bg: C.tile, color: C.inkSoft),
+                const SizedBox(width: 12),
+                Expanded(child: Text(tr.watchThisWalk, style: body(14, color: C.inkSoft))),
+                ChipBtn(tr.watch, arrow: true, onTap: () => go(
+                  context,
+                  WalkPlayerScreen(title: tr.walkAt(walk.time), load: () => live!.walkFrames(walk.id!)),
+                )),
+              ],
+            ),
+          ),
+        // a walk the server does not judge on its own (attention.WALK_MIN_STRIDES = 10) says its numbers are rough (U77)
+        if (walk.analysed && walk.id != null && walk.strides < walkMinStrides)
+          CardBox(
+            child: Row(
+              children: [
+                const IconBox(Icons.info_outline_rounded, bg: C.tile, color: C.inkSoft),
+                const SizedBox(width: 12),
+                Expanded(child: Text(tr.fewStridesNote(walk.strides), style: body(14, color: C.inkSoft))),
+              ],
+            ),
+          ),
         if (walk.tag == WalkTag.noResult)
-          CardBox(child: Text(walk.note ?? 'Too short to measure.', style: body(14, color: C.inkSoft)))
+          CardBox(child: Text(walk.note ?? tr.tooShortToMeasure, style: body(14, color: C.inkSoft)))
         else
           CardBox(
             padding: const EdgeInsets.all(14),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text('This walk', style: head(17, weight: FontWeight.w700)),
+                Text(tr.thisWalk, style: head(17, weight: FontWeight.w700)),
                 const SizedBox(height: 10),
                 GridView(
                   gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
@@ -166,7 +222,10 @@ class WalkDetailScreen extends StatelessWidget {
                   shrinkWrap: true,
                   physics: const NeverScrollableScrollPhysics(),
                   padding: EdgeInsets.zero,
-                  children: [for (final m in walkMetrics) _WalkTile(m, values == null ? m.walk : values[m.name] ?? '–')],
+                  children: [
+                    for (final m in walkMetrics)
+                      _WalkTile(m, values == null ? m.walk : values[m.name] ?? '–', off: walk.offMetrics.contains(m.name)),
+                  ],
                 ),
               ],
             ),
@@ -177,36 +236,37 @@ class WalkDetailScreen extends StatelessWidget {
 }
 
 class _WalkTile extends StatelessWidget {
-  const _WalkTile(this.m, this.value);
+  const _WalkTile(this.m, this.value, {this.off = false});
   final Metric m;
   final String value;
+  final bool off; // a yellow walk's metric that is off his usual walking
 
   @override
   Widget build(BuildContext context) {
     return Semantics(
       button: true,
-      label: '${m.name}: what this means',
+      label: tr.metricWhatMeans(m.label),
       child: Tap(
         onTap: () {
           if (value != '–') go(context, MetricScreen(m, value: value));
         },
         child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-          decoration: BoxDecoration(color: C.tile, borderRadius: BorderRadius.circular(14)),
+          decoration: BoxDecoration(color: off ? C.yellowTint : C.tile, borderRadius: BorderRadius.circular(14)),
           child: Stack(
             children: [
               Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Text(m.name, style: body(12, weight: FontWeight.w600, color: C.muted)),
+                  Text(m.label, style: body(12, weight: FontWeight.w600, color: C.muted)),
                   FittedBox(
                     fit: BoxFit.scaleDown,
                     child: Text.rich(
                       TextSpan(
                         children: [
                           ...aboutSpans(m), // small and grey (owner, 30 Nov 2026)
-                          TextSpan(text: value, style: head(20)),if (m.unit.isNotEmpty) TextSpan(text: ' ${m.unit}', style: body(12, color: C.muted))],
+                          TextSpan(text: value, style: head(20)),if (m.unit.isNotEmpty) TextSpan(text: ' ${m.unitText}', style: body(12, color: C.muted))],
                       ),
                     ),
                   ),
@@ -245,18 +305,18 @@ class MetricScreen extends StatelessWidget {
     // the value judged against the usual range shown, never a fixed "inside" (docs/app-issues.md U32)
     final flag = this.flag != Flag.none ? this.flag : (m.judge(value) ?? Flag.none);
     final (chip, ink, tint) = switch (m.kind) {
-      _ when flag == Flag.low => ('Lower than usual', C.yellowInk, C.yellowTint),
-      _ when flag == Flag.high => ('Higher than usual', C.yellowInk, C.yellowTint),
-      MetricKind.estimate => ('Estimate', C.link, C.skyTint),
-      MetricKind.notAccurate => ('Not accurate', const Color(0xFF6B5A1E), const Color(0xFFF6EED6)),
-      MetricKind.leftRight when demo.live => ('1.00 = even', C.link, C.skyTint),
-      MetricKind.leftRight => ('Close to even', C.greenInk, C.greenTint),
-      MetricKind.stance when demo.live => ('Rough value', C.link, C.skyTint),
-      _ when demo.live && isLearning(m.usual) => (notKnownYet, C.greyInk, C.greyTint),
-      _ => ('Usual range', C.greenInk, C.greenTint),
+      _ when flag == Flag.low => (tr.lowerThanUsual, C.yellowInk, C.yellowTint),
+      _ when flag == Flag.high => (tr.higherThanUsual, C.yellowInk, C.yellowTint),
+      MetricKind.estimate => (tr.estimate, C.link, C.skyTint),
+      MetricKind.notAccurate => (tr.notAccurate, const Color(0xFF6B5A1E), const Color(0xFFF6EED6)),
+      MetricKind.leftRight when demo.live => (tr.t100Even, C.link, C.skyTint),
+      MetricKind.leftRight => (tr.closeToEven, C.greenInk, C.greenTint),
+      MetricKind.stance when demo.live => (tr.roughValue, C.link, C.skyTint),
+      _ when demo.live && isLearning(m.usual) => (tr.notKnownYet, C.greyInk, C.greyTint),
+      _ => (tr.usualRange, C.greenInk, C.greenTint),
     };
     return SubPage(
-      title: m.name,
+      title: m.label,
       children: [
         CardBox(
           child: Column(
@@ -271,7 +331,7 @@ class MetricScreen extends StatelessWidget {
                         children: [
                           ...aboutSpans(m), // small and grey (owner, 30 Nov 2026)
                           TextSpan(text: value, style: head(34)),
-                          if (m.longUnit.isNotEmpty) TextSpan(text: ' ${m.longUnit}', style: body(14, color: C.muted)),
+                          if (m.longUnit.isNotEmpty) TextSpan(text: ' ${m.longUnitText}', style: body(14, color: C.muted)),
                         ],
                       ),
                     ),
@@ -283,7 +343,7 @@ class MetricScreen extends StatelessWidget {
               if (!inline) ...[
                 switch (m.kind) {
                   // the connected app has no band positions: its usual range in words (docs/app-issues.md U18)
-                  MetricKind.band when demo.live => Text(say(m.usual), style: body(13, color: C.muted)),
+                  MetricKind.band when demo.live => Text(say(m.usualText), style: body(13, color: C.muted)),
                   MetricKind.band => _Band(m, flag),
                   MetricKind.stance => _Stance(double.parse(value).round()),
                   MetricKind.leftRight => _LeftRight(double.parse(value)),
@@ -293,9 +353,9 @@ class MetricScreen extends StatelessWidget {
               ],
               Text(
                 say(switch (flag) {
-                  Flag.low => 'Below his usual range',
-                  Flag.high => 'Above his usual range',
-                  Flag.none => m.note,
+                  Flag.low => tr.belowHisUsualRange,
+                  Flag.high => tr.aboveHisUsualRange,
+                  Flag.none => m.noteText,
                 }),
                 style: body(13, color: C.muted),
               ),
@@ -309,7 +369,7 @@ class MetricScreen extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text('Last 7 days', style: head(17, weight: FontWeight.w700)),
+                Text(tr.last7Days, style: head(17, weight: FontWeight.w700)),
                 const SizedBox(height: 10),
                 _Week(m),
               ],
@@ -319,11 +379,11 @@ class MetricScreen extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              _Fact('What it means', say(m.meaning)),
+              _Fact(tr.whatItMeans, say(m.meaningText)),
               const SizedBox(height: 12),
-              _Fact(say('His usual'), say(m.usual)),
+              _Fact(say(tr.hisUsual), say(m.usualText)),
               const SizedBox(height: 12),
-              _Fact('How it is measured', say(m.how)),
+              _Fact(tr.howItIsMeasured, say(m.howText)),
             ],
           ),
         ),
@@ -399,7 +459,7 @@ class _Band extends StatelessWidget {
         const SizedBox(height: 6),
         Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [Text(m.lowWord, style: body(12, color: C.muted)), Text(m.highWord, style: body(12, color: C.muted))],
+          children: [Text(m.lowWordText, style: body(12, color: C.muted)), Text(m.highWordText, style: body(12, color: C.muted))],
         ),
       ],
     );
@@ -427,8 +487,8 @@ class _Stance extends StatelessWidget {
         Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
-            Text('Foot down $down%', style: body(12, color: C.muted)),
-            Text('Foot in the air ${100 - down}%', style: body(12, color: C.muted)),
+            Text(tr.footDown(down), style: body(12, color: C.muted)),
+            Text(tr.footInAir(100 - down), style: body(12, color: C.muted)),
           ],
         ),
       ],
@@ -447,8 +507,8 @@ class _LeftRight extends StatelessWidget {
     final longer = ((ratio >= 1 ? ratio : 1 / ratio) - 1) * 100;
     return Text(
       longer < 1
-          ? 'His left and right steps take about the same time.'
-          : "One side's steps take ${longer.round()} % longer than the other's.",
+          ? say(tr.hisLeftAndRightStepsTake)
+          : tr.oneSideLonger(longer.round()),
       style: body(14, weight: FontWeight.w600),
     );
   }
@@ -493,11 +553,11 @@ class _RecentState extends State<_Recent> {
           Row(
             children: [
               Expanded(
-                child: Text(_range == 0 ? 'Last 7 days' : 'Last 30 days', style: head(17, weight: FontWeight.w700)),
+                child: Text(_range == 0 ? tr.last7Days : tr.last30Days, style: head(17, weight: FontWeight.w700)),
               ),
-              choice(0, '7 days'),
+              choice(0, tr.t7Days),
               const SizedBox(width: 6),
-              choice(1, '30 days'),
+              choice(1, tr.t30Days),
             ],
           ),
           const SizedBox(height: 12),
@@ -505,7 +565,7 @@ class _RecentState extends State<_Recent> {
             m.series![_range],
             key: ValueKey(_range),
             digits: _digits(m.average),
-            unit: m.longUnit,
+            unit: m.longUnitText,
             height: 170,
           ),
         ],
@@ -535,7 +595,7 @@ class _Week extends StatelessWidget {
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
             for (final d in week?.labels ?? const ['Sat', 'Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Today'])
-              Text(d, style: body(11, color: C.muted)),
+              Text(weekdayText(d), style: body(11, color: C.muted)),
           ],
         ),
       ],

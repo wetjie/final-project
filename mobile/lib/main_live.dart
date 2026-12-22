@@ -3,6 +3,7 @@ import 'dart:io' show File;
 
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter/foundation.dart' show LicenseEntryWithLineBreaks, LicenseRegistry;
 import 'package:flutter/services.dart' show rootBundle;
 import 'package:google_fonts/google_fonts.dart';
@@ -10,21 +11,22 @@ import 'package:path_provider/path_provider.dart';
 import 'dart:ui' show PointerDeviceKind;
 
 import 'src/api/api_client.dart';
-import 'src/api/papa_go_api.dart';
+import 'src/api/gaitsafe_api.dart';
 import 'src/api/response_cache.dart';
 import 'src/api/token_store.dart';
 import 'src/firebase_push.dart';
 import 'src/push.dart';
 import 'src/session.dart';
 import 'ui/auth_screens.dart';
+import 'ui/language.dart';
 import 'ui/live.dart';
 import 'ui/sample_data.dart';
 import 'ui/shell.dart';
 import 'ui/tokens.dart';
 import 'ui/widgets.dart';
 
-/// The new design joined to the server. `main.dart` keeps the old screens until this is checked on a phone:
-/// `flutter run -t lib/main_live.dart --dart-define=API_BASE_URL=http://SERVER:5000/api/v1`
+/// The app joined to the server (`main.dart` opens it too):
+/// `flutter run --dart-define=API_BASE_URL=http://SERVER:5000/api/v1`
 const apiBaseUrl = String.fromEnvironment('API_BASE_URL');
 
 Future<void> main() async {
@@ -40,12 +42,13 @@ Future<void> main() async {
   // the last answers of the server, so the next opening shows them at once (docs/mobile-performance.md)
   final client = ApiClient(baseUrl: apiBaseUrl, tokens: SecureTokenStore())
     ..cache = ResponseCache(File('${dir.path}/last_data.json'));
-  final session = Session(PapaGoApi(client), push: push);
+  final session = Session(GaitSafeApi(client), push: push);
   live = LiveData(session);
   pullToRefresh = live!.refresh;
   AppLifecycleListener(onResume: live!.resumed); // lives as long as the app
   await live!.restoreTextScale(); // before the first frame, so the text does not jump (U42)
   await live!.restoreChecked(); // fall alerts already checked stay off Home
+  await loadLanguage(); // the last choice on this phone, also for the login page (LG-02)
   runApp(const GaitSafeApp());
 }
 
@@ -54,8 +57,16 @@ class GaitSafeApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
+    return ValueListenableBuilder<String>(valueListenable: language, builder: (context, code, _) => MaterialApp(
       title: 'GaitSafe AI',
+      locale: Locale(code),
+      supportedLocales: AppLocalizations.supportedLocales,
+      localizationsDelegates: const [
+        AppLocalizations.delegate,
+        GlobalMaterialLocalizations.delegate,
+        GlobalWidgetsLocalizations.delegate,
+        GlobalCupertinoLocalizations.delegate,
+      ],
       debugShowCheckedModeBanner: false,
       scrollBehavior: const _AnyPointer(),
       theme: ThemeData(
@@ -68,7 +79,7 @@ class GaitSafeApp extends StatelessWidget {
       ),
       builder: (context, child) => TextSizeScope(child: child!),
       home: const _Start(),
-    );
+    ));
   }
 }
 

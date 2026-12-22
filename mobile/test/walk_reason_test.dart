@@ -2,9 +2,9 @@
 // says why (still being analysed, not received in full, could not be analysed, or the quality check's own reason), its
 // real view, and no stride count.
 import 'package:flutter_test/flutter_test.dart';
-import 'package:papa_go/src/api/models.dart' as api;
-import 'package:papa_go/ui/live.dart';
-import 'package:papa_go/ui/sample_data.dart';
+import 'package:gaitsafe/src/api/models.dart' as api;
+import 'package:gaitsafe/ui/live.dart';
+import 'package:gaitsafe/ui/sample_data.dart';
 
 api.RecordingSummary rec({
   String status = 'done',
@@ -53,7 +53,7 @@ void main() {
         issue: {'code': 'low_frame_rate', 'message': 'The frame rate is 8.9 fps; at least 10 fps is needed.'},
       ),
     );
-    expect(w.reason, 'Low frame rate');
+    expect(w.reason, 'Choppy video'); // plain words since U82 (18 Dec 2026), was 'Low frame rate'
     expect(w.note, 'The frame rate is 8.9 fps; at least 10 fps is needed.');
     expect(w.direction, '');
   });

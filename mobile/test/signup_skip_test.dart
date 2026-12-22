@@ -2,8 +2,8 @@
 // button, the details other than the name are marked optional, and an empty name never tries to add a person.
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:papa_go/ui/auth_screens.dart';
-import 'package:papa_go/ui/tokens.dart';
+import 'package:gaitsafe/ui/auth_screens.dart';
+import 'package:gaitsafe/ui/tokens.dart';
 
 import 'demo_ui_test.dart' show loadRoboto, show;
 

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import 'tokens.dart';
+import 'language.dart';
 
 /// Placeholder for the camera snapshot: an empty corridor and a grey figure, never a real picture.
 class Snapshot extends StatelessWidget {
@@ -13,7 +14,7 @@ class Snapshot extends StatelessWidget {
   Widget build(BuildContext context) {
     return Semantics(
       button: onTap != null,
-      label: 'Snapshot from the corridor camera (placeholder picture). Play the recording',
+      label: tr.snapshotFromTheCorridorCameraPlaceholder,
       child: GestureDetector(
         onTap: onTap,
         child: ClipRRect(

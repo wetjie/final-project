@@ -1,4 +1,4 @@
-/// HTTP client for the Papa Go (GaitSafe AI) backend (`/api/v1`, docs/api.md).
+/// HTTP client for the GaitSafe AI backend (`/api/v1`, docs/api.md).
 ///
 /// Every response is the `{data, error, meta}` envelope. The access token is
 /// kept in memory only; the refresh token lives in a [TokenStore]. When the

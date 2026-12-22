@@ -1,6 +1,6 @@
 // docs/app-issues.md U10 (owner's phone, 22 Nov 2026): after one walk the day was "Not assessed" with no reason.
 import 'package:flutter_test/flutter_test.dart';
-import 'package:papa_go/ui/live.dart';
+import 'package:gaitsafe/ui/live.dart';
 
 void main() {
   test('a day not assessed yet says why and what helps', () {

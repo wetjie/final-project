@@ -14,8 +14,9 @@ import 'package:permission_handler/permission_handler.dart';
 
 import 'tokens.dart';
 import 'widgets.dart';
+import 'language.dart';
 
-// the same UUIDs as firmware/papa_go_cam/include/binding.h
+// the same UUIDs as firmware/gaitsafe_cam/include/binding.h
 final bindService = Uuid.parse('b5aaf270-5ea8-45b8-b5f0-521ac6f05ed6');
 final bindNetworks = Uuid.parse('92e865a1-8278-47bb-9663-835c57f1ba51');
 final bindConfig = Uuid.parse('9d19ce5c-e668-4f40-8e4d-b113faab4378');
@@ -107,23 +108,23 @@ class BleCameraFinder implements CameraFinder {
   Future<String?> ready() async {
     final asked = await [Permission.bluetoothScan, Permission.bluetoothConnect].request();
     if (asked.values.any((s) => !s.isGranted)) {
-      return 'Allow "Nearby devices" for GaitSafe AI to find the camera.';
+      return tr.allowNearbyDevicesForGaitsafeAi;
     }
     await Permission.locationWhenInUse.request(); // only Android 11 and older need it for a scan
     final status = await _ble.statusStream.firstWhere((s) => s != BleStatus.unknown);
     return switch (status) {
       BleStatus.ready => null,
-      BleStatus.poweredOff => 'Turn on Bluetooth to find the camera.',
-      BleStatus.locationServicesDisabled => 'Turn on Location to find the camera (older Android).',
-      BleStatus.unauthorized => 'Allow "Nearby devices" for GaitSafe AI to find the camera.',
-      _ => 'This phone cannot use Bluetooth here.',
+      BleStatus.poweredOff => tr.turnOnBluetoothToFindThe,
+      BleStatus.locationServicesDisabled => tr.turnOnLocationToFindThe,
+      BleStatus.unauthorized => tr.allowNearbyDevicesForGaitsafeAi,
+      _ => tr.thisPhoneCannotUseBluetoothHere,
     };
   }
 
   @override
   Stream<FoundCamera> scan() => _ble
       .scanForDevices(withServices: [bindService], scanMode: ScanMode.lowLatency, requireLocationServicesEnabled: false)
-      .map((d) => FoundCamera(d.id, d.name.isEmpty ? 'Camera' : d.name));
+      .map((d) => FoundCamera(d.id, d.name.isEmpty ? tr.camera : d.name));
 
   @override
   Future<CameraLink> connect(FoundCamera c) async {
@@ -183,7 +184,7 @@ class _BleLink implements CameraLink {
     } catch (e) {
       bindLog('write failed: $e');
       done.ignore();
-      throw BindFailure('The settings did not reach the camera over Bluetooth ($e).');
+      throw BindFailure(tr.settingsNotReached(e));
     }
     try {
       return resultOf(await done);
@@ -258,7 +259,7 @@ class _BindCameraScreenState extends State<BindCameraScreen> {
       (c) {
         if (_found.every((x) => x.id != c.id)) _set(() => _found.add(c));
       },
-      onError: (Object _) => _set(() => _problem = 'Bluetooth search stopped. Try again.'),
+      onError: (Object _) => _set(() => _problem = tr.bluetoothSearchStoppedTryAgain),
     );
   }
 
@@ -278,7 +279,7 @@ class _BindCameraScreenState extends State<BindCameraScreen> {
     } catch (e) {
       _set(() {
         _step = _Step.start;
-        _problem = 'Could not connect to the camera ($e). Hold its button for 5 s again, then search.';
+        _problem = tr.couldNotConnectCamera(e);
       });
     }
   }
@@ -296,7 +297,7 @@ class _BindCameraScreenState extends State<BindCameraScreen> {
     } catch (e) {
       return _set(() {
         _step = _Step.wifi;
-        _problem = e is BindFailure ? e.message : 'Bluetooth error: $e';
+        _problem = e is BindFailure ? e.message : tr.bluetoothError(e);
       });
     }
     bindLog('result $r');
@@ -308,20 +309,20 @@ class _BindCameraScreenState extends State<BindCameraScreen> {
     _set(() {
       _step = _Step.wifi;
       _problem = switch (r) {
-        BindResult.wrongPassword => 'The camera could not join "$ssid": the password was not accepted.',
+        BindResult.wrongPassword => tr.wifiWrongPassword(ssid),
         BindResult.wifiFull =>
-          '"$ssid" is full: too many devices are connected. Raise its device limit or disconnect one, then try again.',
+          tr.wifiFull(ssid),
         BindResult.wifiOther =>
-          'The camera could not join "$ssid". It works only with 2.4 GHz home Wi-Fi with a password; try again closer to the router.',
-        BindResult.networkNotFound => 'The camera cannot see "$ssid" any more. Move it closer to the router.',
-        BindResult.wrongKey => 'GaitSafe AI did not accept the camera. Add the camera again.',
+          tr.wifiOther(ssid),
+        BindResult.networkNotFound => tr.wifiNotFound(ssid),
+        BindResult.wrongKey => tr.gaitsafeAiDidNotAcceptThe,
         BindResult.serverUnreachable =>
           widget.api.startsWith('https://')
-              ? 'The camera joined "$ssid" but cannot reach GaitSafe AI. Check that this Wi-Fi has internet, then try again.'
+              ? tr.cannotReachServer(ssid)
               // a local test setup (http://<computer>): the developer's hint stays
-              : 'The camera joined "$ssid" but cannot reach ${widget.api}. That computer must be on the same Wi-Fi.',
-        BindResult.badSettings => 'The camera did not understand the settings. Try again.',
-        _ => 'No answer from the camera. If its light turned green it is bound; otherwise try again.',
+              : tr.cannotReachComputer(ssid, widget.api),
+        BindResult.badSettings => tr.theCameraDidNotUnderstandThe,
+        _ => tr.noAnswerFromTheCameraIf,
       };
     });
   }
@@ -329,16 +330,16 @@ class _BindCameraScreenState extends State<BindCameraScreen> {
   @override
   Widget build(BuildContext context) {
     return SubPage(
-      title: 'Bind ${widget.cameraName}',
+      title: tr.bindName(widget.cameraName),
       children: [
         ...switch (_step) {
           _Step.start || _Step.searching => _searchPage(),
-          _Step.connecting => [_note('Connecting to the camera…')],
+          _Step.connecting => [_note(tr.connectingToTheCamera)],
           _Step.wifi => _wifiPage(),
-          _Step.sending => [_note('The camera is connecting to the Wi-Fi (up to 30 s)…')],
+          _Step.sending => [_note(tr.theCameraIsConnectingToThe)],
           _Step.done => [
-            _note('Bound. The camera restarts and shows as online in about 30 s.'),
-            SoftButton('Done', onTap: () => Navigator.pop(context)),
+            _note(tr.boundTheCameraRestartsAndShows),
+            SoftButton(tr.done, onTap: () => Navigator.pop(context)),
           ],
         },
         if (_problem != null) Text(_problem!, style: body(13, color: C.redAction)),
@@ -349,36 +350,36 @@ class _BindCameraScreenState extends State<BindCameraScreen> {
   Widget _note(String text) => CardBox(child: Text(text, style: body(14, color: C.inkSoft)));
 
   List<Widget> _searchPage() => [
-    _note('Hold the button on the camera for 5 seconds, until its light blinks blue. Keep this phone near it.'),
+    _note(tr.holdTheButtonOnTheCamera),
     if (_step == _Step.searching)
       RowsCard(
         rows: [
           if (_found.isEmpty)
-            const RowTile(
+            RowTile(
               leading: IconBox(Icons.bluetooth_searching_rounded, bg: C.skyTint, color: C.link),
-              title: 'Searching…',
+              title: tr.searching,
               chevron: false,
             ),
           for (final c in _found)
             RowTile(
               leading: const IconBox(Icons.videocam_outlined, bg: C.tealTint, color: C.teal),
               title: c.name,
-              subtitle: 'Tap to bind',
+              subtitle: tr.tapToBind,
               onTap: () => _pick(c),
             ),
         ],
       ),
-    if (_step == _Step.start) SoftButton('Search for the camera', onTap: _search),
+    if (_step == _Step.start) SoftButton(tr.searchForTheCamera, onTap: _search),
   ];
 
   List<Widget> _wifiPage() => [
-    _note('Choose the home Wi-Fi for the camera. The password goes only to the camera; it is not saved.'),
+    _note(tr.chooseTheHomeWiFiFor),
     RowsCard(
       rows: [
         if (_networks.isEmpty)
-          const RowTile(
+          RowTile(
             leading: IconBox(Icons.wifi_off_rounded, bg: C.redTint, color: C.redAction),
-            title: 'The camera sees no Wi-Fi',
+            title: tr.theCameraSeesNoWiFi,
             chevron: false,
           ),
         for (final n in _networks)
@@ -386,8 +387,8 @@ class _BindCameraScreenState extends State<BindCameraScreen> {
             leading: IconBox(n.open ? Icons.wifi_rounded : Icons.wifi_password_rounded, bg: C.skyTint, color: C.link),
             title: n.ssid,
             subtitle: n.enterprise
-                ? 'Needs a sign-in: not supported'
-                : (n.rssi >= -60 ? 'Strong' : (n.rssi >= -75 ? 'Fair' : 'Weak')),
+                ? tr.needsASignInNotSupported
+                : (n.rssi >= -60 ? tr.strong : (n.rssi >= -75 ? tr.fair : tr.weak)),
             trailing: n.ssid == _ssid ? const Icon(Icons.check_rounded, color: C.violetLink) : null,
             chevron: false,
             onTap: n.enterprise ? null : () => _set(() => _ssid = n.ssid),
@@ -395,8 +396,8 @@ class _BindCameraScreenState extends State<BindCameraScreen> {
       ],
     ),
     if (_networks.any((n) => n.ssid == _ssid && !n.open))
-      Field(label: 'Wi-Fi password', icon: Icons.lock_outline_rounded, hint: 'Password of $_ssid', password: true,
+      Field(label: tr.wiFiPassword, icon: Icons.lock_outline_rounded, hint: tr.passwordOf('$_ssid'), password: true,
           onChanged: (v) => _password = v),
-    if (_ssid != null) SoftButton('Bind camera', onTap: _send),
+    if (_ssid != null) SoftButton(tr.bindCamera, onTap: _send),
   ];
 }

@@ -2,19 +2,23 @@
 /// not measured shows as a dash. The model's day result stays out of the alerts (MODEL_FLAG_ALERTS=off).
 library;
 
+import 'dart:async' show Completer, unawaited;
+
 import 'package:flutter/foundation.dart';
 import 'package:intl/intl.dart';
 
 import '../src/api/api_client.dart' show ApiClient, ApiException;
 import '../src/api/models.dart' as api;
-import '../src/api/papa_go_api.dart' show PapaGoApi;
+import '../src/api/gaitsafe_api.dart' show GaitSafeApi;
+import '../src/push.dart' show PushMessage;
 import '../src/session.dart';
 import 'camera_binding.dart';
 import 'camera_picture.dart';
 import 'walk_player.dart';
+import 'language.dart';
 import 'sample_data.dart';
 
-/// Set by `main.dart`; null in the sample build.
+/// Set by `main_live.dart`; null in the sample build.
 LiveData? live;
 
 /// The days the person's alerts mark: a sway check outranks a walking change. Simulated alerts (tests, demo devices)
@@ -36,18 +40,39 @@ Map<String, Day> dayKindsFrom(Iterable<api.AlertItem> inbox) {
   return kinds;
 }
 
+/// The inbox as the list shows it: a "Fall video ready" whose fall alert is in the list is folded into that alert,
+/// which gets the video (docs/app-issues.md U80: each fall showed twice).
+List<api.AlertItem> visibleInbox(List<api.AlertItem> inbox) {
+  final ids = {for (final a in inbox) a.id};
+  return [
+    for (final a in inbox)
+      if (!(a.alertType == 'fall_video_ready' && ids.contains('${a.details?['live_alert'] ?? ''}'))) a,
+  ];
+}
+
+/// What made each red day red: a possible fall, a sway alert or both (docs/app-issues.md U74). Same days and same
+/// simulated rule as [dayKindsFrom].
+Map<String, Set<RedBy>> redReasonsFrom(Iterable<api.AlertItem> inbox) {
+  final reasons = <String, Set<RedBy>>{};
+  for (final a in inbox.where((a) => !a.isSimulated)) {
+    final by = switch (a.alertType) { 'possible_fall' => RedBy.fall, 'sway_change' => RedBy.sway, _ => null };
+    if (by != null) reasons.putIfAbsent(_dayLabel.format(a.createdAt), () => {}).add(by);
+  }
+  return reasons;
+}
+
 /// Short labels of the gait engine's quality issue codes; the walk's page shows the engine's own sentence.
-const _issueLabels = {
-  'too_short': 'Too short',
-  'too_long': 'Too long',
-  'low_frame_rate': 'Low frame rate',
-  'no_person': 'No one seen',
-  'body_not_in_frame': 'Body out of view',
-  'low_pose_coverage': 'Body unclear',
-  'low_leg_visibility': 'Legs unclear',
-  'unsupported_view': 'No clear view',
-  'too_dark': 'Too dark',
-  'too_bright': 'Too bright',
+Map<String, String> get _issueLabels => {
+  'too_short': tr.tooShort,
+  'too_long': tr.tooLong,
+  'low_frame_rate': tr.lowFrameRate,
+  'no_person': tr.noOneSeen,
+  'body_not_in_frame': tr.bodyOutOfView,
+  'low_pose_coverage': tr.bodyUnclear,
+  'low_leg_visibility': tr.legsUnclear,
+  'unsupported_view': tr.noClearView,
+  'too_dark': tr.tooDark,
+  'too_bright': tr.tooBright,
 };
 
 /// One recording as a walk of the day. A walk without a measured result says why (docs/app-issues.md U22): still
@@ -58,85 +83,135 @@ Walk walkFrom(api.RecordingSummary r, {bool sway = false, String? fallAlert}) {
   if (fallAlert != null) {
     return Walk(time, true, WalkTag.fall, strides: r.cycles ?? 0, id: r.id, view: r.view, alert: fallAlert);
   }
+  if (r.qualityPassed == true && !sway && r.attentionLevel == 'yellow') {
+    // docs/yellow-walk-plan.md: off his usual walking (or, before his own range exists, the model's flag)
+    return Walk(time, true, WalkTag.look, strides: r.cycles ?? 0, id: r.id, view: r.view,
+        offMetrics: [for (final m in r.attentionMetrics) metricName(m)], lookBasis: r.attentionBasis);
+  }
   if (r.qualityPassed == true) {
     return Walk(time, true, sway ? WalkTag.bigSway : WalkTag.asUsual, strides: r.cycles ?? 0, id: r.id, view: r.view);
   }
   final (reason, note) = switch (r.status) {
-    'receiving' || 'queued' || 'processing' => ('Analysing', 'This walk is still being received or analysed.'),
+    'receiving' || 'queued' || 'processing' => (tr.analysing, tr.thisWalkIsStillBeingReceived),
     'failed' when r.errorCode == 'upload_incomplete' => (
-      'Not received',
-      'The camera did not send this walk in full, so it could not be analysed.',
+      tr.notReceived,
+      tr.theCameraDidNotSendThis,
     ),
-    'failed' => ('Not analysed', 'This walk could not be analysed.'),
-    _ => (_issueLabels[r.issueCode] ?? 'Not measured', r.issueMessage ?? 'This walk did not pass the quality check.'),
+    'failed' => (tr.notAnalysed, tr.thisWalkCouldNotBeAnalysed),
+    _ => (_issueLabels[r.issueCode] ?? tr.notMeasured, r.issueMessage ?? tr.thisWalkDidNotPassThe),
   };
   return Walk(time, true, WalkTag.noResult, strides: 0, id: r.id, reason: reason, note: note);
+}
+
+/// The app's name of a server metric (the metrics a yellow walk or day can name).
+String metricName(String apiName) => switch (apiName) {
+      'step_time' => 'Step time',
+      'step_time_symmetry_ratio' => sampleLeftRight.name,
+      _ => _sources.where((s) => s.apiName == apiName).firstOrNull?.base.name ?? apiName,
+    };
+
+/// Why a walk is yellow, in one sentence (docs/yellow-walk-plan.md).
+String lookWhy(Walk w) => w.lookBasis == 'model'
+    ? say(tr.differsFromTheWalkingOfHealthy)
+    : say(tr.differentFromHisUsualWalking) + (w.offMetrics.isEmpty ? tr.fullStop : tr.colonMetrics(w.offMetrics.map(metricWords).join(tr.listSep)) + tr.fullStop);
+
+/// The yellow days of the day results (docs/yellow-walk-plan.md): Home's yellow comes from these, not from a
+/// notification. Simulated days never colour a real day.
+Map<String, DayLook> dayLooksFrom(api.DayAssessments assessed) {
+  final looks = <String, DayLook>{};
+  for (final a in [...assessed.days, ...assessed.today]) {
+    if (a.simulated || a.attentionLevel != 'yellow') continue;
+    final key = _dayLabel.format(a.date);
+    final before = looks[key];
+    looks[key] = DayLook(a.attentionBasis ?? before?.basis ?? 'own_range',
+        {...?before?.metrics, for (final m in a.attentionMetrics) metricName(m)});
+  }
+  return looks;
 }
 
 /// A day's colour: its alerts first; otherwise "No alert" only when at least one walk was analysed, else too few
 /// (docs/app-issues.md U33: a day of failed uploads said "No alert").
 /// The app's title and kind for a server alert type (docs/app-issues.md U44: device_online is calm news).
 (String, AlertKind) alertTitleKind(String type) => switch (type) {
-      'sway_change' => ('Check on him', AlertKind.check),
-      'possible_fall' => ('Possible fall', AlertKind.check), // experimental (owner's decision, 30 Nov 2026)
-      'fall_video_ready' => ('Fall video ready', AlertKind.check), // the live alert's walk is in (LF-09)
-      'gait_change' => ('Walking changed', AlertKind.look),
-      'device_offline' => ('Camera off', AlertKind.camera),
-      'device_online' => ('Camera back on', AlertKind.cameraBack),
-      'day_result' => ('Daily walking check', AlertKind.info),
-      _ => ('Please take a look', AlertKind.look),
+      'sway_change' => (tr.checkOnHim, AlertKind.check),
+      'possible_fall' => (tr.possibleFall, AlertKind.check), // experimental (owner's decision, 30 Nov 2026)
+      'fall_video_ready' => (tr.fallVideoReady, AlertKind.check), // the live alert's walk is in (LF-09)
+      'gait_change' => (tr.walkingChanged, AlertKind.look),
+      'device_offline' => (tr.cameraOff, AlertKind.camera),
+      'device_online' => (tr.cameraBackOn, AlertKind.cameraBack),
+      'day_result' => (tr.dailyWalkingCheck, AlertKind.info),
+      _ => (tr.pleaseTakeALook, AlertKind.look),
     };
 
-Day dayKind(String key, Map<String, Day> alertKinds, Map<String, List<Walk>> walksByDay) =>
-    alertKinds[key] ?? ((walksByDay[key] ?? const []).any((w) => w.analysed) ? Day.clear : Day.tooFew);
+Day dayKind(String key, Map<String, Day> alertKinds, Map<String, List<Walk>> walksByDay,
+        {Map<String, DayLook> looks = const {}}) =>
+    alertKinds[key] ??
+    (looks.containsKey(key)
+        ? Day.look
+        : (walksByDay[key] ?? const []).any((w) => w.analysed)
+            ? Day.clear
+            : Day.tooFew);
 
 /// The model's day result in words; a day not assessed says why (docs/app-issues.md U10: one walk gave too few
 /// whole steps per foot and too few steady strides, and the app only said "Not assessed").
 String dayResultText(String outcome, int walks, {required bool isFinal}) {
-  final n = walks == 1 ? '1 walk' : '$walks walks';
-  final soFar = isFinal ? '' : ' so far';
   return switch (outcome) {
-    'flagged' => 'Flagged, $n$soFar',
-    'no_flag_raised' => 'No flag raised, $n$soFar',
-    _ => isFinal
-        ? 'Not assessed: too few usable steps that day ($n)'
-        : 'Not assessed yet: too few usable steps ($n$soFar). A few more walks towards the camera are needed',
+    'flagged' => isFinal ? tr.dayFlagged(walks) : tr.dayFlaggedSoFar(walks),
+    'no_flag_raised' => isFinal ? tr.dayNoFlag(walks) : tr.dayNoFlagSoFar(walks),
+    _ => isFinal ? tr.dayNotAssessed(walks) : tr.dayNotAssessedYet(walks),
   };
 }
+
+/// The sway alert's sentence: when in the walk, and against how many earlier walks.
+String _swayNote(String? atS, int? walks) => switch ((atS, walks)) {
+      (null, null) => say(tr.swayNoteEarlier),
+      (final s?, null) => say(tr.swayNoteEarlierAt(s)),
+      (null, final n?) => say(tr.swayNoteLast(n)),
+      (final s?, final n?) => say(tr.swayNoteLastAt(s, n)),
+    };
+
+/// A camera's last contact for the screens: its day and time in the chosen language.
+String _seen(DateTime t) => language.value == 'zh'
+    ? '${dayText(_dayLabel.format(t))} ${_time.format(t)}'
+    : '${_dayLabel.format(t)}, ${_time.format(t)}';
 
 /// The one short line of an alert in the list (docs/app-issues.md U6); the full message is in the detail.
 String alertSummary(api.AlertItem a) {
   final score = a.swayScore, limit = a.swayLimit;
   if (a.alertType == 'sway_change' && score != null && limit != null) {
-    return 'Swayed more than usual on a walk (score ${score.toStringAsFixed(2)}, usual up to ${limit.toStringAsFixed(2)})';
+    return tr.swayedMoreSummary(score.toStringAsFixed(2), limit.toStringAsFixed(2));
   }
   final m = a.message.trim();
   final end = m.indexOf('. ');
   return end < 0 ? m : m.substring(0, end + 1);
 }
 
-/// Home's state: unread alerts first; "Camera off" only when no camera of the person is online and at least one has
+/// Home's state: unread alerts first; tr.cameraOff only when no camera of the person is online and at least one has
 /// dropped out (docs/app-issues.md U4: a leftover camera entry offline made Home grey while the board worked).
 /// The red and the yellow alert shown on Home. A red one (possible fall, big sway) stays until the family presses
 /// "I checked", not just until it is read (owner, 6 Dec 2026: "首页没看见"); a yellow one goes once read.
+/// A possible fall nobody checked stays past midnight, for the week the card below shows (docs/app-issues.md U93).
 (AlertItem?, AlertItem?) homeBanners(List<AlertItem> alerts, {required Set<String> checked,
     Set<String> simulated = const {}}) {
   bool today(AlertItem a) => a.group == 'Today' && !simulated.contains(a.id);
-  final red = alerts.where((a) => today(a) && a.kind == AlertKind.check && !checked.contains(a.id)).firstOrNull;
+  bool openFall(AlertItem a) => a.fall && a.age < 7 && !simulated.contains(a.id);
+  final red = alerts.where((a) => (today(a) || openFall(a)) && a.kind == AlertKind.check && !checked.contains(a.id)).firstOrNull;
   final look = alerts.where((a) => today(a) && a.kind == AlertKind.look && a.unread).firstOrNull;
   return (red, look);
 }
 
-HomeState homeStateFor({required bool red, required bool look, required List<String> cameras}) {
+HomeState homeStateFor({required bool red, required bool look, bool dayLook = false,
+    required List<String> cameras}) {
   if (red) return HomeState.red;
-  if (look) return HomeState.yellow;
+  // dayLook: today is yellow, without a notification (docs/yellow-walk-plan.md)
+  if (look || dayLook) return HomeState.yellow;
   if (cameras.contains('offline') && !cameras.contains('online')) return HomeState.grey;
   return HomeState.green;
 }
 
 const dash = '–';
-final _dayLabel = DateFormat('EEE d MMM');
-final _time = DateFormat('HH:mm');
+final _dayLabel = DateFormat('EEE d MMM', 'en_US'); // day keys stay English (LG-04)
+final _time = DateFormat('HH:mm', 'en_US');
 
 String _fmt(double? v, int digits) => v == null ? dash : v.toStringAsFixed(digits);
 
@@ -144,14 +219,14 @@ String _fmt(double? v, int digits) => v == null ? dash : v.toStringAsFixed(digit
 /// measure's own baseline entry counts: an estimate has none and is never given another measure's days.
 (String, double?, double?) usualFrom(api.BaselineReport report, String apiName, String unit, int digits) {
   final mine = report.metrics.where((m) => m.metric == apiName).firstOrNull;
-  if (mine == null) return ('This is an estimate, so it is not compared with his usual.', null, null);
+  if (mine == null) return (tr.thisIsAnEstimateSoIt, null, null);
   if (mine.mean != null) {
     final sd = mine.sd ?? 0;
     final (lo, hi) = (_fmt(mine.mean! - sd, digits), _fmt(mine.mean! + sd, digits));
-    return ('About $lo to $hi $unit.', double.tryParse(lo), double.tryParse(hi));
+    return (tr.aboutRange(lo, hi, metricWords(unit)), double.tryParse(lo), double.tryParse(hi));
   }
   if (mine.baselineDays < mine.neededDays) {
-    return ('$notKnownYet: his usual range appears after ${mine.neededDays} days of walks (${mine.baselineDays} so far).', null, null);
+    return (tr.notKnownYetDays(mine.neededDays, mine.baselineDays), null, null);
   }
   return (notKnownYetText, null, null);
 }
@@ -188,7 +263,31 @@ class LiveData {
     demo.toggles['clips'] = false; // alert recordings start off in the connected app
     // A push tapped, or arriving while the app is open: fetch again so the new alert is listed (real phone, 19 Nov 2026).
     session.alertOpened.addListener(_afterPush);
-    session.push.received.listen((_) => _afterPush());
+    session.push.received.listen((m) {
+      _afterPush();
+      if (m.isFall && session.state == SessionState.signedIn) fallPushed.value = m;
+    });
+  }
+
+  /// The newest possible fall pushed while the app is open; the shell shows it as a red window (docs/app-issues.md U89).
+  final fallPushed = ValueNotifier<PushMessage?>(null);
+
+  /// This alert once it is listed: the push comes before the alerts are fetched. Null when it does not come in time.
+  Future<AlertItem?> listedAlert(String? id) async {
+    AlertItem? find() => demo.alerts.where((a) => a.id == id).firstOrNull;
+    final found = Completer<AlertItem?>();
+    void look() {
+      final a = find();
+      if (a != null && !found.isCompleted) found.complete(a);
+    }
+
+    look();
+    demo.addListener(look);
+    try {
+      return await found.future.timeout(const Duration(seconds: 6), onTimeout: () => null);
+    } finally {
+      demo.removeListener(look);
+    }
   }
 
   /// The app is back in front (screen unlocked, from another app): Home shows today with fresh data (U1).
@@ -228,8 +327,8 @@ class LiveData {
   Future<void>? _yearLoading;
 
   // While the app opens, the loader reads the answers kept on the phone (docs/mobile-performance.md, 28 Nov 2026).
-  PapaGoApi? _kept;
-  PapaGoApi get _api => _kept ?? session.api;
+  GaitSafeApi? _kept;
+  GaitSafeApi get _api => _kept ?? session.api;
 
   /// Everything, trends included. Errors reach the caller as ApiException.
   Future<void> load() async {
@@ -249,7 +348,7 @@ class LiveData {
   Future<bool> openFromCache() async {
     final cache = session.api.client.cache;
     if (cache == null || cache.isEmpty) return false;
-    final kept = PapaGoApi(ApiClient.fromCache(cache));
+    final kept = GaitSafeApi(ApiClient.fromCache(cache));
     if (!await session.startFromCache(kept)) return false;
     _kept = kept;
     try {
@@ -350,7 +449,7 @@ class LiveData {
           activity: c.activityState,
           activityEstimated: c.activityEstimated,
           lastSeenAt: c.lastSeenAt,
-          lastSeen: c.lastSeenAt == null ? null : '${_dayLabel.format(c.lastSeenAt!)}, ${_time.format(c.lastSeenAt!)}',
+          lastSeen: c.lastSeenAt == null ? null : _seen(c.lastSeenAt!),
         ),
       ]
       ..family = [
@@ -358,7 +457,7 @@ class LiveData {
           if (n != member?.fullName) FamilyMember(n, ''),
       ];
 
-    final alerts = [for (final a in inbox) _alert(a, now)];
+    final alerts = [for (final a in visibleInbox(inbox)) _alert(a, now)];
     _swaySessions = {
       for (final a in inbox)
         if (a.alertType == 'sway_change' && a.sessionId != null) a.sessionId!,
@@ -372,12 +471,15 @@ class LiveData {
       byDay.putIfAbsent(_dayLabel.format(r.capturedAt), () => []).add(_walk(r));
     }
     final dayKinds = dayKindsFrom(inbox);
+    final redReasons = redReasonsFrom(inbox);
+    final looks = dayLooksFrom(assessed);
     final days = <DayRow>[];
     for (var i = 0; i < 30; i++) {
       final date = DateTime(now.year, now.month, now.day - i);
       final key = _dayLabel.format(date);
-      final kind = dayKind(key, dayKinds, byDay);
-      days.add(DayRow(i == 0 ? 'Today, $key' : key, kind));
+      final kind = dayKind(key, dayKinds, byDay, looks: looks);
+      days.add(DayRow(i == 0 ? 'Today, $key' : key, kind,
+          redBy: kind == Day.check ? redReasons[key] ?? const {} : const {}));
     }
 
     final swayByDay = <String, double>{};
@@ -410,10 +512,12 @@ class LiveData {
       walks: byDay,
       alerts: alerts,
       metrics: _withSway(_trendMetrics),
-      home: homeStateFor(red: red != null, look: look != null, cameras: [for (final c in devices) c.status]),
+      home: homeStateFor(red: red != null, look: look != null, dayLook: looks.containsKey(_dayLabel.format(now)),
+          cameras: [for (final c in devices) c.status]),
       todayLabel: _dayLabel.format(now),
       dayValues: _dayValues(),
       dayResults: dayResults,
+      dayLooks: looks,
     );
     if (!_opened) {
       _opened = true;
@@ -555,22 +659,22 @@ class LiveData {
     return AlertItem(
       a.id,
       title,
-      age <= 1 ? _time.format(a.createdAt) : _dayLabel.format(a.createdAt),
+      age <= 1 ? _time.format(a.createdAt) : dayText(_dayLabel.format(a.createdAt)),
       a.message,
       kind,
       age == 0 ? 'Today' : (age == 1 ? 'Yesterday' : _dayLabel.format(a.createdAt)), // one header per day (U7)
       unread: !a.isRead,
       sway: score == null ? dash : score.toStringAsFixed(2),
-      swayUsual: limit == null ? dash : 'up to ${limit.toStringAsFixed(2)}',
+      swayUsual: limit == null ? dash : tr.upTo(limit.toStringAsFixed(2)),
       swayNote: score == null
           ? null
-          : 'He swayed more on this walk${a.swayAtS == null ? '' : ' (${a.swayAtS!.toStringAsFixed(0)} s in)'} than on any of '
-              '${a.swayWalks == null ? 'his earlier' : 'his last ${a.swayWalks}'} walks. The sway check is new and can be wrong. '
-              'This is not a diagnosis.',
+          : _swayNote(a.swayAtS?.toStringAsFixed(0), a.swayWalks),
       summary: alertSummary(a),
       sessionId: a.sessionId,
       snapshot: a.hasSnapshot,
       live: a.isLive,
+      fall: a.alertType == 'possible_fall' || a.alertType == 'fall_video_ready',
+      age: age,
     );
   }
 
@@ -612,6 +716,19 @@ class LiveData {
     demo
       ..cameraOfflineAfterS = s.cameraOfflineAfterS
       ..retentionHours = s.retentionHours;
+    if (s.language != language.value) unawaited(chooseLanguage(s.language)); // the account's choice (LG-02)
+  }
+
+  /// The language chosen in Settings: the app switches at once, and the account keeps it for alerts and pushes.
+  Future<void> setLanguage(String code) async {
+    await chooseLanguage(code);
+    try {
+      await session.api.updateSettings({'language': code});
+      await load(); // the walks and days are written again in the new language
+      demo.changed();
+    } catch (_) {
+      // kept on this phone; the account gets it with the next choice
+    }
   }
 
   Future<void> _toggle(String key, bool on) async {
@@ -632,7 +749,7 @@ class LiveData {
     api.Recording? kept;
     if (cache != null) {
       try {
-        kept = await PapaGoApi(ApiClient.fromCache(cache)).recording(id);
+        kept = await GaitSafeApi(ApiClient.fromCache(cache)).recording(id);
       } on ApiException {
         kept = null;
       }
@@ -775,7 +892,7 @@ class LiveData {
       activity: d.activityState,
       activityEstimated: d.activityEstimated,
       lastSeenAt: d.lastSeenAt,
-      lastSeen: d.lastSeenAt == null ? null : '${_dayLabel.format(d.lastSeenAt!)}, ${_time.format(d.lastSeenAt!)}',
+      lastSeen: d.lastSeenAt == null ? null : _seen(d.lastSeenAt!),
     );
   }
 

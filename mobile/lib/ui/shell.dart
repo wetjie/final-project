@@ -3,12 +3,14 @@ import 'package:flutter/material.dart';
 
 import 'alert_screens.dart';
 import 'analysis_screen.dart';
+import 'fall_warning.dart';
 import 'home_screen.dart';
 import 'live.dart';
 import 'profile_screens.dart';
 import 'sample_data.dart';
 import 'tokens.dart';
 import 'widgets.dart';
+import 'language.dart';
 
 class Shell extends StatefulWidget {
   const Shell({super.key});
@@ -39,24 +41,52 @@ class _ShellState extends State<Shell> {
     if (mounted) _select(2);
   }
 
+  bool _warning = false;
+
+  /// A possible fall pushed while the app is open: the red window over whatever page is shown (docs/app-issues.md U89).
+  void _warnOfFall() {
+    final l = live;
+    if (!mounted || l == null || l.fallPushed.value == null) return;
+    playAlert();
+    if (_warning) return; // the open window follows the newest fall
+    _warning = true;
+    showDialog<void>(
+      context: context,
+      barrierDismissible: false, // an accidental tap must not close it
+      builder: (dialog) => FallWarning(
+        message: l.fallPushed,
+        onOpen: () async {
+          final alert = await l.listedAlert(l.fallPushed.value?.id);
+          if (!mounted || !dialog.mounted) return;
+          Navigator.pop(dialog);
+          if (alert != null) return go(context, AlertDetailScreen(alert));
+          Navigator.popUntil(context, (r) => r.isFirst);
+          _select(2);
+        },
+      ),
+    ).whenComplete(() => _warning = false);
+  }
+
   @override
   void initState() {
     super.initState();
+    live?.fallPushed.addListener(_warnOfFall);
     live?.session.alertOpened.addListener(_showAlerts);
   }
 
   @override
   void dispose() {
+    live?.fallPushed.removeListener(_warnOfFall);
     live?.session.alertOpened.removeListener(_showAlerts);
     _pages.dispose();
     super.dispose();
   }
 
-  static const _items = [
-    (Icons.home_outlined, Icons.home_rounded, 'Home'),
-    (Icons.insights_outlined, Icons.insights_rounded, 'Analysis'),
-    (Icons.notifications_none_rounded, Icons.notifications_rounded, 'Notifications'),
-    (Icons.person_outline_rounded, Icons.person_rounded, 'Profile'),
+  static List<(IconData, IconData, String)> get _items => [
+    (Icons.home_outlined, Icons.home_rounded, tr.home),
+    (Icons.insights_outlined, Icons.insights_rounded, tr.analysis),
+    (Icons.notifications_none_rounded, Icons.notifications_rounded, tr.notifications),
+    (Icons.person_outline_rounded, Icons.person_rounded, tr.profile),
   ];
 
   @override
@@ -64,15 +94,13 @@ class _ShellState extends State<Shell> {
     return ListenableBuilder(
       listenable: demo,
       builder: (context, _) => Scaffold(
-        // Swipe left/right between the tabs (owner, 20 Nov 2026); every tab stays alive off screen. The swipe needs
-        // twice the usual sideways movement before it wins over the page's own vertical scrolling, so a pull-down
-        // that starts a little sideways still refreshes (owner: "刷新变得困难"); the pages keep the usual slop.
+        // The tabs do not swipe: only the bottom bar switches them (owner, 18 Dec 2026: "全部关掉"; Home stopped
+        // swiping on 7 Dec, U57, as it got in the way of pull-to-refresh). Every tab stays alive off screen.
         body: MediaQuery(
           data: MediaQuery.of(context).copyWith(gestureSettings: DeviceGestureSettings(touchSlop: _slop(context) * 2)),
           child: PageView(
             controller: _pages,
-            // Home does not swipe: it got in the way of pull-to-refresh (owner, 7 Dec 2026; docs/app-issues.md U57)
-            physics: _tab == 0 ? const NeverScrollableScrollPhysics() : null,
+            physics: const NeverScrollableScrollPhysics(),
             onPageChanged: (i) => setState(() => _tab = i),
             children: [
               for (final page in const [HomeScreen(), AnalysisScreen(), NotificationsScreen(), ProfileScreen()])

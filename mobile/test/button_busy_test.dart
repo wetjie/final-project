@@ -4,8 +4,8 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:papa_go/ui/tokens.dart';
-import 'package:papa_go/ui/widgets.dart';
+import 'package:gaitsafe/ui/tokens.dart';
+import 'package:gaitsafe/ui/widgets.dart';
 
 import 'demo_ui_test.dart' show loadRoboto;
 

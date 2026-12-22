@@ -10,6 +10,7 @@ import 'package:flutter/material.dart';
 
 import 'tokens.dart';
 import 'widgets.dart';
+import 'language.dart';
 
 /// One frame: milliseconds since the walk began, and the JPEG.
 typedef WalkFrame = (int, Uint8List);
@@ -58,11 +59,11 @@ class _WalkPlayerScreenState extends State<WalkPlayerScreen> {
       if (!mounted) return;
       setState(() {
         _frames = f;
-        _problem = f == null || f.isEmpty ? 'The recording of this walk is not kept.' : null;
+        _problem = f == null || f.isEmpty ? tr.theRecordingOfThisWalkIs : null;
       });
       if (f != null && f.isNotEmpty) _play();
     }).catchError((Object e) {
-      if (mounted) setState(() => _problem = 'Could not load the recording. Check the connection and try again.');
+      if (mounted) setState(() => _problem = tr.couldNotLoadTheRecordingCheck);
     });
   }
 
@@ -117,19 +118,19 @@ class _WalkPlayerScreenState extends State<WalkPlayerScreen> {
                 color: C.ink,
                 alignment: Alignment.center,
                 child: ready
-                    ? Image.memory(f[_i].$2, gaplessPlayback: true, fit: BoxFit.contain, semanticLabel: 'Walk recording')
-                    : Text(_problem ?? 'Loading the recording…', style: body(14, color: Colors.white)),
+                    ? Image.memory(f[_i].$2, gaplessPlayback: true, fit: BoxFit.contain, semanticLabel: tr.walkRecording)
+                    : Text(_problem ?? tr.loadingTheRecording, style: body(14, color: Colors.white)),
               ),
             ),
           ),
         ),
         if (ready) ...[
-          Text('${_sec(f[_i].$1 - f.first.$1)} of ${_sec(f.last.$1 - f.first.$1)}, as filmed by the camera',
+          Text(tr.playerPosition(_sec(f[_i].$1 - f.first.$1), _sec(f.last.$1 - f.first.$1)),
               style: body(12, color: C.violetSoft)),
-          SoftButton(_playing ? 'Pause' : (_i >= f.length - 1 ? 'Play again' : 'Play'),
+          SoftButton(_playing ? tr.pause : (_i >= f.length - 1 ? tr.playAgain : tr.play),
               onTap: _playing ? _pause : _play),
         ],
-        Text('Only the family can watch it. Nothing is saved on this phone.', style: body(12, color: C.muted)),
+        Text(tr.onlyTheFamilyCanWatchIt, style: body(12, color: C.muted)),
       ],
     );
   }

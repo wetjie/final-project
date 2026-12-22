@@ -4,6 +4,7 @@ library;
 
 import 'package:flutter/material.dart';
 
+import 'language.dart';
 import 'tokens.dart';
 
 enum HomeState { green, yellow, red, grey }
@@ -17,23 +18,27 @@ Color dayColor(Day d) => switch (d) {
   Day.tooFew => C.grey,
 };
 
+/// What made a red day red (docs/app-issues.md U74).
+enum RedBy { fall, sway }
+
 class DayRow {
-  const DayRow(this.date, this.day);
+  const DayRow(this.date, this.day, {this.redBy = const {}});
   final String date;
   final Day day;
+  final Set<RedBy> redBy;
 
   String get summary => switch (day) {
-    Day.clear => 'No alert',
-    Day.look => 'Please take a look',
-    Day.check => 'Check on him',
-    Day.tooFew => 'Too few walks',
+    Day.clear => tr.noAlert,
+    Day.look => tr.pleaseTakeALook,
+    Day.check => say(tr.checkOnHim),
+    Day.tooFew => tr.tooFewWalks2,
   };
 
   String get homeSummary => switch (day) {
-    Day.clear => 'No alert',
-    Day.look => 'Alert',
-    Day.check => 'Check on him',
-    Day.tooFew => 'Too few walks',
+    Day.clear => tr.noAlert,
+    Day.look => tr.alert,
+    Day.check => say(tr.checkOnHim),
+    Day.tooFew => tr.tooFewWalks2,
   };
 }
 
@@ -54,7 +59,15 @@ const _earlierDays = [
 
 /// noResult: no measured result (still being analysed, not received, not analysed, or a failed quality check;
 /// `Walk.reason` says which, docs/app-issues.md U22).
-enum WalkTag { asUsual, noResult, bigSway, fall }
+/// look: a yellow walk, off his usual walking (docs/yellow-walk-plan.md); no "I checked"
+enum WalkTag { asUsual, noResult, bigSway, fall, look }
+
+/// A yellow day (docs/yellow-walk-plan.md): `own_range` or `model`, and the app names of the metrics that are off.
+class DayLook {
+  const DayLook(this.basis, this.metrics);
+  final String basis;
+  final Set<String> metrics;
+}
 
 class Walk {
   const Walk(
@@ -67,6 +80,8 @@ class Walk {
     this.view,
     this.reason,
     this.note,
+    this.offMetrics = const [],
+    this.lookBasis,
   });
   final String time;
   final bool towards;
@@ -77,14 +92,16 @@ class Walk {
   final String? view; // connected app: 'front' | 'side' | null (no view decided)
   final String? reason; // short label of a walk without a result, e.g. 'Analysing', 'Low frame rate'
   final String? note; // one sentence saying why, from the server where it has one
+  final List<String> offMetrics; // a yellow walk: the app names of the metrics that are off
+  final String? lookBasis; // a yellow walk: 'own_range' or 'model'
 
   bool get analysed => tag != WalkTag.noResult;
 
   String get direction => id == null
-      ? (towards ? 'Towards camera' : 'Away from camera')
+      ? (towards ? tr.towardsCamera : tr.awayFromCamera)
       : switch (view) {
-          'front' => 'Front view',
-          'side' => 'Side view',
+          'front' => tr.frontView,
+          'side' => tr.sideView,
           _ => '',
         };
 
@@ -123,7 +140,7 @@ const textScales = [1.0, 1.15, 1.3];
 
 const notKnownYet = 'Not known yet';
 const notKnownYetText = 'Not known yet: his usual range appears after more days of walks.';
-bool isLearning(String usual) => usual.startsWith(notKnownYet);
+bool isLearning(String usual) => usual.startsWith(notKnownYet) || usual.startsWith(tr.notKnownYet);
 
 const _front = 'From the front camera. Front values are a guide: they are not yet checked against a lab measurement.';
 const _rough = '$_front Treat this as a rough value.';
@@ -157,7 +174,7 @@ TrendSeries trendSeries(Iterable<(DateTime, double)> daily, DateTime today, int 
     final grid = range == 0 ? [for (var i = 0; i < 7; i++) i] : [0, 10, 20, 29];
     final labels = [
       for (final i in grid)
-        i == n - 1 ? 'Today' : (range == 0 ? _weekdays[at(i).weekday - 1] : '${at(i).day} ${_months[at(i).month - 1]}'),
+        i == n - 1 ? tr.today : (range == 0 ? weekdayText(_weekdays[at(i).weekday - 1]) : _dayMonth(at(i))),
     ];
     return TrendSeries(values, grid, labels, dates: [for (var i = 0; i < n; i++) at(i)]);
   }
@@ -174,7 +191,7 @@ TrendSeries trendSeries(Iterable<(DateTime, double)> daily, DateTime today, int 
   return TrendSeries(
     [for (var i = 0; i < 52; i++) counts[i] == 0 ? null : sums[i] / counts[i]],
     grid,
-    [for (final i in grid) i == 51 ? 'This wk' : _months[weekStart(i).month - 1]],
+    [for (final i in grid) i == 51 ? tr.thisWk : monthText(weekStart(i).month)],
     dates: [for (var i = 0; i < 52; i++) weekStart(i).subtract(const Duration(days: 6))],
     weekly: true,
   );
@@ -250,6 +267,19 @@ class Metric {
   final List<TrendSeries>? series; // the connected app: week, month, year on real dates
 
   String get prefix => approx ? 'about ' : '';
+
+  // what the screens show, in the chosen language (the fields stay English: they are keys)
+  String get label => metricWords(name);
+  // say(): these sentences name the elder ("his usual range"), so they follow the gender (docs/app-issues.md U79)
+  String get meaningText => say(metricWords(meaning));
+  String get usualText => say(metricWords(usual));
+  String get howText => say(metricWords(how));
+  String get noteText => say(metricWords(note));
+  String get unitText => metricWords(unit);
+  String get longUnitText => metricWords(longUnit);
+  String get pickerUnitText => metricWords(pickerUnit);
+  String get lowWordText => metricWords(lowWord);
+  String get highWordText => metricWords(highWord);
 
   /// The same metric with what the server returned; everything explaining it stays.
   Metric withLive({
@@ -532,6 +562,8 @@ class AlertItem {
     this.sessionId,
     this.snapshot = false,
     this.live = false,
+    this.fall = false,
+    this.age = 0,
   });
   final String id;
   final String title;
@@ -543,6 +575,8 @@ class AlertItem {
   final bool recording; // false once it is past the 7 days
   final bool snapshot; // a live fall alert's picture, seen in the app only (docs/live-fall-protocol.md LF-08)
   final bool live; // raised by the live check, before the walk was uploaded
+  final bool fall; // a possible fall: its page gives fall advice, not the stroke FAST line (docs/app-issues.md U78)
+  final int age; // days since it was raised (connected app)
   final bool unread;
   final String sway;
   final String swayUsual; // "His usual" on the sway card; the real limit in the connected app
@@ -617,14 +651,14 @@ class Camera {
 
 /// The camera's activity in plain words (supervisor's request, 4 Dec 2026); null when the server sent none.
 String? activityLabel(String? state) => switch (state) {
-      'watching' => 'Watching for walks',
-      'idle' => 'Idle',
-      'recording' => 'Recording a walk',
-      'uploading' => 'Uploading a walk',
-      'live_picture' => 'Showing the live picture',
-      'not_responding' => 'Not responding',
-      'offline' => 'Offline',
-      'never_seen' => 'Not connected yet',
+      'watching' => tr.watchingForWalks,
+      'idle' => tr.idle,
+      'recording' => tr.recordingAWalk,
+      'uploading' => tr.uploadingAWalk,
+      'live_picture' => tr.showingTheLivePicture,
+      'not_responding' => tr.notResponding,
+      'offline' => tr.offline,
+      'never_seen' => tr.notConnectedYet,
       _ => null,
     };
 
@@ -640,26 +674,32 @@ const _months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 
 
 /// A clock time, with the date when it is not today ("02:07", "14 Nov, 00:53").
 /// "30 Mar 2026"
-String dayMonthYear(DateTime t) => '${t.day} ${_months[t.month - 1]} ${t.year}';
+String dayMonthYear(DateTime t) => language.value == 'zh' ? '${t.year}年${t.month}月${t.day}日' : '${t.day} ${_months[t.month - 1]} ${t.year}';
+
+/// "14 Nov" ("11月14日" in Chinese), for the screens only.
+String _dayMonth(DateTime t) => language.value == 'zh' ? '${t.month}月${t.day}日' : '${t.day} ${_months[t.month - 1]}';
+
+/// A month (1-12) for the screens: "Nov" or "11月".
+String monthText(int m) => language.value == 'zh' ? '$m月' : _months[m - 1];
 
 String clockOrDate(DateTime t, DateTime now) {
   final clock = '${_two(t.hour)}:${_two(t.minute)}';
   final sameDay = t.year == now.year && t.month == now.month && t.day == now.day;
-  return sameDay ? clock : '${t.day} ${_months[t.month - 1]}, $clock';
+  return sameDay ? clock : (language.value == 'zh' ? '${_dayMonth(t)} $clock' : '${_dayMonth(t)}, $clock');
 }
 
 /// Home's line while it shows the data kept on the phone (docs/mobile-performance.md): alerts may be newer than this.
 String keptDataText(DateTime at, DateTime now, {required bool failed}) => failed
-    ? 'Could not update. Showing data from ${clockOrDate(at, now)}.'
-    : 'Updating… showing data from ${clockOrDate(at, now)}.';
+    ? tr.couldNotUpdate(clockOrDate(at, now))
+    : tr.updatingShowing(clockOrDate(at, now));
 
 /// How long ago a camera was last in contact, from the real time (docs/app-issues.md U13).
 String contactAgo(DateTime? t, DateTime now) {
-  if (t == null) return 'never';
+  if (t == null) return tr.never2;
   final d = now.difference(t);
-  if (d.inMinutes < 1) return 'just now';
-  if (d.inMinutes < 60) return '${d.inMinutes} min ago';
-  if (d.inHours < 24) return '${d.inHours} h ago';
+  if (d.inMinutes < 1) return tr.justNow;
+  if (d.inMinutes < 60) return tr.minAgo(d.inMinutes);
+  if (d.inHours < 24) return tr.hoursAgo(d.inHours);
   return clockOrDate(t, now);
 }
 
@@ -676,6 +716,9 @@ class Demo extends ChangeNotifier {
   String _liveToday = '';
   Map<String, Map<String, String>> _liveDayValues = const {};
   Map<String, String> _liveDayResults = const {};
+
+  /// Yellow days of the connected app by day label (docs/yellow-walk-plan.md); Home's yellow without a notification.
+  Map<String, DayLook> dayLooks = const {};
   String? _homeDay; // the day Home shows; null is today
   AlertItem? banner;
   Future<void> Function(String id)? onRead;
@@ -704,7 +747,9 @@ class Demo extends ChangeNotifier {
     required String todayLabel,
     Map<String, Map<String, String>> dayValues = const {},
     Map<String, String> dayResults = const {},
+    Map<String, DayLook> dayLooks = const {},
   }) {
+    this.dayLooks = dayLooks;
     _liveDayValues = dayValues;
     _liveDayResults = dayResults;
     _liveDays = days;
@@ -788,7 +833,7 @@ class Demo extends ChangeNotifier {
   String cameraOnText(DateTime now) {
     if (!live) return 'Camera on, last seen 2 min ago';
     final t = _latest(cameras.where((c) => c.online));
-    return t == null ? 'Camera on' : 'Camera on, last seen ${contactAgo(t, now)}';
+    return t == null ? tr.cameraOn : tr.cameraOnLastSeen(contactAgo(t, now));
   }
 
   /// Home's grey line: since when no camera has been in contact.
@@ -796,8 +841,8 @@ class Demo extends ChangeNotifier {
     if (!live) return 'Since 10:50. Walks after that are not seen.';
     final t = _latest(cameras);
     return t == null
-        ? 'Walks are not seen until a camera is in contact.'
-        : 'Since ${clockOrDate(t, now)}. Walks after that are not seen.';
+        ? tr.walksAreNotSeenUntilA
+        : tr.sinceNotSeen(clockOrDate(t, now));
   }
   bool get clipsOn => toggles['clips']!;
 
@@ -807,17 +852,17 @@ class Demo extends ChangeNotifier {
 
   String get cameraOffAfterText {
     final s = cameraOfflineAfterS;
-    if (s == null) return 'When the camera stops sending';
+    if (s == null) return tr.whenTheCameraStopsSending;
     final m = (s / 60).round();
-    return s < 60 ? 'No contact for $s seconds' : (m == 1 ? 'No contact for 1 minute' : 'No contact for $m minutes');
+    return s < 60 ? tr.noContactSeconds(s) : tr.noContactMinutes(m);
   }
 
   String get retentionText {
     final h = retentionHours;
-    if (h == null) return 'Kept for a short time, then deleted';
-    if (h == 0) return 'Deleted after each walk is analysed';
+    if (h == null) return tr.keptForAShortTimeThen;
+    if (h == 0) return tr.deletedAfterEachWalkIsAnalysed;
     final d = (h / 24).round();
-    return h < 48 ? 'Kept for $h hours, then deleted' : 'Kept for $d days, then deleted';
+    return h < 48 ? tr.keptHours(h) : tr.keptDays(d);
   }
   bool get redChecked => checked.contains(bannerId);
   String get bannerId => live ? (banner?.id ?? '') : 'today-red';
@@ -835,6 +880,12 @@ class Demo extends ChangeNotifier {
   Day? dayKindOn(String label) {
     final d = label.replaceFirst('Today, ', '');
     return days.where((r) => r.date.replaceFirst('Today, ', '') == d).firstOrNull?.day;
+  }
+
+  /// What made a red day red, for its day card (docs/app-issues.md U75).
+  Set<RedBy> redByOn(String label) {
+    final d = label.replaceFirst('Today, ', '');
+    return days.where((r) => r.date.replaceFirst('Today, ', '') == d).firstOrNull?.redBy ?? const {};
   }
 
   List<AlertItem> get alerts => live ? _liveAlerts : _sampleAlerts;
@@ -901,6 +952,7 @@ class Demo extends ChangeNotifier {
 
   void reset() {
     _homeDay = null;
+    dayLooks = const {};
     cachedAt = null;
     updateFailed = false;
     home = HomeState.green;
@@ -917,10 +969,16 @@ class Demo extends ChangeNotifier {
 
 final demo = Demo();
 
+final _cjk = RegExp(r'[一-鿿]');
+final _ta = RegExp(r'(?<!其)他(?!们)'); // 他 the elder, not 其他 (other) or 他们 (they)
 final _pronouns = RegExp(r"\b(He's|he's|He|he|His|his|him)\b");
 
 /// The sample wording is written for a man; this follows the gender given for the elder.
 String say(String text) {
+  if (_cjk.hasMatch(text)) {
+    if (demo.unknownGender) return text.replaceAll(_ta, 'TA');
+    return demo.female ? text.replaceAll(_ta, '她') : text;
+  }
   if (demo.unknownGender) {
     return text.replaceAllMapped(_pronouns, (m) {
       return switch (m[0]) {

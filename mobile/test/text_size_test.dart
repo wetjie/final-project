@@ -2,13 +2,13 @@
 // gone after reopening the app. The choice now adds to the phone's own text size and is kept on the phone.
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:papa_go/src/api/api_client.dart';
-import 'package:papa_go/src/api/papa_go_api.dart';
-import 'package:papa_go/src/api/token_store.dart';
-import 'package:papa_go/src/session.dart';
-import 'package:papa_go/ui/live.dart';
-import 'package:papa_go/ui/sample_data.dart';
-import 'package:papa_go/ui/widgets.dart';
+import 'package:gaitsafe/src/api/api_client.dart';
+import 'package:gaitsafe/src/api/gaitsafe_api.dart';
+import 'package:gaitsafe/src/api/token_store.dart';
+import 'package:gaitsafe/src/session.dart';
+import 'package:gaitsafe/ui/live.dart';
+import 'package:gaitsafe/ui/sample_data.dart';
+import 'package:gaitsafe/ui/widgets.dart';
 
 import 'push_session_test.dart' show FakePush;
 
@@ -25,7 +25,7 @@ Future<double> scaleUnder(WidgetTester t, double system) async {
 }
 
 LiveData liveOn(TokenStore store) =>
-    LiveData(Session(PapaGoApi(ApiClient(baseUrl: 'http://test.local/api/v1', tokens: store)), push: FakePush()));
+    LiveData(Session(GaitSafeApi(ApiClient(baseUrl: 'http://test.local/api/v1', tokens: store)), push: FakePush()));
 
 void main() {
   tearDown(demo.reset);

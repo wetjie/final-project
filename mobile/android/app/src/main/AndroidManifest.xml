@@ -1,6 +1,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-    <!-- The app talks to the Papa Go server (/api/v1). -->
+    <!-- The app talks to the GaitSafe AI server (/api/v1). -->
     <uses-permission android:name="android.permission.INTERNET"/>
+    <!-- A possible fall while the app is open vibrates (MainActivity.kt; docs/app-issues.md U89). -->
+    <uses-permission android:name="android.permission.VIBRATE"/>
     <!-- Binding a camera over Bluetooth (docs/camera-control.md). Android 12+: "nearby devices", never used for
          location; Android 11 and older need the old Bluetooth and location permissions for a scan. -->
     <uses-permission android:name="android.permission.BLUETOOTH_SCAN" android:usesPermissionFlags="neverForLocation"/>
@@ -9,7 +11,7 @@
     <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" android:maxSdkVersion="30"/>
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" android:maxSdkVersion="30"/>
     <application
-        android:label="GaitSafe AI"
+        android:label="${appLabel}"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
         <activity

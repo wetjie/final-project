@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import 'sample_data.dart' show Metric, demo;
 import 'tokens.dart';
+import 'language.dart';
 
 /// The lilac page with the two soft waves at the top.
 class PageBg extends StatelessWidget {
@@ -108,7 +109,7 @@ class _AppPageState extends State<AppPage> {
                   try {
                     await refresh();
                   } on Exception {
-                    if (context.mounted) toast(context, 'Could not load. Try again.');
+                    if (context.mounted) toast(context, tr.couldNotLoadTryAgain);
                   }
                 },
                 child: NotificationListener<ScrollNotification>(onNotification: _onScroll, child: list),
@@ -151,7 +152,7 @@ class BackBtn extends StatelessWidget {
   Widget build(BuildContext context) {
     return Semantics(
       button: true,
-      label: 'Back',
+      label: tr.back,
       child: Tap(
         onTap: () => Navigator.pop(context),
         child: Container(
@@ -269,7 +270,7 @@ class _SoftButtonState extends State<SoftButton> {
   Widget build(BuildContext context) {
     return Semantics(
       button: true,
-      label: _busy ? '${widget.text}, please wait' : null,
+      label: _busy ? tr.pleaseWait(widget.text) : null,
       child: Tap(
         onTap: _tap,
         child: Container(
@@ -494,7 +495,7 @@ class _FieldState extends State<Field> {
           ),
           if (widget.password)
             IconButton(
-              tooltip: 'Show password',
+              tooltip: tr.showPassword,
               icon: Icon(_hidden ? Icons.visibility_outlined : Icons.visibility_off_outlined, size: 20),
               color: C.muted,
               onPressed: () => setState(() => _hidden = !_hidden),
@@ -548,11 +549,14 @@ class DropField extends StatefulWidget {
     required this.options,
     this.initial,
     this.onChanged,
+    this.show,
   });
   final String label;
   final IconData icon;
   final String hint;
   final List<String> options;
+  /// How an option is shown (in the chosen language); the option itself is what is kept.
+  final String Function(String)? show;
   final String? initial;
   final ValueChanged<String>? onChanged;
 
@@ -576,7 +580,7 @@ class _DropFieldState extends State<DropField> {
           hint: Text(widget.hint, style: body(15, color: C.muted)),
           style: body(15),
           dropdownColor: Colors.white,
-          items: [for (final o in widget.options) DropdownMenuItem(value: o, child: Text(o))],
+          items: [for (final o in widget.options) DropdownMenuItem(value: o, child: Text(widget.show?.call(o) ?? o))],
           onChanged: (v) {
             setState(() => _value = v);
             if (v != null) widget.onChanged?.call(v);
@@ -661,7 +665,7 @@ Future<bool> confirm(BuildContext context, String title, String text, String act
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(context, false),
-          child: Text('Cancel', style: body(14, weight: FontWeight.w600, color: C.muted)),
+          child: Text(tr.cancel, style: body(14, weight: FontWeight.w600, color: C.muted)),
         ),
         TextButton(
           onPressed: () => Navigator.pop(context, true),
@@ -747,4 +751,4 @@ class TextSizeScope extends StatelessWidget {
 
 /// "about " before an estimate's number: small and grey, so the number stands out (owner, 30 Nov 2026: too large).
 List<InlineSpan> aboutSpans(Metric m) =>
-    m.approx ? [TextSpan(text: 'about ', style: body(13, weight: FontWeight.w600, color: C.muted))] : const [];
+    m.approx ? [TextSpan(text: tr.aboutWord, style: body(13, weight: FontWeight.w600, color: C.muted))] : const [];

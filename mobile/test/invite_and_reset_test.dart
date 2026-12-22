@@ -3,10 +3,10 @@
 // screen had no way to get help with a forgotten password.
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:papa_go/src/api/api_client.dart';
-import 'package:papa_go/ui/auth_screens.dart';
-import 'package:papa_go/ui/profile_screens.dart';
-import 'package:papa_go/ui/tokens.dart';
+import 'package:gaitsafe/src/api/api_client.dart';
+import 'package:gaitsafe/ui/auth_screens.dart';
+import 'package:gaitsafe/ui/profile_screens.dart';
+import 'package:gaitsafe/ui/tokens.dart';
 
 import 'demo_ui_test.dart' show loadRoboto, show;
 
@@ -34,6 +34,7 @@ void main() {
     await show(t, const LoginScreen(), size: const Size(390, 1200));
     await t.tap(find.text('Forgot password?'));
     await t.pumpAndSettle();
-    expect(find.textContaining('not available yet'), findsOneWidget);
+    // U86 (19 Dec 2026): a code by email instead of "ask the team" (test/forgot_password_test.dart)
+    expect(find.text('Email me a code'), findsOneWidget);
   });
 }

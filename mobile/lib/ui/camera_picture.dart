@@ -13,6 +13,7 @@ import 'package:flutter/material.dart';
 
 import 'tokens.dart';
 import 'widgets.dart';
+import 'language.dart';
 
 /// The three calls the picture needs; the connected app gives the real ones, tests give fakes.
 class LivePicture {
@@ -54,9 +55,9 @@ class _LivePictureScreenState extends State<LivePictureScreen> with WidgetsBindi
   Timer? _lateTimer;
   bool _late = false; // no picture after noPictureAfter
 
-  static const _noServer = 'Cannot connect to GaitSafe AI.';
-  static const _waiting = 'Waiting for the camera…';
-  static const _check = 'Check that it is plugged in and its Wi-Fi is on.';
+  static String get _noServer => tr.cannotConnectServer;
+  static String get _waiting => tr.waitingForTheCamera;
+  static String get _check => tr.checkPluggedIn;
 
   @override
   void initState() {
@@ -160,10 +161,10 @@ class _LivePictureScreenState extends State<LivePictureScreen> with WidgetsBindi
           ]),
         );
     if (!widget.cameraOnline) {
-      return say('The camera is offline', '$_check When the camera shows Online again, open the picture again.');
+      return say(tr.theCameraIsOffline, tr.offlineOpenAgain(_check));
     }
-    if (_problem == _noServer) return say(_noServer, "Check the phone's internet connection.");
-    if (_late) return say('The camera has not sent a picture', _check);
+    if (_problem == _noServer) return say(_noServer, tr.checkThePhoneSInternetConnection);
+    if (_late) return say(tr.theCameraHasNotSentA, _check);
     return Column(mainAxisSize: MainAxisSize.min, children: [
       const SizedBox(
         width: 22,
@@ -171,7 +172,7 @@ class _LivePictureScreenState extends State<LivePictureScreen> with WidgetsBindi
         child: CircularProgressIndicator(strokeWidth: 2.4, color: Colors.white),
       ),
       const SizedBox(height: 12),
-      Text('Turning on the picture…', style: body(14, color: Colors.white)),
+      Text(tr.turningOnThePicture, style: body(14, color: Colors.white)),
     ]);
   }
 
@@ -194,7 +195,7 @@ class _LivePictureScreenState extends State<LivePictureScreen> with WidgetsBindi
                     : Stack(
                         fit: StackFit.expand,
                         children: [
-                          Image.memory(_jpeg!, gaplessPlayback: true, fit: BoxFit.contain, semanticLabel: 'Camera picture'),
+                          Image.memory(_jpeg!, gaplessPlayback: true, fit: BoxFit.contain, semanticLabel: tr.cameraPicture),
                           if (_fps != null)
                             Positioned(
                               right: 8,
@@ -215,11 +216,10 @@ class _LivePictureScreenState extends State<LivePictureScreen> with WidgetsBindi
         Text(
           _jpeg != null && _problem != null
               ? _problem!
-              : 'Live picture for aiming the camera; walks are not recorded while it is open. Nothing is saved, and '
-                  'it stops when you leave.',
+              : tr.livePictureHelp,
           style: body(12, color: C.violetSoft),
         ),
-        SoftButton('Close', onTap: () => Navigator.pop(context)),
+        SoftButton(tr.close, onTap: () => Navigator.pop(context)),
       ],
     );
   }

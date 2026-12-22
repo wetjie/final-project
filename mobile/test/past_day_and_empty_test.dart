@@ -3,10 +3,10 @@
 // U34 (29 Nov, owner's phone): on a past day, Home's top card still told today's camera state with nothing saying so.
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:papa_go/ui/analysis_screen.dart';
-import 'package:papa_go/ui/home_screen.dart';
-import 'package:papa_go/ui/sample_data.dart';
-import 'package:papa_go/ui/tokens.dart';
+import 'package:gaitsafe/ui/analysis_screen.dart';
+import 'package:gaitsafe/ui/home_screen.dart';
+import 'package:gaitsafe/ui/sample_data.dart';
+import 'package:gaitsafe/ui/tokens.dart';
 
 import 'demo_ui_test.dart' show loadRoboto, show;
 

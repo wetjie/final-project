@@ -1,7 +1,7 @@
 // docs/app-issues.md U14 (owner's phone, 22 Nov 2026): the trend joined only the days with a value, evenly spaced,
 // under sample labels ("4 wk ago ... This wk", "Jan Apr Jul Oct"), so days without walks vanished.
 import 'package:flutter_test/flutter_test.dart';
-import 'package:papa_go/ui/sample_data.dart';
+import 'package:gaitsafe/ui/sample_data.dart';
 
 void main() {
   final today = DateTime(2026, 11, 22, 23, 50); // a Sunday

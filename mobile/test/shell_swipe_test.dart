@@ -1,15 +1,16 @@
 // Swiping left/right on the main pages moves between the tabs (owner, 20 Nov 2026: "画面无法滑动左右"; chose "切换页面").
 // U57 (owner, 7 Dec 2026: "主页这边把左右滑动去掉，干扰refresh"): Home itself no longer swipes.
+// Owner, 18 Dec 2026 ("为什么还可以滑动页面" → "全部关掉"): no tab swipes any more; the bottom bar switches tabs.
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:papa_go/ui/alert_screens.dart';
-import 'package:papa_go/ui/analysis_screen.dart';
-import 'package:papa_go/ui/home_screen.dart';
-import 'package:papa_go/ui/profile_screens.dart';
-import 'package:papa_go/ui/sample_data.dart';
-import 'package:papa_go/ui/shell.dart';
-import 'package:papa_go/ui/tokens.dart';
-import 'package:papa_go/ui/widgets.dart' show pullToRefresh;
+import 'package:gaitsafe/ui/alert_screens.dart';
+import 'package:gaitsafe/ui/analysis_screen.dart';
+import 'package:gaitsafe/ui/home_screen.dart';
+import 'package:gaitsafe/ui/profile_screens.dart';
+import 'package:gaitsafe/ui/sample_data.dart';
+import 'package:gaitsafe/ui/shell.dart';
+import 'package:gaitsafe/ui/tokens.dart';
+import 'package:gaitsafe/ui/widgets.dart' show pullToRefresh;
 
 import 'demo_ui_test.dart' show loadRoboto, show;
 
@@ -35,16 +36,20 @@ void main() {
     demo.reset();
   });
 
-  testWidgets('away from Home, swiping left goes to the next tab, swiping right back', (t) async {
+  testWidgets('away from Home, swiping does not change the tab either', (t) async {
     await show(t, const Shell());
-    await tab(t, Icons.insights_outlined);
-    expect(shown(AnalysisScreen), findsOneWidget);
-    await swipe(t, -300);
-    expect(shown(NotificationsScreen), findsOneWidget);
-    await swipe(t, 300);
-    expect(shown(AnalysisScreen), findsOneWidget);
-    await swipe(t, 300);
-    expect(shown(HomeScreen), findsOneWidget);
+    for (final (icon, page) in [
+      (Icons.insights_outlined, AnalysisScreen),
+      (Icons.notifications_none_rounded, NotificationsScreen),
+      (Icons.person_outline_rounded, ProfileScreen),
+    ]) {
+      await tab(t, icon);
+      expect(shown(page), findsOneWidget);
+      await swipe(t, -300);
+      expect(shown(page), findsOneWidget);
+      await swipe(t, 300);
+      expect(shown(page), findsOneWidget);
+    }
   });
 
   testWidgets('swiping on Home does not leave Home, either way', (t) async {
@@ -93,10 +98,8 @@ void main() {
     await show(t, const Shell());
     await tab(t, Icons.insights_outlined);
     final before = t.state(find.byType(AnalysisScreen));
-    await swipe(t, -300);
-    await swipe(t, -300);
-    await swipe(t, 300);
-    await swipe(t, 300);
+    await tab(t, Icons.person_outline_rounded);
+    await tab(t, Icons.insights_outlined);
     expect(identical(t.state(find.byType(AnalysisScreen)), before), isTrue);
   });
 }

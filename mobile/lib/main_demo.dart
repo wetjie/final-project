@@ -2,22 +2,37 @@ import 'dart:ui';
 
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 
 import 'ui/auth_screens.dart';
+import 'ui/language.dart';
 import 'ui/sample_data.dart';
 import 'ui/tokens.dart';
 
 /// The new design with sample data and no server:
-/// `flutter run -t lib/main_demo.dart`. `main.dart` stays the connected app until the two are joined.
-void main() => runApp(const DemoApp());
+/// `flutter run -t lib/main_demo.dart`. Also the build given to user-testing participants
+/// (docs/user-testing-questionnaire.md): no account and no real person's data.
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  await loadLanguage();
+  runApp(const DemoApp());
+}
 
 class DemoApp extends StatelessWidget {
   const DemoApp({super.key});
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
+    return ValueListenableBuilder<String>(valueListenable: language, builder: (context, code, _) => MaterialApp(
       title: 'GaitSafe AI',
+      locale: Locale(code),
+      supportedLocales: AppLocalizations.supportedLocales,
+      localizationsDelegates: const [
+        AppLocalizations.delegate,
+        GlobalMaterialLocalizations.delegate,
+        GlobalWidgetsLocalizations.delegate,
+        GlobalCupertinoLocalizations.delegate,
+      ],
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
         useMaterial3: true,
@@ -52,7 +67,7 @@ class DemoApp extends StatelessWidget {
         );
       },
       home: const LoginScreen(),
-    );
+    ));
   }
 }
 
@@ -81,14 +96,14 @@ class _SampleTag extends StatelessWidget {
           listenable: demo,
           builder: (context, _) => Semantics(
             button: true,
-            label: 'Sample data. Change the Home state',
+            label: tr.sampleData,
             child: GestureDetector(
               onTap: demo.nextHome,
               child: Container(
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
                 decoration: BoxDecoration(color: const Color(0xCCFFFFFF), borderRadius: BorderRadius.circular(999)),
                 child: Text(
-                  'Sample data',
+                  tr.sampleData,
                   style: body(10, weight: FontWeight.w600, color: C.violetSoft).copyWith(decoration: TextDecoration.none),
                 ),
               ),

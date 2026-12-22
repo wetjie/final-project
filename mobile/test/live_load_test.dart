@@ -6,13 +6,13 @@ import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
-import 'package:papa_go/src/api/api_client.dart';
-import 'package:papa_go/src/api/papa_go_api.dart';
-import 'package:papa_go/src/api/response_cache.dart';
-import 'package:papa_go/src/api/token_store.dart';
-import 'package:papa_go/src/session.dart';
-import 'package:papa_go/ui/live.dart';
-import 'package:papa_go/ui/sample_data.dart';
+import 'package:gaitsafe/src/api/api_client.dart';
+import 'package:gaitsafe/src/api/gaitsafe_api.dart';
+import 'package:gaitsafe/src/api/response_cache.dart';
+import 'package:gaitsafe/src/api/token_store.dart';
+import 'package:gaitsafe/src/session.dart';
+import 'package:gaitsafe/ui/live.dart';
+import 'package:gaitsafe/ui/sample_data.dart';
 
 import 'push_session_test.dart' show FakePush, settle;
 
@@ -90,7 +90,7 @@ void main() {
     demo.reset();
     server = Server();
     final session = Session(
-      PapaGoApi(ApiClient(baseUrl: 'http://test.local/api/v1', tokens: MemoryTokenStore(), httpClient: server.client)),
+      GaitSafeApi(ApiClient(baseUrl: 'http://test.local/api/v1', tokens: MemoryTokenStore(), httpClient: server.client)),
       push: FakePush(),
     );
     data = LiveData(session);
@@ -130,7 +130,7 @@ void main() {
     final cache = ResponseCache(null);
     final client = ApiClient(baseUrl: 'http://test.local/api/v1', tokens: MemoryTokenStore(), httpClient: server.client)
       ..cache = cache;
-    final first = Session(PapaGoApi(client), push: FakePush());
+    final first = Session(GaitSafeApi(client), push: FakePush());
     await first.signIn('a@b.c', 'secret123');
     await LiveData(first).load();
     expect(cache.isEmpty, isFalse);
@@ -142,7 +142,7 @@ void main() {
       throw http.ClientException('no network');
     });
     final next = Session(
-      PapaGoApi(ApiClient(baseUrl: 'http://test.local/api/v1', tokens: MemoryTokenStore(), httpClient: offline)
+      GaitSafeApi(ApiClient(baseUrl: 'http://test.local/api/v1', tokens: MemoryTokenStore(), httpClient: offline)
         ..cache = cache),
       push: FakePush(),
     );
@@ -159,7 +159,7 @@ void main() {
   test('nothing is shown from the phone when nothing was kept', () async {
     demo.reset();
     final next = Session(
-      PapaGoApi(ApiClient(baseUrl: 'http://test.local/api/v1', tokens: MemoryTokenStore(), httpClient: server.client)
+      GaitSafeApi(ApiClient(baseUrl: 'http://test.local/api/v1', tokens: MemoryTokenStore(), httpClient: server.client)
         ..cache = ResponseCache(null)),
       push: FakePush(),
     );
@@ -171,7 +171,7 @@ void main() {
     final cache = ResponseCache(null);
     final client = ApiClient(baseUrl: 'http://test.local/api/v1', tokens: MemoryTokenStore(), httpClient: server.client)
       ..cache = cache;
-    final s = Session(PapaGoApi(client), push: FakePush());
+    final s = Session(GaitSafeApi(client), push: FakePush());
     await s.signIn('a@b.c', 'secret123');
     await LiveData(s).load();
     await s.signOut();

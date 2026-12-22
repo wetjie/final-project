@@ -2,11 +2,11 @@
 // so tapping the card itself did nothing. The whole card now opens the same page.
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:papa_go/ui/home_screen.dart';
-import 'package:papa_go/ui/profile_screens.dart';
-import 'package:papa_go/ui/sample_data.dart';
-import 'package:papa_go/ui/tokens.dart';
-import 'package:papa_go/ui/walk_screens.dart';
+import 'package:gaitsafe/ui/home_screen.dart';
+import 'package:gaitsafe/ui/profile_screens.dart';
+import 'package:gaitsafe/ui/sample_data.dart';
+import 'package:gaitsafe/ui/tokens.dart';
+import 'package:gaitsafe/ui/walk_screens.dart';
 
 import 'demo_ui_test.dart' show loadRoboto, show;
 

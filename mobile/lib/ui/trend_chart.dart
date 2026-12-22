@@ -12,6 +12,7 @@ import 'package:flutter/material.dart';
 
 import 'sample_data.dart';
 import 'tokens.dart';
+import 'language.dart';
 
 const _line = Color(0xFF8E7BE6);
 
@@ -32,6 +33,25 @@ const _line = Color(0xFF8E7BE6);
   return (min: min, max: max, step: step, digits: digits);
 }
 
+/// A scale with room around the line, so a change of a few steps does not look like a jump (owner, 21 Dec 2026:
+/// "起伏太大", every trend; docs/app-issues.md U95): at least 30 % of the value (about his own cadence mean +/- 3 SD)
+/// and at least twice the distance from the lowest to the highest point, never below zero. Design choices. The points
+/// are not changed or smoothed.
+({double min, double max, double step, int digits}) calmScale(double lo, double hi) {
+  final mid = (lo + hi) / 2, span = math.max(mid.abs() * 0.3, (hi - lo) * 2);
+  if (span < 1e-9) return niceScale(lo, hi);
+  final raw = span / 4;
+  final mag = math.pow(10, (math.log(raw) / math.ln10).floor()).toDouble();
+  final step = [1.0, 2.0, 2.5, 5.0, 10.0].map((m) => m * mag).firstWhere((s) => s >= raw * 0.999);
+  final digits = niceScale(0, step * 3).digits;
+  return (
+    min: math.max(lo < 0 ? double.negativeInfinity : 0, ((mid - span / 2) / step).floor() * step),
+    max: ((mid + span / 2) / step).ceil() * step,
+    step: step,
+    digits: digits,
+  );
+}
+
 class TrendChart extends StatelessWidget {
   const TrendChart(this.series, {super.key, required this.digits, required this.unit, this.height = 200});
   final TrendSeries series;
@@ -44,7 +64,7 @@ class TrendChart extends StatelessWidget {
   String _when(int i) {
     if (i < 0 || i >= series.dates.length) return '';
     final d = dayMonthYear(series.dates[i]);
-    return series.weekly ? 'Week of $d' : d;
+    return series.weekly ? tr.weekOf(d) : d;
   }
 
   @override
@@ -55,14 +75,14 @@ class TrendChart extends StatelessWidget {
       return SizedBox(
         height: height,
         child: Center(
-          child: Text('No walks in this period yet.', style: body(13, color: C.muted)),
+          child: Text(tr.noWalksInThisPeriodYet, style: body(13, color: C.muted)),
         ),
       );
     }
-    final scale = niceScale(known.reduce((a, b) => a < b ? a : b), known.reduce((a, b) => a > b ? a : b));
+    final scale = calmScale(known.reduce((a, b) => a < b ? a : b), known.reduce((a, b) => a > b ? a : b));
     final lo = scale.min, hi = scale.max;
     final first = series.dates.isEmpty ? '' : dayMonthYear(series.dates.first);
-    final last = series.dates.isEmpty ? '' : (series.weekly ? 'This week' : 'Today');
+    final last = series.dates.isEmpty ? '' : (series.weekly ? tr.thisWeek : tr.today);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -70,8 +90,7 @@ class TrendChart extends StatelessWidget {
           height: height,
           child: Semantics(
             label:
-                'Trend from $first to $last, ${known.length} values between ${_value(known.reduce((a, b) => a < b ? a : b))} '
-                'and ${_value(known.reduce((a, b) => a > b ? a : b))}',
+                tr.trendFromTo(first, last, known.length, _value(known.reduce((a, b) => a < b ? a : b)), _value(known.reduce((a, b) => a > b ? a : b))),
             excludeSemantics: true,
             child: LineChart(
               LineChartData(

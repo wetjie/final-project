@@ -14,7 +14,7 @@ abstract class TokenStore {
 
 /// Android Keystore / iOS Keychain / WebCrypto-encrypted storage on the web.
 class SecureTokenStore implements TokenStore {
-  static const _key = 'papa_go_refresh_token';
+  static const _key = 'gaitsafe_refresh_token';
   final _storage = const FlutterSecureStorage();
 
   @override
@@ -27,10 +27,10 @@ class SecureTokenStore implements TokenStore {
   Future<void> clear() => _storage.delete(key: _key);
 
   @override
-  Future<String?> readKept(String key) => _storage.read(key: 'papa_go_kept_$key');
+  Future<String?> readKept(String key) => _storage.read(key: 'gaitsafe_kept_$key');
 
   @override
-  Future<void> writeKept(String key, String value) => _storage.write(key: 'papa_go_kept_$key', value: value);
+  Future<void> writeKept(String key, String value) => _storage.write(key: 'gaitsafe_kept_$key', value: value);
 }
 
 /// For tests.

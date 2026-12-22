@@ -3,15 +3,15 @@
 // Notifications was blank, Profile offered two ways to add the first person, and sign-up took "1" as a phone number.
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:papa_go/ui/alert_screens.dart';
-import 'package:papa_go/ui/analysis_screen.dart';
-import 'package:papa_go/ui/auth_screens.dart';
-import 'package:papa_go/ui/home_screen.dart';
-import 'package:papa_go/ui/live.dart';
-import 'package:papa_go/ui/profile_screens.dart';
-import 'package:papa_go/ui/sample_data.dart';
-import 'package:papa_go/ui/tokens.dart';
-import 'package:papa_go/ui/trend_chart.dart';
+import 'package:gaitsafe/ui/alert_screens.dart';
+import 'package:gaitsafe/ui/analysis_screen.dart';
+import 'package:gaitsafe/ui/auth_screens.dart';
+import 'package:gaitsafe/ui/home_screen.dart';
+import 'package:gaitsafe/ui/live.dart';
+import 'package:gaitsafe/ui/profile_screens.dart';
+import 'package:gaitsafe/ui/sample_data.dart';
+import 'package:gaitsafe/ui/tokens.dart';
+import 'package:gaitsafe/ui/trend_chart.dart';
 
 import 'add_remove_person_test.dart' show people, signedIn;
 import 'demo_ui_test.dart' show loadRoboto, show;

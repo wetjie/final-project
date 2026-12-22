@@ -5,18 +5,18 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:papa_go/src/api/api_client.dart';
-import 'package:papa_go/src/api/papa_go_api.dart';
-import 'package:papa_go/src/api/token_store.dart';
-import 'package:papa_go/src/session.dart';
-import 'package:papa_go/ui/alert_screens.dart';
-import 'package:papa_go/ui/analysis_screen.dart';
-import 'package:papa_go/ui/home_screen.dart';
-import 'package:papa_go/ui/live.dart';
-import 'package:papa_go/ui/profile_screens.dart';
-import 'package:papa_go/ui/sample_data.dart';
-import 'package:papa_go/ui/tokens.dart';
-import 'package:papa_go/ui/walk_screens.dart';
+import 'package:gaitsafe/src/api/api_client.dart';
+import 'package:gaitsafe/src/api/gaitsafe_api.dart';
+import 'package:gaitsafe/src/api/token_store.dart';
+import 'package:gaitsafe/src/session.dart';
+import 'package:gaitsafe/ui/alert_screens.dart';
+import 'package:gaitsafe/ui/analysis_screen.dart';
+import 'package:gaitsafe/ui/home_screen.dart';
+import 'package:gaitsafe/ui/live.dart';
+import 'package:gaitsafe/ui/profile_screens.dart';
+import 'package:gaitsafe/ui/sample_data.dart';
+import 'package:gaitsafe/ui/tokens.dart';
+import 'package:gaitsafe/ui/walk_screens.dart';
 
 void main() {
   final env = Platform.environment;
@@ -33,7 +33,7 @@ void main() {
     t.view.physicalSize = const Size(390, 2000);
     t.view.devicePixelRatio = 1;
     addTearDown(t.view.reset);
-    final session = Session(PapaGoApi(ApiClient(baseUrl: url!, tokens: MemoryTokenStore())));
+    final session = Session(GaitSafeApi(ApiClient(baseUrl: url!, tokens: MemoryTokenStore())));
     live = LiveData(session);
     await t.runAsync(() async {
       await session.signIn(env['LIVE_EMAIL']!, env['LIVE_PASSWORD']!);

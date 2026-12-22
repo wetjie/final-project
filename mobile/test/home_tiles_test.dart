@@ -2,9 +2,10 @@
 // and the right stance and the left/right ratio never reached Home in the connected app.
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:papa_go/ui/home_screen.dart';
-import 'package:papa_go/ui/sample_data.dart';
-import 'package:papa_go/ui/tokens.dart';
+import 'package:gaitsafe/ui/home_screen.dart';
+import 'package:gaitsafe/ui/language.dart';
+import 'package:gaitsafe/ui/sample_data.dart';
+import 'package:gaitsafe/ui/tokens.dart';
 
 import 'demo_ui_test.dart' show loadRoboto, show;
 
@@ -42,6 +43,20 @@ void main() {
     expect(find.text('Not enough data'), findsOneWidget);
   });
 
+  // docs/app-issues.md U94: a possible fall turned the Sway tile red with no value.
+  testWidgets('a fall does not turn the Sway tile red', (t) async {
+    day(const {});
+    demo.home = HomeState.red;
+    demo.banner = const AlertItem('n1', 'Possible fall', '22:41', 'text', AlertKind.check, 'Yesterday', fall: true, age: 1);
+    addTearDown(() {
+      demo.home = HomeState.green;
+      demo.banner = null;
+    });
+    await show(t, const HomeScreen(), size: const Size(390, 2400));
+    expect(find.text('Sway'), findsNothing);
+    expect(find.text('Sway check'), findsOneWidget);
+  });
+
   testWidgets('both stances and the left/right ratio are on Home', (t) async {
     day({sampleStance.name: '68', sampleStanceRight.name: '66', sampleLeftRight.name: '1.03'});
     await show(t, const HomeScreen(), size: const Size(390, 3000));
@@ -50,5 +65,16 @@ void main() {
     expect(find.textContaining('68', findRichText: true), findsWidgets);
     expect(find.textContaining('66', findRichText: true), findsWidgets);
     expect(find.textContaining('1.03', findRichText: true), findsWidgets);
+  });
+
+  // owner, 7 Dec 2026: "为什么cadence那些不变" (Home's tiles kept the English metric names in Chinese)
+  testWidgets('in Chinese the tiles show the Chinese metric names', (t) async {
+    language.value = 'zh'; // as chooseLanguage does at once (no phone storage in a widget test)
+    addTearDown(() => language.value = 'en');
+    day({sampleCadence.name: '104', sampleStrideTime.name: '1.15'});
+    await show(t, const HomeScreen(), size: const Size(390, 3000));
+    expect(find.text('步频'), findsOneWidget);
+    expect(find.text('跨步时间'), findsOneWidget);
+    expect(find.text('Cadence'), findsNothing);
   });
 }

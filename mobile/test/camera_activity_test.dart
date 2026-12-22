@@ -1,8 +1,8 @@
 // The supervisor's request (owner, 4 Dec 2026): show what the camera is doing now. The server works it out from
 // contact times (backend Device.activity); "recording" is an estimate and says so.
 import 'package:flutter_test/flutter_test.dart';
-import 'package:papa_go/src/api/models.dart' as api;
-import 'package:papa_go/ui/sample_data.dart';
+import 'package:gaitsafe/src/api/models.dart' as api;
+import 'package:gaitsafe/ui/sample_data.dart';
 
 void main() {
   test('every state the server sends has a plain label', () {

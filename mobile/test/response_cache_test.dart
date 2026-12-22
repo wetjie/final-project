@@ -3,8 +3,8 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:papa_go/src/api/api_client.dart';
-import 'package:papa_go/src/api/response_cache.dart';
+import 'package:gaitsafe/src/api/api_client.dart';
+import 'package:gaitsafe/src/api/response_cache.dart';
 
 void main() {
   late Directory dir;

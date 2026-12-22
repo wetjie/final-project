@@ -3,9 +3,9 @@
 import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:papa_go/ui/sample_data.dart';
-import 'package:papa_go/ui/tokens.dart';
-import 'package:papa_go/ui/trend_chart.dart';
+import 'package:gaitsafe/ui/sample_data.dart';
+import 'package:gaitsafe/ui/tokens.dart';
+import 'package:gaitsafe/ui/trend_chart.dart';
 
 import 'demo_ui_test.dart' show loadRoboto, show;
 
@@ -58,5 +58,25 @@ void main() {
     expect(r.digits, greaterThanOrEqualTo(2));
     final flat = niceScale(104, 104); // one value
     expect(flat.max, greaterThan(flat.min));
+  });
+
+  // Owner, 21 Dec 2026 (docs/app-issues.md U95: "这个trend，起伏太大"): 99 to 112 steps/min filled the whole chart.
+  test('small changes do not fill the chart', () {
+    // his real last 30 days: cadence, stride time, stance left and right, left/right, speed, stride length, step width
+    for (final (lo, hi) in [(98.8, 112.1), (1.07, 1.22), (54.4, 74.4), (59.1, 70.8), (1.04, 1.15), (0.195, 0.512),
+        (0.232, 0.558), (0.104, 0.218), (3.1, 6.2)]) {
+      final s = calmScale(lo, hi);
+      expect(s.min, lessThanOrEqualTo(lo));
+      expect(s.max, greaterThanOrEqualTo(hi));
+      expect((hi - lo) / (s.max - s.min), lessThan(0.5), reason: '$lo to $hi on ${s.min} to ${s.max}');
+      expect((s.max - s.min) / s.step, lessThan(6.5)); // not too many lines
+    }
+  });
+
+  test('a large change is still seen, and the scale never goes below zero', () {
+    final s = calmScale(70, 120);
+    expect((120 - 70) / (s.max - s.min), greaterThan(0.3));
+    expect(calmScale(0.1, 0.6).min, 0);
+    expect(calmScale(0, 0).max, greaterThan(0));
   });
 }

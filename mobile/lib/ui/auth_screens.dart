@@ -7,6 +7,7 @@ import 'loading_screen.dart';
 import 'sample_data.dart';
 import 'tokens.dart';
 import 'widgets.dart';
+import 'language.dart';
 
 void _enter(BuildContext context) => fadeTo(context, const LoadingScreen());
 
@@ -16,10 +17,10 @@ String _signUpName = '';
 
 /// What is wrong with Create account step 1, or null (docs/app-issues.md U39: it went on with every field empty).
 String? signUpProblem(String name, String email, String password, {String phone = ''}) {
-  if (name.trim().isEmpty) return 'Enter your name.';
-  if (!RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(email.trim())) return 'Enter a valid email address.';
+  if (name.trim().isEmpty) return tr.enterYourName;
+  if (!RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(email.trim())) return tr.enterAValidEmailAddress;
   if (phoneProblem(phone) case final p?) return p;
-  if (password.length < 8) return 'Use at least 8 characters for the password.';
+  if (password.length < 8) return tr.useAtLeast8CharactersFor;
   return null;
 }
 
@@ -28,7 +29,7 @@ String? signUpProblem(String name, String email, String password, {String phone 
 String? phoneProblem(String phone) {
   final p = phone.trim();
   if (p.isEmpty || RegExp(r'^\+?(?:[ ()-]*\d){7,15}[ ()-]*$').hasMatch(p)) return null;
-  return 'Enter a phone number with 7 to 15 digits, or leave it empty.';
+  return tr.enterAPhoneNumberWith7;
 }
 
 /// Runs a server call; a failure becomes a message on the page.
@@ -65,7 +66,7 @@ class LoginScreen extends StatelessWidget {
                     borderRadius: BorderRadius.circular(28),
                     boxShadow: const [BoxShadow(color: Color(0x1F4A3AA0), blurRadius: 24, offset: Offset(0, 8))],
                   ),
-                  child: Image.asset('assets/images/logo_full.png', semanticLabel: 'GaitSafe AI logo'),
+                  child: Image.asset('assets/images/logo_full.png', semanticLabel: tr.gaitsafeAiLogo),
                 ),
               ),
               const SizedBox(height: 12),
@@ -80,13 +81,13 @@ class LoginScreen extends StatelessWidget {
               ),
               const SizedBox(height: 8),
               Text(
-                'Know how your loved one is walking, every day.',
+                tr.knowHowYourLovedOneIs,
                 textAlign: TextAlign.center,
                 style: body(15, color: C.violetSoft),
               ),
               const SizedBox(height: 26),
               Field(
-                label: 'Email',
+                label: tr.email,
                 icon: Icons.mail_outline_rounded,
                 hint: 'name@example.com',
                 keyboard: TextInputType.emailAddress,
@@ -94,15 +95,15 @@ class LoginScreen extends StatelessWidget {
               ),
               const SizedBox(height: 16),
               Field(
-                label: 'Password',
+                label: tr.password,
                 icon: Icons.lock_outline_rounded,
-                hint: 'Your password',
+                hint: tr.yourPassword,
                 password: true,
                 onChanged: (v) => _password = v,
               ),
               const SizedBox(height: 16),
               SoftButton(
-                'Log in',
+                tr.logIn,
                 onTap: () async {
                   final l = live;
                   if (l != null) {
@@ -118,32 +119,128 @@ class LoginScreen extends StatelessWidget {
               const SizedBox(height: 10),
               Center(
                 child: TextButton(
-                  // no reset by email in this version (docs/app-issues.md U45): say so and whom to ask
-                  onPressed: () => showDialog<void>(
-                    context: context,
-                    builder: (context) => AlertDialog(
-                      backgroundColor: Colors.white,
-                      surfaceTintColor: Colors.transparent,
-                      title: Text('Forgot password?', style: head(18)),
-                      content: Text(
-                        'Resetting a password by email is not available yet. Ask the GaitSafe AI team to reset it '
-                        'for you. If you are still signed in on another phone, you can change it in Settings.',
-                        style: body(14, color: C.inkSoft),
-                      ),
-                      actions: [
-                        TextButton(onPressed: () => Navigator.pop(context), child: Text('OK', style: body(14, weight: FontWeight.w700, color: C.violet))),
-                      ],
-                    ),
-                  ),
-                  child: Text('Forgot password?', style: body(14, weight: FontWeight.w600, color: C.violetLink)),
+                  // a code by email (docs/app-issues.md U86; before, U45 only said whom to ask)
+                  onPressed: () => go(context, const ForgotPasswordScreen()),
+                  child: Text(tr.forgotPassword, style: body(14, weight: FontWeight.w600, color: C.violetLink)),
                 ),
               ),
               const SizedBox(height: 16),
-              _SwitchLine('New here? ', 'Create an account', () => go(context, const RegisterScreen())),
+              _SwitchLine(tr.newHere, tr.createAnAccount, () => go(context, const RegisterScreen())),
             ],
           ),
         ),
       ),
+    );
+  }
+}
+
+/// A reset problem as a plain sentence: a wrong or expired code, no email service, or the usual network text.
+String resetProblem(ApiException e) {
+  if (e.code == 'email_unavailable') return tr.resetEmailUnavailable;
+  if (e.status == 400) return tr.resetCodeWrong;
+  return e.describe();
+}
+
+/// Forgot password (docs/app-issues.md U86): the server emails a 6-digit code, then the code and a new password set
+/// it. The page never says whether the email has an account, because the server does not tell.
+class ForgotPasswordScreen extends StatefulWidget {
+  const ForgotPasswordScreen({super.key});
+
+  @override
+  State<ForgotPasswordScreen> createState() => _ForgotPasswordScreenState();
+}
+
+class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
+  String _email = '';
+  String _code = '';
+  String _new = '';
+  String _again = '';
+  String? _sentTo;
+
+  Future<bool> _call(Future<void> Function() call) async {
+    try {
+      await call();
+      return true;
+    } on ApiException catch (e) {
+      if (mounted) toast(context, resetProblem(e));
+      return false;
+    }
+  }
+
+  Future<void> _sendCode(String email) async {
+    final l = live;
+    if (l == null) return toast(context, tr.resetNeedsServer);
+    if (!await _call(() => l.session.api.requestPasswordReset(email))) return;
+    if (mounted) setState(() => _sentTo = email);
+  }
+
+  Future<void> _setPassword(String email) async {
+    if (!RegExp(r'^\d{6}$').hasMatch(_code.trim())) return toast(context, tr.enterTheCodeFromEmail);
+    if (_new.length < 8) return toast(context, tr.useAtLeast8Characters);
+    if (_new != _again) return toast(context, tr.theTwoNewPasswordsDoNot);
+    final l = live;
+    if (l == null) return toast(context, tr.resetNeedsServer);
+    if (!await _call(() => l.session.api.confirmPasswordReset(email, _code.trim(), _new))) return;
+    if (!mounted) return;
+    toast(context, tr.passwordChangedSignIn);
+    Navigator.pop(context);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final sentTo = _sentTo;
+    return SubPage(
+      title: tr.resetPassword,
+      children: sentTo == null
+          ? [
+              Text(tr.resetPasswordIntro, style: body(14, color: C.violetSoft)),
+              Field(
+                label: tr.email,
+                icon: Icons.mail_outline_rounded,
+                hint: 'name@example.com',
+                keyboard: TextInputType.emailAddress,
+                onChanged: (v) => _email = v,
+              ),
+              SoftButton(tr.emailMeACode, onTap: () async {
+                final email = _email.trim().toLowerCase();
+                if (!RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(email)) {
+                  return toast(context, tr.enterAValidEmailAddress);
+                }
+                await _sendCode(email);
+              }),
+            ]
+          : [
+              Text(tr.resetCodeSent(sentTo), style: body(14, color: C.violetSoft)),
+              Field(
+                key: const ValueKey('reset-code'), // its own field: without a key it keeps the email typed in step 1 (U88)
+                label: tr.resetCode,
+                icon: Icons.pin_outlined,
+                hint: tr.sixDigitCode,
+                keyboard: TextInputType.number,
+                onChanged: (v) => _code = v,
+              ),
+              Field(
+                label: tr.newPassword,
+                icon: Icons.lock_outline_rounded,
+                hint: tr.atLeast8Characters,
+                password: true,
+                onChanged: (v) => _new = v,
+              ),
+              Field(
+                label: tr.newPasswordAgain,
+                icon: Icons.lock_outline_rounded,
+                hint: tr.typeItAgain,
+                password: true,
+                onChanged: (v) => _again = v,
+              ),
+              SoftButton(tr.setNewPassword, onTap: () => _setPassword(sentTo)),
+              Center(
+                child: TextButton(
+                  onPressed: () => _sendCode(sentTo),
+                  child: Text(tr.sendANewCode, style: body(14, weight: FontWeight.w600, color: C.violetLink)),
+                ),
+              ),
+            ],
     );
   }
 }
@@ -190,7 +287,7 @@ class _Steps extends StatelessWidget {
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
             const BackBtn(),
-            Text('Step $step of 2', style: body(13, weight: FontWeight.w600, color: C.violetSoft)),
+            Text(tr.stepOf2(step), style: body(13, weight: FontWeight.w600, color: C.violetSoft)),
           ],
         ),
         const SizedBox(height: 18),
@@ -227,18 +324,18 @@ class RegisterScreen extends StatelessWidget {
       body: AppPage(
         children: [
           const _Steps(1),
-          const _Title('About you', 'You will get the alerts.'),
+          _Title(tr.aboutYou, tr.youWillGetTheAlerts),
           Field(
-            label: 'Your name',
+            label: tr.yourName,
             icon: Icons.person_outline_rounded,
-            hint: 'Full name',
+            hint: tr.fullName,
             onChanged: (v) {
               demo.userName = v;
               _signUpName = v;
             },
           ),
           Field(
-            label: 'Email',
+            label: tr.email,
             icon: Icons.mail_outline_rounded,
             hint: 'name@example.com',
             keyboard: TextInputType.emailAddress,
@@ -248,32 +345,32 @@ class RegisterScreen extends StatelessWidget {
             },
           ),
           Field(
-            label: 'Phone (optional)',
+            label: tr.phoneOptional,
             icon: Icons.phone_outlined,
             hint: '+60 12-345 6789',
             keyboard: TextInputType.phone,
             onChanged: (v) => demo.phone = v,
           ),
           DropField(
-            label: 'You are his or her',
+            label: tr.youAreHisOrHer,
             icon: Icons.favorite_border_rounded,
-            hint: 'Choose one',
-            options: relations,
+            hint: tr.chooseOne,
+            options: relations, show: relationText,
             onChanged: (v) => demo.relation = v,
           ),
           Field(
-            label: 'Password',
+            label: tr.password,
             icon: Icons.lock_outline_rounded,
-            hint: 'At least 8 characters',
+            hint: tr.atLeast8Characters,
             password: true,
             onChanged: (v) => _password = v,
           ),
-          SoftButton('Next', onTap: () {
+          SoftButton(tr.next, onTap: () {
             final problem = signUpProblem(_signUpName, _email, _password, phone: demo.phone);
             if (problem != null) return toast(context, problem);
             go(context, const RegisterElderScreen());
           }),
-          _SwitchLine('Already have an account? ', 'Log in', () => Navigator.pop(context)),
+          _SwitchLine(tr.alreadyHaveAnAccount, tr.logIn, () => Navigator.pop(context)),
         ],
       ),
     );
@@ -318,11 +415,11 @@ class RegisterElderScreen extends StatelessWidget {
       body: AppPage(
         children: [
           const _Steps(2),
-          const _Title('Who you look after', 'The person the camera will watch.'),
+          _Title(tr.whoYouLookAfter, tr.thePersonTheCameraWillWatch),
           Field(
-            label: 'Name',
+            label: tr.name,
             icon: Icons.person_outline_rounded,
-            hint: 'e.g. Papa',
+            hint: tr.eGPapa,
             onChanged: (v) => demo.elderName = v,
           ),
           Row(
@@ -330,9 +427,9 @@ class RegisterElderScreen extends StatelessWidget {
             children: [
               Expanded(
                 child: Field(
-                  label: 'Age (optional)',
+                  label: tr.ageOptional,
                   icon: Icons.cake_outlined,
-                  hint: 'e.g. 72',
+                  hint: tr.eG72,
                   keyboard: TextInputType.number,
                   onChanged: (v) => demo.elderAge = v,
                 ),
@@ -340,24 +437,24 @@ class RegisterElderScreen extends StatelessWidget {
               const SizedBox(width: 12),
               Expanded(
                 child: DropField(
-                  label: 'Gender (optional)',
+                  label: tr.genderOptional,
                   icon: Icons.wc_rounded,
-                  hint: 'Choose',
-                  options: const ['Male', 'Female'],
+                  hint: tr.choose,
+                  options: const ['Male', 'Female'], show: genderText,
                   onChanged: (v) => demo.elderGender = v,
                 ),
               ),
             ],
           ),
           Field(
-            label: 'Height (cm, optional)',
+            label: tr.heightCmOptional,
             icon: Icons.height_rounded,
-            hint: 'e.g. 165',
+            hint: tr.eG165,
             keyboard: TextInputType.number,
             onChanged: (v) => demo.elderHeight = v,
           ),
-          Text('Height lets the app estimate walking speed and stride length.', style: body(12, color: C.violetSoft)),
-          SoftButton('Create account', onTap: () => _create(context, withElder: true)),
+          Text(tr.heightLetsTheAppEstimateWalking, style: body(12, color: C.violetSoft)),
+          SoftButton(tr.createAccount, onTap: () => _create(context, withElder: true)),
           const SizedBox(height: 10),
           Tap(
             onTap: () => _create(context, withElder: false),
@@ -369,13 +466,13 @@ class RegisterElderScreen extends StatelessWidget {
                 borderRadius: BorderRadius.circular(26),
                 border: Border.all(color: C.violetLink.withValues(alpha: 0.4)),
               ),
-              child: Text('Skip for now', style: body(15, weight: FontWeight.w600, color: C.violetLink)),
+              child: Text(tr.skipForNow, style: body(15, weight: FontWeight.w600, color: C.violetLink)),
             ),
           ),
           Padding(
             padding: const EdgeInsets.only(top: 8),
             child: Center(
-              child: Text('You can add the person later in Profile.', style: body(12, color: C.violetSoft)),
+              child: Text(tr.youCanAddThePersonLater, style: body(12, color: C.violetSoft)),
             ),
           ),
         ],

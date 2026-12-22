@@ -2,12 +2,12 @@
 // usual range" next to "About 96 to 102". The judgement must come from comparing the value with the range shown.
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:papa_go/src/api/models.dart' as api;
-import 'package:papa_go/ui/analysis_screen.dart';
-import 'package:papa_go/ui/live.dart';
-import 'package:papa_go/ui/sample_data.dart';
-import 'package:papa_go/ui/tokens.dart';
-import 'package:papa_go/ui/walk_screens.dart';
+import 'package:gaitsafe/src/api/models.dart' as api;
+import 'package:gaitsafe/ui/analysis_screen.dart';
+import 'package:gaitsafe/ui/live.dart';
+import 'package:gaitsafe/ui/sample_data.dart';
+import 'package:gaitsafe/ui/tokens.dart';
+import 'package:gaitsafe/ui/walk_screens.dart';
 
 import 'demo_ui_test.dart' show loadRoboto, show;
 
@@ -51,7 +51,7 @@ void main() {
   test('the trend card pill follows the average, not a fixed text', () {
     expect(trendPill(cadence(), '112')!.$1, 'Higher than usual');
     expect(trendPill(cadence(), '100')!.$1, 'Usual range');
-    expect(trendPill(cadence(low: null, high: null, usual: 'Not known yet: his usual range appears after more days of walks.'), '100')!.$1, 'Not known yet');
+    expect(trendPill(cadence(low: null, high: null, usual: 'Not known yet: his usual range appears after more days of walks.'), '100')!.$1, 'Usual range not known yet'); // U83
   });
 
   testWidgets('a value without a usual range never says it is inside one', (t) async {

@@ -6,18 +6,25 @@ import 'tokens.dart';
 import 'trend_chart.dart';
 import 'walk_screens.dart';
 import 'widgets.dart';
+import 'language.dart';
 
 /// The trend card's pill: the average judged against the usual range shown (docs/app-issues.md U32).
 /// Null when the period has no value: no pill over "No walks in this period yet" (docs/app-issues.md U23).
 (String, Color, Color)? trendPill(Metric m, String average) =>
     double.tryParse(average.replaceAll('about', '').replaceAll('≈', '').trim()) == null ? null : switch (m.judge(average)) {
-  Flag.low => ('Lower than usual', C.yellowInk, C.yellowTint),
-  Flag.high => ('Higher than usual', C.yellowInk, C.yellowTint),
-  Flag.none => ('Usual range', C.greenInk, C.greenTint),
-  null when isLearning(m.usual) => (notKnownYet, C.greyInk, C.greyTint),
-  null when m.usual.startsWith('This is an estimate') => ('Estimate', C.link, C.skyTint),
-  null => ('Usual range', C.greenInk, C.greenTint), // sample data: the design's range
+  Flag.low => (tr.lowerThanUsual, C.yellowInk, C.yellowTint),
+  Flag.high => (tr.higherThanUsual, C.yellowInk, C.yellowTint),
+  Flag.none => (tr.usualRange, C.greenInk, C.greenTint),
+  null when isLearning(m.usual) => (tr.usualRangeNotKnownYet, C.greyInk, C.greyTint), // says what is not known (U83)
+  null when m.usual == tr.thisIsAnEstimateSoIt => (tr.estimate, C.link, C.skyTint),
+  null => (tr.usualRange, C.greenInk, C.greenTint), // sample data: the design's range
 };
+
+/// A period with fewer than three values says so under its chart, which is nearly empty (docs/app-issues.md U83).
+String? fewDaysNote(TrendSeries s) {
+  final n = s.values.whereType<double>().length;
+  return n > 0 && n < 3 ? tr.fewDaysNote(n) : null;
+}
 
 class AnalysisScreen extends StatefulWidget {
   const AnalysisScreen({super.key});
@@ -38,16 +45,16 @@ class _AnalysisScreenState extends State<AnalysisScreen> {
       listenable: demo,
       builder: (context, _) => AppPage(
         children: [
-          Text('Analysis', style: head(26, color: C.violet)),
+          Text(tr.analysis, style: head(26, color: C.violet)),
           // nobody added yet: nothing to chart or count (docs/app-issues.md U61, U62)
           if (demo.needsPerson)
             CardBox(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text('No walks yet', style: head(17, weight: FontWeight.w700)),
+                  Text(tr.noWalksYet, style: head(17, weight: FontWeight.w700)),
                   const SizedBox(height: 6),
-                  Text('Trends appear here once the camera has seen walks.', style: body(14, color: C.inkSoft)),
+                  Text(tr.trendsAppearHereOnceTheCamera, style: body(14, color: C.inkSoft)),
                 ],
               ),
             )
@@ -91,7 +98,7 @@ class _AnalysisScreenState extends State<AnalysisScreen> {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Text('Trend', style: head(17, weight: FontWeight.w700)),
+              Text(tr.trend, style: head(17, weight: FontWeight.w700)),
               Tap(
                 onTap: _pick,
                 child: Container(
@@ -102,7 +109,7 @@ class _AnalysisScreenState extends State<AnalysisScreen> {
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       Text(
-                        m.name,
+                        m.label,
                         style: body(13, weight: FontWeight.w600, color: C.violetText),
                       ),
                       const SizedBox(width: 4),
@@ -135,7 +142,7 @@ class _AnalysisScreenState extends State<AnalysisScreen> {
                 ),
                 Row(
                   children: [
-                    for (final (i, r) in const ['Week', 'Month', 'Year'].indexed)
+                    for (final (i, r) in [tr.week, tr.month, tr.year].indexed)
                       Expanded(
                         child: GestureDetector(
                           behavior: HitTestBehavior.opaque,
@@ -170,7 +177,7 @@ class _AnalysisScreenState extends State<AnalysisScreen> {
                           ...aboutSpans(m), // small and grey (owner, 30 Nov 2026)
                           TextSpan(text: '$average ', style: head(28)),
                       TextSpan(
-                        text: '${m.pickerUnit.split(',').first}, average',
+                        text: tr.unitAverage(m.pickerUnitText.split(RegExp('[,，]')).first),
                         style: body(13, color: C.muted),
                       ),
                     ],
@@ -178,7 +185,7 @@ class _AnalysisScreenState extends State<AnalysisScreen> {
                 ),
               ),
               if (m.kind == MetricKind.notAccurate)
-                const Pill('Not accurate', color: Color(0xFF6B5A1E), bg: Color(0xFFF6EED6))
+                Pill(tr.notAccurate, color: Color(0xFF6B5A1E), bg: Color(0xFFF6EED6))
               else if (trendPill(m, average) case (final label, final ink, final tint))
                 Pill(label, color: ink, bg: tint),
             ],
@@ -190,7 +197,7 @@ class _AnalysisScreenState extends State<AnalysisScreen> {
               height: 200,
               child: Center(
                 child: Text(
-                  _yearFailed ? 'Could not load the year. Tap Year to try again.' : 'Loading the year…',
+                  _yearFailed ? tr.couldNotLoadTheYearTap : tr.loadingTheYear,
                   style: body(13, color: C.muted),
                 ),
               ),
@@ -200,8 +207,10 @@ class _AnalysisScreenState extends State<AnalysisScreen> {
               series,
               key: ValueKey('${m.name} $_range'),
               digits: _digits(m.average),
-              unit: m.longUnit,
+              unit: m.longUnitText,
             ),
+            if (fewDaysNote(series) case final note?)
+              Padding(padding: const EdgeInsets.only(top: 6), child: Text(note, style: body(12, color: C.muted))),
             // no Details here: it opened the day chosen on Home, not the trend (docs/app-issues.md U56)
           ] else ...[
             Tap(
@@ -234,7 +243,7 @@ class _AnalysisScreenState extends State<AnalysisScreen> {
                           ['4 wk ago', '3 wk', '2 wk', 'This wk'],
                           ['Jan', 'Apr', 'Jul', 'Oct'],
                         ][_range])
-                  Text(t, style: body(11, color: C.muted)),
+                  Text(weekdayText(t), style: body(11, color: C.muted)),
               ],
             ),
           ],
@@ -279,11 +288,11 @@ class _AnalysisScreenState extends State<AnalysisScreen> {
                       children: [
                         Expanded(
                           child: Text(
-                            m.name,
+                            m.label,
                             style: body(14, weight: m.name == _name ? FontWeight.w700 : FontWeight.w500),
                           ),
                         ),
-                        Text(m.pickerUnit, style: body(12, color: C.muted)),
+                        Text(m.pickerUnitText, style: body(12, color: C.muted)),
                       ],
                     ),
                   ),
@@ -305,19 +314,15 @@ class _AnalysisScreenState extends State<AnalysisScreen> {
       for (final d in Day.values)
         if (n[d]! > 0) d,
     ];
-    String days(int k) => k == 1 ? '1 day' : '$k days';
     return CardBox(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text('Last 30 days', style: head(17, weight: FontWeight.w700)),
+          Text(tr.last30Days, style: head(17, weight: FontWeight.w700)),
           const SizedBox(height: 10),
           Semantics(
             image: true,
-            label: say(
-              '${days(n[Day.clear]!)} nothing flagged, ${days(n[Day.look]!)} to look at, '
-              '${days(n[Day.check]!)} to check on him, ${days(n[Day.tooFew]!)} too few walks',
-            ),
+            label: say(tr.last30Summary(n[Day.clear]!, n[Day.look]!, n[Day.check]!, n[Day.tooFew]!)),
             child: SizedBox(
               height: 14,
               child: parts.isEmpty
@@ -340,10 +345,10 @@ class _AnalysisScreenState extends State<AnalysisScreen> {
             spacing: 12,
             runSpacing: 4,
             children: [
-              _key(C.green, '${n[Day.clear]}', 'nothing flagged'),
-              _key(C.yellow, '${n[Day.look]}', 'take a look'),
-              _key(C.red, '${n[Day.check]}', say('check on him')),
-              _key(C.grey, '${n[Day.tooFew]}', 'too few'),
+              _key(C.green, '${n[Day.clear]}', tr.nothingFlagged),
+              _key(C.yellow, '${n[Day.look]}', tr.takeALook2),
+              _key(C.red, '${n[Day.check]}', say(tr.checkOnHim2)),
+              _key(C.grey, '${n[Day.tooFew]}', tr.tooFew),
             ],
           ),
         ],
@@ -385,8 +390,8 @@ class _AnalysisScreenState extends State<AnalysisScreen> {
             child: Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                Text('Recent days', style: head(17, weight: FontWeight.w700)),
-                ChipBtn('See all', onTap: () => go(context, const _AllDays())),
+                Text(tr.recentDays, style: head(17, weight: FontWeight.w700)),
+                ChipBtn(tr.seeAll, onTap: () => go(context, const _AllDays())),
               ],
             ),
           ),
@@ -428,7 +433,7 @@ class _AllDays extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return SubPage(
-      title: 'Days',
+      title: tr.days2,
       children: [
         CardBox(
           padding: const EdgeInsets.all(4),

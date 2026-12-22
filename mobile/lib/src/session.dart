@@ -4,7 +4,7 @@ import 'package:flutter/widgets.dart';
 
 import 'api/api_client.dart';
 import 'api/models.dart';
-import 'api/papa_go_api.dart';
+import 'api/gaitsafe_api.dart';
 import 'push.dart';
 
 enum SessionState { starting, signedOut, signedIn }
@@ -22,7 +22,7 @@ class Session extends ChangeNotifier {
     ];
   }
 
-  final PapaGoApi api;
+  final GaitSafeApi api;
 
   /// Push notifications for this phone ([NoPush] in tests and on the web).
   final PushService push;
@@ -66,7 +66,7 @@ class Session extends ChangeNotifier {
 
   /// Opening with the data kept on the phone (docs/mobile-performance.md): the member and the people as last loaded,
   /// before any request. False when nothing usable was kept. [resume] then checks the sign-in with the server.
-  Future<bool> startFromCache(PapaGoApi kept) async {
+  Future<bool> startFromCache(GaitSafeApi kept) async {
     try {
       await _loadMemberAndPeople(kept);
     } on ApiException {
@@ -97,7 +97,7 @@ class Session extends ChangeNotifier {
   }
 
   /// The member and the people side by side (one round trip less when the app opens).
-  Future<void> _loadMemberAndPeople(PapaGoApi from) async {
+  Future<void> _loadMemberAndPeople(GaitSafeApi from) async {
     final me = from.me();
     final people = from.elderly();
     await Future.wait<Object>([me, people]);

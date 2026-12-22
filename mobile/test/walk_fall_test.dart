@@ -1,10 +1,10 @@
 // docs/app-issues.md U58 (owner, 7 Dec 2026, phone, Walks: "跌倒没有那边应该有，跌倒记录，如果确认就旁边和通知一样 checked"):
 // every walk had a row with its result, but a walk that raised a possible fall did not say so.
 import 'package:flutter_test/flutter_test.dart';
-import 'package:papa_go/ui/live.dart';
-import 'package:papa_go/ui/sample_data.dart';
-import 'package:papa_go/ui/tokens.dart';
-import 'package:papa_go/ui/walk_screens.dart';
+import 'package:gaitsafe/ui/live.dart';
+import 'package:gaitsafe/ui/sample_data.dart';
+import 'package:gaitsafe/ui/tokens.dart';
+import 'package:gaitsafe/ui/walk_screens.dart';
 
 import 'walk_reason_test.dart' show rec;
 
@@ -28,7 +28,7 @@ void main() {
     final w = walkFrom(rec(passed: true, cycles: 12), fallAlert: 'n1');
     expect(walkTag(w).$2, C.redInk);
     demo.checked.add('n1');
-    expect(walkTag(w), ('Checked', C.greenInk, C.greenTint));
+    expect(walkTag(w), ('Checked', C.greyInk, C.greyTint)); // grey since U76 (18 Dec 2026): green means nothing flagged
   });
 
   test('a walk without a fall alert is unchanged', () {

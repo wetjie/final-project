@@ -3,9 +3,9 @@ import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
-import 'package:papa_go/src/api/api_client.dart';
-import 'package:papa_go/src/api/papa_go_api.dart';
-import 'package:papa_go/src/api/token_store.dart';
+import 'package:gaitsafe/src/api/api_client.dart';
+import 'package:gaitsafe/src/api/gaitsafe_api.dart';
+import 'package:gaitsafe/src/api/token_store.dart';
 
 const base = 'http://test.local/api/v1';
 
@@ -46,7 +46,7 @@ void main() {
         return envelope([]);
       }),
     );
-    final api = PapaGoApi(client);
+    final api = GaitSafeApi(client);
     final me = await api.login('a@b.c', 'secret123');
     expect(me.fullName, 'A');
     expect(store.token, 'ref1');
@@ -181,7 +181,7 @@ void main() {
       httpClient: MockClient((_) async => throw http.ClientException('offline')),
     );
     await client.saveTokens(tokens('a', 'r'));
-    await PapaGoApi(client).logout();
+    await GaitSafeApi(client).logout();
     expect(store.token, isNull);
     expect(client.hasAccessToken, isFalse);
   });
@@ -196,7 +196,7 @@ void main() {
       }),
     );
     await client.saveTokens(tokens('a', 'r'));
-    final page = await PapaGoApi(client).alerts(offset: 40);
+    final page = await GaitSafeApi(client).alerts(offset: 40);
     expect(page.total, 41);
     expect(page.unread, 3);
   });

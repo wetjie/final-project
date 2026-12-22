@@ -1,8 +1,8 @@
 // Binding a camera over Bluetooth (docs/camera-control.md, B2-B3), with a fake camera instead of Bluetooth.
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:papa_go/ui/camera_binding.dart';
-import 'package:papa_go/ui/tokens.dart';
+import 'package:gaitsafe/ui/camera_binding.dart';
+import 'package:gaitsafe/ui/tokens.dart';
 
 class FakeLink implements CameraLink {
   FakeLink(this.answers, {this.failWrite = false});
@@ -36,7 +36,7 @@ class FakeFinder implements CameraFinder {
   Future<String?> ready() async => problem;
 
   @override
-  Stream<FoundCamera> scan() => Stream.value(const FoundCamera('AA:BB', 'PapaGo-1A2B'));
+  Stream<FoundCamera> scan() => Stream.value(const FoundCamera('AA:BB', 'GaitSafe-1A2B'));
 
   @override
   Future<CameraLink> connect(FoundCamera c) async => link;
@@ -81,7 +81,7 @@ void main() {
     await open(t, FakeFinder(link), onBound: () => bound++);
     await t.tap(find.text('Search for the camera'));
     await t.pumpAndSettle();
-    await t.tap(find.text('PapaGo-1A2B'));
+    await t.tap(find.text('GaitSafe-1A2B'));
     await t.pumpAndSettle();
     expect(find.text('Home'), findsOneWidget);
     await t.enterText(find.byType(EditableText), 'wrong');
@@ -102,7 +102,7 @@ void main() {
     await open(t, FakeFinder(link));
     await t.tap(find.text('Search for the camera'));
     await t.pumpAndSettle();
-    await t.tap(find.text('PapaGo-1A2B'));
+    await t.tap(find.text('GaitSafe-1A2B'));
     await t.pumpAndSettle();
     await t.tap(find.text('Cafe'));
     await t.pump();
@@ -117,14 +117,14 @@ void main() {
     await t.tap(find.text('Search for the camera'));
     await t.pumpAndSettle();
     expect(find.text('Turn on Bluetooth to find the camera.'), findsOneWidget);
-    expect(find.text('PapaGo-1A2B'), findsNothing);
+    expect(find.text('GaitSafe-1A2B'), findsNothing);
   });
 
   testWidgets('a failed Bluetooth write is shown as it is, and the page stays usable', (t) async {
     await open(t, FakeFinder(FakeLink([], failWrite: true)));
     await t.tap(find.text('Search for the camera'));
     await t.pumpAndSettle();
-    await t.tap(find.text('PapaGo-1A2B'));
+    await t.tap(find.text('GaitSafe-1A2B'));
     await t.pumpAndSettle();
     await t.enterText(find.byType(EditableText), 'pw');
     await t.tap(find.text('Bind camera'));

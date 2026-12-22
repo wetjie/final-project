@@ -2,10 +2,10 @@
 // of 150-200 dp in about 0.1 s; Flutter's RefreshIndicator only refreshed after about 200-250 dp on that screen).
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:papa_go/ui/sample_data.dart';
-import 'package:papa_go/ui/shell.dart';
-import 'package:papa_go/ui/tokens.dart';
-import 'package:papa_go/ui/widgets.dart' show pullToRefresh;
+import 'package:gaitsafe/ui/sample_data.dart';
+import 'package:gaitsafe/ui/shell.dart';
+import 'package:gaitsafe/ui/tokens.dart';
+import 'package:gaitsafe/ui/widgets.dart' show pullToRefresh;
 
 /// The Home tab on a 360 x 800 dp phone (1080 x 2400 px at 3x); returns how often a refresh started.
 Future<int> flick(WidgetTester t, double dy, {int ms = 100}) async {

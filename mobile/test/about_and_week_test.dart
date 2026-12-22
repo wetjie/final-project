@@ -2,11 +2,11 @@
 // "about" is now small and grey before the number and never before a metric's name; This week opens the past days.
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:papa_go/ui/analysis_screen.dart';
-import 'package:papa_go/ui/home_screen.dart';
-import 'package:papa_go/ui/sample_data.dart';
-import 'package:papa_go/ui/tokens.dart';
-import 'package:papa_go/ui/walk_screens.dart';
+import 'package:gaitsafe/ui/analysis_screen.dart';
+import 'package:gaitsafe/ui/home_screen.dart';
+import 'package:gaitsafe/ui/sample_data.dart';
+import 'package:gaitsafe/ui/tokens.dart';
+import 'package:gaitsafe/ui/walk_screens.dart';
 
 import 'demo_ui_test.dart' show loadRoboto, show;
 

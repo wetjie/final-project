@@ -1,19 +1,19 @@
-# GaitSafe AI family app (Flutter, Milestone 6)
+# GaitSafe AI family app (Flutter)
 
-The family side of Papa Go, named and styled after the owner's FYP1 prototype (GaitSafe AI). It shows a relative's analysed walks, trends, personal baseline (M8), alerts and cameras, all from `/api/v1` (`docs/api.md`). It holds no sample data. Design decisions, and what changed from the prototype and why, are in [DESIGN.md](DESIGN.md).
+The family side of GaitSafe AI, named and styled after the owner's FYP1 prototype. It shows a relative's analysed walks, trends, personal baseline (M8), alerts and cameras, all from `/api/v1` (`docs/api.md`). It holds no sample data. Design decisions, and what changed from the prototype and why, are in [DESIGN.md](DESIGN.md).
 
 > Abnormal-gait awareness only. It does not diagnose, predict or rule out a stroke.
 
 ## Screens
 
-| Tab | Shows | API |
-| --- | --- | --- |
-| Home | "No alert today" or today's alerts, the latest walk (outcome and a ring of today's gait cycles out of 10), today's walks, cadence and stride time, cadence against the usual, camera status | `/recordings`, `/trends`, `/baseline`, `/notifications`, `/devices` |
-| Analysis | Trend card per metric (Week / Month / Year) with the personal baseline line; period average; today against the usual (side or front, real or simulated); all walks; upload a video | `/trends`, `/baseline`, `/recordings` |
-| Notifications | Alert cards with unread marks; detail with time, person, message, push status and a link to the walk | `/notifications` |
-| Profile | You, the monitored elder, device status, settings (phone notifications, sharing, add a person, upload), log out | `/me`, `/elderly`, `/devices` |
+| Tab | Shows |
+| --- | --- |
+| Home | Today's result, the last seven days, today's walks and measures, camera status, a possible fall with its picture |
+| Analysis | The trend of one measure (week / month / year) against the person's usual range; the last 30 days |
+| Notifications | Possible falls, walking changes, the daily walking check, camera off / back on |
+| Profile | The account, the person looked after, cameras (binding by Bluetooth), family members, settings, language (English / Chinese) |
 
-A walk's detail screen shows the outcome, 4 key measurements, all measurements with Measured / Estimated / Not available and the engine's note (folded), and the server's reasons and disclaimer. Simulated data is marked with a dashed tag; front-view walks carry the front-view note.
+Measures are shown as measured or as "about" (estimated from one camera). Front-view values are a guide until they are checked against a reference.
 
 ## Run
 
@@ -27,17 +27,13 @@ Without it the app shows a message instead of guessing an address.
 
 On Windows the Flutter SDK is in a folder whose name has a space (`fyp prototype`). `flutter test` and `flutter build` then fail in a native-assets hook. Call the SDK by its short path instead (`C:\Users\<you>\Desktop\FYPPRO~1\flutter\bin\flutter.bat`).
 
-### Flutter web against a local backend (how M6 was checked)
-
-The web build runs in a browser, so the backend has to allow its origin with CORS. That is off unless `CORS_ORIGINS` is set:
+### Sample-data app (user testing)
 
 ```
-cd backend && set CORS_ORIGINS=http://localhost:8080&& ..\.venv\Scripts\python.exe -m flask --app wsgi run --port 5000
-cd mobile && flutter build web --dart-define=API_BASE_URL=http://127.0.0.1:5000/api/v1
-..\.venv\Scripts\python.exe -m http.server 8080 --bind 127.0.0.1 --directory build\web
+flutter build apk --release -t lib/main_demo.dart
 ```
 
-The Android app does not need CORS.
+Built from `lib/main_demo.dart` it is a separate app: package `com.gaitsafe.app.sample`, named "GaitSafe Sample", so it installs next to the live app (`com.gaitsafe.app`) instead of replacing it. `android/app/build.gradle.kts` picks this from the build target. It shows only sample data, needs no server or account, and gets no Firebase settings (no push).
 
 ## Tests
 
@@ -52,17 +48,12 @@ flutter test
   - lost session;
   - offline and non-JSON replies;
   - pagination meta.
-- `labels_test.dart`: the medical-safety wording rules, and that every engine metric has a label.
-- `contrast_test.dart`: every text colour reaches WCAG 4.5:1 on its backgrounds (light theme only, like the prototype).
-- `walk_detail_test.dart`:
-  - a side-view walk shows its outcome, key numbers, measurement labels and server disclaimer, and no 999 box;
-  - a flagged front-view simulated walk keeps the front note, the Simulated tag and the 999 advice;
-  - an unusable video shows the quality reasons and no assessment.
+- `safety_words_test.dart`: the medical-safety wording rules on every English text (Chinese: `language_test.dart`).
+- The other files test one screen or one app issue each (`docs/app-issues.md`).
 
-## Not done yet
+## Good to know
 
-- **Push notifications** (Firebase): not configured, so `push_status` stays `not_configured`. The app says that alerts appear in the Notifications tab.
-- **Android**: run on the emulator only (`flutter build apk --debug --dart-define=API_BASE_URL=http://10.0.2.2:5000/api/v1`). Not tried on a real phone. The file picker was not tried on Android.
-  - Debug builds allow plain http for the local backend; release builds do not, so the deployed server must use https.
-  - The Android `applicationId` is still `com.example.flutter_application_1`. Change it before registering the app with Firebase.
-- Password reset: the backend has no endpoint for it.
+- **Phones**: used on one Android 12 phone. The iOS, web and desktop folders are Flutter's templates and were not tried; the connected app does not run on the web.
+- **Push notifications** use Firebase Cloud Messaging and need `android/app/google-services.json` (git-ignored). Without it the app runs, and alerts appear in the Notifications tab only.
+- **Forgot password** sends a 6-digit code by email from the server.
+- Debug builds allow plain http for a local backend; release builds do not, so a deployed server must use https.

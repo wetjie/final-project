@@ -38,7 +38,11 @@ class FirebasePush implements PushService {
   Stream<String> get tokenRefresh => _fcm.onRegistered;
 
   @override
-  Stream<void> get received => FirebaseMessaging.onMessage.map((_) {});
+  Stream<PushMessage> get received => FirebaseMessaging.onMessage.map((m) => PushMessage(
+    id: m.data['notification_id'] as String?,
+    alertType: m.data['alert_type'] as String?,
+    text: m.notification?.body,
+  ));
 
   @override
   Stream<void> get opened async* {

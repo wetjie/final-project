@@ -6,8 +6,8 @@ import 'dart:typed_data';
 import 'api_client.dart';
 import 'models.dart';
 
-class PapaGoApi {
-  PapaGoApi(this.client);
+class GaitSafeApi {
+  GaitSafeApi(this.client);
   final ApiClient client;
 
   // ---------------------------------------------------------------- accounts
@@ -75,6 +75,16 @@ class PapaGoApi {
 
   Future<bool> notificationsEnabled() async =>
       ((await client.get('/me/settings')).data as Json)['notification_enabled'] as bool;
+
+  /// Forgot password (docs/app-issues.md U86): email a 6-digit code. The server answers the same for every email.
+  Future<void> requestPasswordReset(String email) =>
+      client.postPublic('/auth/password-reset/request', {'email': email});
+
+  /// Set a new password with the emailed code; every phone of the account must then sign in again.
+  Future<void> confirmPasswordReset(String email, String code, String newPassword) => client.postPublic(
+    '/auth/password-reset/confirm',
+    {'email': email, 'code': code, 'new_password': newPassword},
+  );
 
   /// Change the password (docs/app-issues.md U49); other signed-in phones must sign in again.
   Future<void> changePassword(String current, String next) async {

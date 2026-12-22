@@ -5,8 +5,8 @@ import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:papa_go/ui/camera_picture.dart';
-import 'package:papa_go/ui/tokens.dart';
+import 'package:gaitsafe/ui/camera_picture.dart';
+import 'package:gaitsafe/ui/tokens.dart';
 
 // a 1 x 1 PNG: a real image the test can decode
 final pixel = base64Decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=');

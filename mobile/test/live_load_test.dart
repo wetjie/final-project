@@ -113,6 +113,20 @@ void main() {
     expect(cadence.today, '100');
   });
 
+  test('trends that fail are said to have failed, and a reload clears it (docs/app-issues.md U98)', () async {
+    server.trendsGo = Completer<void>()..completeError(http.ClientException('no answer'));
+    server.trendsGo.future.ignore();
+    await data.open();
+    await settle();
+    expect(demo.trendsFailed, isTrue);
+    expect(cadence.series, isNull);
+
+    server.trendsGo = Completer<void>()..complete();
+    await data.load();
+    expect(demo.trendsFailed, isFalse);
+    expect(cadence.today, '100');
+  });
+
   test('the trends cover 90 days; the year is fetched only when asked for', () async {
     await data.load();
     expect(server.trendDays.toSet(), {'90'});

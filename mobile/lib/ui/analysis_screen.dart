@@ -71,6 +71,9 @@ class _AnalysisScreenState extends State<AnalysisScreen> {
   /// The connected app fetches the whole year only for the Year chart.
   bool get _waitYear => _range == 2 && !demo.yearReady;
 
+  /// The connected app before its trends are in: a line of text, never a sample chart (docs/app-issues.md U98).
+  bool _waitTrends(Metric m) => demo.live && m.series == null;
+
   void _askYear() {
     final load = demo.loadYear;
     if (load == null || _yearFailed) return;
@@ -87,8 +90,9 @@ class _AnalysisScreenState extends State<AnalysisScreen> {
     // the sample build uses a different cut of the same placeholder line per range
     final points =
         m.ranges?[_range].$1 ??
-        (_range == 0 ? m.week : [...m.week, ...m.week.reversed].sublist(0, _range == 1 ? 10 : 12));
-    if (_waitYear) _askYear();
+        (_range == 0 ? m.week : [...m.week, ...m.week.reversed].take(_range == 1 ? 10 : 12).toList());
+    final waitTrends = _waitTrends(m);
+    if (_waitYear && !waitTrends) _askYear();
     final average = _waitYear ? '–' : m.ranges?[_range].$2 ?? m.average;
     final series = m.series?[_range]; // the connected app: real dates (docs/app-issues.md U14)
     return CardBox(
@@ -192,7 +196,18 @@ class _AnalysisScreenState extends State<AnalysisScreen> {
           ),
           const SizedBox(height: 12),
           // the connected app: the chart the owner asked for (scale, filled area, touch for value and date)
-          if (series != null && _waitYear)
+          if (waitTrends)
+            SizedBox(
+              height: 200,
+              child: Center(
+                child: Text(
+                  demo.trendsFailed ? tr.couldNotLoadTheTrendsPull : tr.loadingTheTrends,
+                  textAlign: TextAlign.center,
+                  style: body(13, color: C.muted),
+                ),
+              ),
+            )
+          else if (series != null && _waitYear)
             SizedBox(
               height: 200,
               child: Center(

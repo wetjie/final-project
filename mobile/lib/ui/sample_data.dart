@@ -731,6 +731,9 @@ class Demo extends ChangeNotifier {
   bool yearReady = true;
   Future<void> Function()? loadYear;
 
+  /// The trends did not arrive (slow or no internet); Analysis says so until they do (docs/app-issues.md U98).
+  bool trendsFailed = false;
+
   /// Set while the screens show the data kept on the phone from last time (docs/mobile-performance.md): when it was
   /// loaded. [updateFailed] when the server could not be reached to replace it.
   DateTime? cachedAt;

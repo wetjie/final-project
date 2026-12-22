@@ -615,6 +615,8 @@
   },
   "couldNotLoadTheYearTap": "Could not load the year. Tap Year to try again.",
   "loadingTheYear": "Loading the year…",
+  "couldNotLoadTheTrendsPull": "Could not load the trends. Pull down to try again.",
+  "loadingTheTrends": "Loading the trends…",
   "last30Summary": "{clear} days nothing flagged, {look} to look at, {check} to check on him, {few} too few walks",
   "@last30Summary": {
     "placeholders": {

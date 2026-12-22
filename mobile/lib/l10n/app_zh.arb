@@ -414,6 +414,8 @@
   "unitAverage": "{unit}，平均",
   "couldNotLoadTheYearTap": "无法载入这一年的数据。点“年”再试一次。",
   "loadingTheYear": "正在载入这一年…",
+  "couldNotLoadTheTrendsPull": "无法载入趋势。往下拉再试一次。",
+  "loadingTheTrends": "正在载入趋势…",
   "last30Summary": "{clear} 天未发现需要注意的地方，{look} 天需要看一看，{check} 天需要关心他，{few} 天步行太少",
   "tooFew": "太少",
   "recentDays": "最近几天",

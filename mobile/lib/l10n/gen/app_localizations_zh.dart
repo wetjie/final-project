@@ -1335,6 +1335,12 @@ class AppLocalizationsZh extends AppLocalizations {
   String get loadingTheYear => '正在载入这一年…';
 
   @override
+  String get couldNotLoadTheTrendsPull => '无法载入趋势。往下拉再试一次。';
+
+  @override
+  String get loadingTheTrends => '正在载入趋势…';
+
+  @override
   String last30Summary(Object clear, Object look, Object check, Object few) {
     return '$clear 天未发现需要注意的地方，$look 天需要看一看，$check 天需要关心他，$few 天步行太少';
   }

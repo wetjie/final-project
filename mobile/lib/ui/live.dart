@@ -531,7 +531,18 @@ class LiveData {
   Future<void> loadTrends() async {
     final generation = _generation, person = _person;
     if (person == null) return;
-    final recent = await Future.wait([for (final s in _sources) _api.trend(person, s.apiName, 90)]);
+    demo.trendsFailed = false;
+    final List<api.Trend> recent;
+    try {
+      recent = await Future.wait([for (final s in _sources) _api.trend(person, s.apiName, 90)]);
+    } catch (_) {
+      if (generation == _generation) {
+        demo
+          ..trendsFailed = true
+          ..changed();
+      }
+      rethrow;
+    }
     if (generation != _generation) return; // a newer load is on its way
     _trendPerson = person;
     _recent = recent;

@@ -2582,6 +2582,18 @@ abstract class AppLocalizations {
   /// **'Loading the year…'**
   String get loadingTheYear;
 
+  /// No description provided for @couldNotLoadTheTrendsPull.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not load the trends. Pull down to try again.'**
+  String get couldNotLoadTheTrendsPull;
+
+  /// No description provided for @loadingTheTrends.
+  ///
+  /// In en, this message translates to:
+  /// **'Loading the trends…'**
+  String get loadingTheTrends;
+
   /// No description provided for @last30Summary.
   ///
   /// In en, this message translates to:

@@ -1415,6 +1415,13 @@ class AppLocalizationsEn extends AppLocalizations {
   String get loadingTheYear => 'Loading the year…';
 
   @override
+  String get couldNotLoadTheTrendsPull =>
+      'Could not load the trends. Pull down to try again.';
+
+  @override
+  String get loadingTheTrends => 'Loading the trends…';
+
+  @override
   String last30Summary(Object clear, Object look, Object check, Object few) {
     return '$clear days nothing flagged, $look to look at, $check to check on him, $few too few walks';
   }

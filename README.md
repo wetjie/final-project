@@ -28,7 +28,7 @@ PIR motion → ESP32-S3-CAM captures a JPEG burst → upload to Flask backend �
 
 - Python **3.12** (64-bit) from python.org — tick "Add to PATH"
 - Flutter (stable) + Android Studio or a connected Android phone
-- Arduino IDE 2 with "esp32 by Espressif"
+- PlatformIO (`pip install platformio`) to build the camera firmware
 - Git
 
 ## Backend — first run (PowerShell)

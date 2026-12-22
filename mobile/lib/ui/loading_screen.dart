@@ -6,6 +6,7 @@ import 'pixel_frames.dart';
 import 'shell.dart';
 import 'tokens.dart';
 import 'widgets.dart';
+import 'language.dart';
 
 enum _Phase { run, slow, logo }
 
@@ -78,12 +79,12 @@ class _LoadingScreenState extends State<LoadingScreen> with TickerProviderStateM
       Interval(start, end, curve: curve).transform(_logo.value);
 
   String get _stage => _pct < 40
-      ? 'Connecting'
+      ? tr.connecting
       : _pct < 80
-      ? "Getting today's walks"
+      ? tr.gettingTodaySWalks
       : _pct < 100
-      ? 'Almost ready'
-      : 'Ready';
+      ? tr.almostReady
+      : tr.ready;
 
   @override
   Widget build(BuildContext context) {
@@ -139,7 +140,7 @@ class _LoadingScreenState extends State<LoadingScreen> with TickerProviderStateM
               ),
               child: Opacity(
                 opacity: real,
-                child: Image.asset('assets/images/logo_full.png', fit: BoxFit.contain, semanticLabel: 'GaitSafe AI logo'),
+                child: Image.asset('assets/images/logo_full.png', fit: BoxFit.contain, semanticLabel: tr.gaitsafeAiLogo),
               ),
             ),
           ),
@@ -180,7 +181,7 @@ class _LoadingScreenState extends State<LoadingScreen> with TickerProviderStateM
       child: Transform.translate(
         offset: Offset(0, 12 * done),
         child: Semantics(
-          label: 'Loading',
+          label: tr.loading,
           value: '$_pct%',
           child: SizedBox(
             width: 270,

@@ -4,12 +4,14 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 
 import 'alert_screens.dart';
+import 'live.dart' show live;
 import 'profile_screens.dart';
 import 'sample_data.dart';
 import 'snapshot.dart';
 import 'tokens.dart';
 import 'walk_screens.dart';
 import 'widgets.dart';
+import 'language.dart';
 
 class HomeScreen extends StatelessWidget {
   const HomeScreen({super.key});
@@ -20,12 +22,30 @@ class HomeScreen extends StatelessWidget {
   }
 
   Widget _page(BuildContext context) {
+    if (demo.needsSetup) {
+      return AppPage(top: 8, children: [_header(context), const _Setup(), const _AboutLine()]);
+    }
     final state = demo.home;
     final checked = demo.redChecked;
     return AppPage(
       top: 8,
       children: [
         _header(context),
+        if (demo.cachedAt case final at?) // from last time until the server has answered (docs/mobile-performance.md)
+          Row(
+            children: [
+              Icon(demo.updateFailed ? Icons.cloud_off_rounded : Icons.sync_rounded, size: 15, color: C.muted),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  keptDataText(at, DateTime.now(), failed: demo.updateFailed),
+                  style: body(12, color: C.muted),
+                ),
+              ),
+            ],
+          ),
+        // on a past day the card below is still about now: say so (docs/app-issues.md U34)
+        if (!demo.homeIsToday) Text(tr.rightNow, style: body(13, weight: FontWeight.w700, color: C.muted)),
         // the banner cross-fades and the page below eases to its new height
         AnimatedSize(
           duration: const Duration(milliseconds: 280),
@@ -43,34 +63,40 @@ class HomeScreen extends StatelessWidget {
         _Week(state),
         _TodayWalks(state),
         _Assessment(state, checked),
-        Center(
-          child: state == HomeState.red
-              ? Text('Not a diagnosis. Face, arm or speech problems: call 999.', style: body(12, color: C.muted))
-              : Tap(
-                  onTap: () => go(context, const AboutScreen()),
-                  child: Text.rich(
-                    TextSpan(
-                      text: 'Not a diagnosis. ',
-                      style: body(12, color: C.muted),
-                      children: [TextSpan(text: 'About', style: body(12, color: C.brand))],
-                    ),
-                  ),
-                ),
-        ),
+        state == HomeState.red
+            ? Center(
+                child: Text(tr.notADiagnosisFaceArmOr, style: body(12, color: C.muted)),
+              )
+            : const _AboutLine(),
       ],
     );
   }
 
   Widget _banner(BuildContext context, HomeState state) => switch (state) {
-    HomeState.green => const _Banner(
+    HomeState.green => _Banner(
       icon: Icons.check_rounded,
-      iconColor: Color(0xFF0F3B1E),
+      iconColor: const Color(0xFF0F3B1E),
       circle: C.green,
       bg: C.greenTint,
-      title: 'No alert today',
+      title: tr.noAlertToday,
       titleColor: C.greenInk,
-      text: 'Camera on, last seen 2 min ago',
+      text: demo.cameraOnText(DateTime.now()),
       textColor: C.greenSoft,
+    ),
+    // a yellow day without a notification opens today's walks (docs/yellow-walk-plan.md)
+    HomeState.yellow when demo.live && demo.banner == null => Tap(
+      onTap: () => go(context, const WalksScreen()),
+      child: _Banner(
+        icon: Icons.priority_high_rounded,
+        iconColor: C.yellowDeep,
+        circle: C.yellow,
+        bg: C.yellowTint,
+        title: tr.takeALook,
+        titleColor: C.yellowInk,
+        text: dayLookText(demo.dayLooks[demo.todayLabel]),
+        textColor: C.yellowInk,
+        chevron: true,
+      ),
     ),
     HomeState.yellow => Tap(
       onTap: () => go(context, AlertDetailScreen(demo.banner ?? demo.alert('today-look'))),
@@ -79,9 +105,9 @@ class HomeScreen extends StatelessWidget {
         iconColor: C.yellowDeep,
         circle: C.yellow,
         bg: C.yellowTint,
-        title: 'Alert',
+        title: tr.alert,
         titleColor: C.yellowInk,
-        text: demo.banner?.text ?? 'Walking slower than usual today',
+        text: demo.banner?.text ?? tr.walkingSlowerThanUsualToday,
         textColor: C.yellowInk,
         chevron: true,
       ),
@@ -99,7 +125,7 @@ class HomeScreen extends StatelessWidget {
             width: 36,
             height: 36,
             color: Colors.white,
-            child: Image.asset('assets/images/logo_full.png', semanticLabel: 'GaitSafe AI logo'),
+            child: Image.asset('assets/images/logo_full.png', semanticLabel: tr.gaitsafeAiLogo),
           ),
         ),
         const SizedBox(width: 10),
@@ -112,15 +138,74 @@ class HomeScreen extends StatelessWidget {
             ),
           ),
         ),
-        DateButton(date: demo.live ? demo.homeDay : 'Fri 30 Oct', onTap: () => showPastDays(context)),
+        if (!demo.needsSetup)
+          DateButton(date: demo.live ? demo.homeDay : 'Fri 30 Oct', onTap: () => showPastDays(context)),
+      ],
+    );
+  }
+}
+
+class _AboutLine extends StatelessWidget {
+  const _AboutLine();
+
+  @override
+  Widget build(BuildContext context) => Center(
+    child: Tap(
+      onTap: () => go(context, const AboutScreen()),
+      child: Text.rich(
+        TextSpan(
+          text: tr.notADiagnosis,
+          style: body(12, color: C.muted),
+          children: [TextSpan(text: tr.about, style: body(12, color: C.brand))],
+        ),
+      ),
+    ),
+  );
+}
+
+/// Home before setup: the two steps, each done or to do (docs/app-issues.md U59).
+class _Setup extends StatelessWidget {
+  const _Setup();
+
+  @override
+  Widget build(BuildContext context) {
+    final person = !demo.needsPerson;
+    Widget done() => const Icon(Icons.check_circle_rounded, color: C.green, size: 22);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(tr.setUpGaitsafe, style: head(20, weight: FontWeight.w700)),
+        const SizedBox(height: 4),
+        Text(tr.walksAreWatchedOnceBothSteps, style: body(14, color: C.inkSoft)),
+        const SizedBox(height: 12),
+        RowsCard(
+          rows: [
+            RowTile(
+              leading: const IconBox(Icons.elderly_rounded, bg: C.tealTint, color: C.teal),
+              title: person ? demo.elderName : tr.addThePersonYouLookAfter,
+              trailing: person ? done() : null,
+              chevron: !person,
+              onTap: person ? null : () => go(context, const EditElderScreen()),
+            ),
+            RowTile(
+              leading: const IconBox(Icons.videocam_outlined, bg: C.lilac, color: C.violetLink),
+              title: tr.addACamera,
+              subtitle: person ? null : tr.afterThePersonIsAdded,
+              color: person ? C.ink : C.muted,
+              chevron: person,
+              onTap: person ? () => go(context, const AddCameraScreen()) : null,
+            ),
+          ],
+        ),
       ],
     );
   }
 }
 
 /// The sheet behind every date button. On Home the connected app shows that day's assessment; otherwise
-/// choosing a day opens its walks.
-void showPastDays(BuildContext context, {bool replace = false}) {
+/// choosing a day opens its walks. The day on show ([shown], else Home's day) is the bold row (docs/app-issues.md U55).
+void showPastDays(BuildContext context, {bool replace = false, String? shown}) {
+  final current = (shown ?? demo.homeDay).replaceFirst('Today, ', '');
   void open(BuildContext sheet, String date) {
     Navigator.pop(sheet);
     if (demo.live && !replace) return demo.selectDay(date.replaceFirst('Today, ', ''));
@@ -145,10 +230,13 @@ void showPastDays(BuildContext context, {bool replace = false}) {
           children: [
             Padding(
               padding: const EdgeInsets.fromLTRB(12, 6, 12, 6),
-              child: Text('Past days', style: head(16, weight: FontWeight.w700)),
+              child: Text(tr.pastDays, style: head(16, weight: FontWeight.w700)),
             ),
-            for (final (i, d) in demo.days.take(7).indexed)
-              DayTile(d, summary: say(d.homeSummary), bold: i == 0, onTap: () => open(sheet, d.date)),
+            for (final d in demo.days.take(7))
+              DayTile(d,
+                  summary: say(d.homeSummary),
+                  bold: d.date.replaceFirst('Today, ', '') == current,
+                  onTap: () => open(sheet, d.date)),
             Center(
               child: TextButton(
                 onPressed: () async {
@@ -158,9 +246,9 @@ void showPastDays(BuildContext context, {bool replace = false}) {
                     firstDate: DateTime(2026, 1, 1),
                     lastDate: demo.live ? DateTime.now() : DateTime(2026, 10, 30),
                   );
-                  if (picked != null && sheet.mounted) open(sheet, DateFormat('EEE d MMM').format(picked));
+                  if (picked != null && sheet.mounted) open(sheet, DateFormat('EEE d MMM', 'en_US').format(picked));
                 },
-                child: Text('Pick another date', style: body(14, weight: FontWeight.w600, color: C.link)),
+                child: Text(tr.pickAnotherDate, style: body(14, weight: FontWeight.w600, color: C.link)),
               ),
             ),
           ],
@@ -179,7 +267,7 @@ class DateButton extends StatelessWidget {
   Widget build(BuildContext context) {
     return Semantics(
       button: true,
-      label: '$date, show past days',
+      label: tr.dateShowPastDays(dayText(date)),
       child: Tap(
         onTap: onTap,
         child: Container(
@@ -193,7 +281,7 @@ class DateButton extends StatelessWidget {
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Text(date, style: body(12, weight: FontWeight.w700, color: C.brand)),
+              Text(dayText(date), style: body(12, weight: FontWeight.w700, color: C.brand)),
               const SizedBox(width: 4),
               const Icon(Icons.keyboard_arrow_down_rounded, size: 16, color: C.brand),
             ],
@@ -226,7 +314,7 @@ class DayTile extends StatelessWidget {
               decoration: BoxDecoration(color: dayColor(day.day), shape: BoxShape.circle),
             ),
             const SizedBox(width: 12),
-            Expanded(child: Text(day.date, style: body(14, weight: bold ? FontWeight.w700 : FontWeight.w500))),
+            Expanded(child: Text(dayText(day.date), style: body(14, weight: bold ? FontWeight.w700 : FontWeight.w500))),
             const SizedBox(width: 8),
             Text(summary, style: body(12, color: C.muted)),
           ],
@@ -309,9 +397,9 @@ class _RedBanner extends StatelessWidget {
         iconColor: const Color(0xFF0F3B1E),
         circle: C.green,
         bg: C.greenTint,
-        title: say('You checked on him'),
+        title: say(tr.youCheckedOnHim),
         titleColor: C.greenInk,
-        text: demo.banner?.text ?? 'Big sway on the 10:42 walk',
+        text: demo.banner?.text ?? tr.bigSwayOnThe1042,
         textColor: C.greenSoft,
       );
     }
@@ -322,18 +410,27 @@ class _RedBanner extends StatelessWidget {
       iconColor: const Color(0xFF5A1410),
       circle: C.red,
       bg: C.redTint,
-      title: say('Check on him'),
+      title: say(tr.checkOnHim),
       titleColor: C.redInk,
-      text: demo.banner?.text ?? 'Big sway on the 10:42 walk',
+      // a fall from before today says which day (docs/app-issues.md U93)
+      text: alert.age == 0
+          ? demo.banner?.text ?? tr.bigSwayOnThe1042
+          : '${alert.age == 1 ? tr.groupAndTime(groupText(alert.group), alert.when) : alert.when}\n${alert.text}',
       textColor: C.redSoft,
       below: Column(
         children: [
-          if (clips) ...[Snapshot(height: 150, onTap: open), const SizedBox(height: 10)],
+          // real data: the alert's own picture if it has one, never the sample drawing (owner, 6 Dec 2026)
+          if (demo.live) ...[
+            if (alert.snapshot && live != null) ...[
+              AlertSnapshot(load: () => live!.alertSnapshot(alert.id)),
+              const SizedBox(height: 10),
+            ],
+          ] else if (clips) ...[Snapshot(height: 150, onTap: open), const SizedBox(height: 10)],
           Row(
             children: [
-              Expanded(child: _RedAction(clips ? 'View recording' : 'Open alert', filled: true, onTap: open)),
+              Expanded(child: _RedAction(clips ? tr.viewRecording : tr.openAlert, filled: true, onTap: open)),
               const SizedBox(width: 10),
-              Expanded(child: _RedAction(say("He's fine"), onTap: () => demo.check(demo.bannerId))),
+              Expanded(child: _RedAction(say(tr.heSFine), onTap: () => demo.check(demo.bannerId))),
             ],
           ),
         ],
@@ -376,16 +473,36 @@ class _CameraOff extends StatelessWidget {
       iconColor: C.greyInk,
       circle: C.grey,
       bg: C.greyTint,
-      title: 'Camera off',
+      title: tr.cameraOff,
       titleColor: C.greyInk,
-      text: 'Since 10:50. Walks after that are not seen.',
+      text: demo.cameraOffText(DateTime.now()),
       textColor: C.greySoft,
       below: Align(
         alignment: Alignment.centerLeft,
-        child: ChipBtn('Get the camera back', arrow: true, onTap: () => go(context, const CameraHelpScreen())),
+        child: ChipBtn(tr.getTheCameraBack, arrow: true, onTap: () => go(context, const CameraHelpScreen())),
       ),
     );
   }
+}
+
+/// Home's line for a yellow day without a notification (docs/yellow-walk-plan.md).
+String dayLookText(DayLook? look) {
+  if (look == null) return say(tr.walkingDifferentFromUsualToday);
+  if (look.basis == 'model') return say(tr.walkingDiffersFromHealthyAdultsToday);
+  return say(tr.walkingDifferentFromUsualToday) + (look.metrics.isEmpty ? '' : tr.colonMetrics(look.metrics.map(metricWords).join(tr.listSep)));
+}
+
+/// This week's words from its days, not from today's unread alerts (docs/app-issues.md U5): (chip, line, tone).
+/// The red line names what made the days red (U74): a possible fall, a big sway or both.
+(String, String, HomeState) weekSummary(Iterable<Day> days, {Set<RedBy> red = const {}}) {
+  final check = days.where((d) => d == Day.check).length;
+  final look = days.where((d) => d == Day.look).length;
+  final redLine = red.contains(RedBy.fall)
+      ? (red.contains(RedBy.sway) ? tr.fallAndSwayThisWeek : tr.possibleFallThisWeek)
+      : tr.bigSwayThisWeek;
+  if (check > 0) return (say(tr.daysToCheck(check)), redLine, HomeState.red);
+  if (look > 0) return (tr.daysToLook(look), tr.walkingChangeThisWeek, HomeState.yellow);
+  return (tr.noAlert, tr.noAlertThisWeek, HomeState.green);
 }
 
 class _Week extends StatelessWidget {
@@ -394,67 +511,54 @@ class _Week extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final days = demo.days.take(7).map((d) => d.day).toList().reversed.toList();
-    final count = days.where((d) => d == Day.clear).length;
-    final (chip, ink, tint, line) = switch (state) {
-      HomeState.yellow => ('1 day to look at', C.yellowInk, C.yellowTint, 'Pace lower than usual today'),
-      HomeState.red => ('1 walk to check', C.redInk, C.redTint, 'Big sway today'),
-      _ => ('No alert', C.greenInk, C.greenTint, demo.live ? 'No alert this week' : 'No walking change this week'),
+    final rows = demo.days.take(7).toList().reversed.toList(); // oldest first, round the ring from the top
+    final days = rows.map((d) => d.day).toList();
+    final (String _, String line, HomeState tone) = demo.live
+        ? weekSummary(days, red: {for (final r in rows) ...r.redBy})
+        : switch (state) {
+            HomeState.yellow => (tr.t1DayToLookAt, tr.paceLowerThanUsualToday, HomeState.yellow),
+            HomeState.red => (tr.t1WalkToCheck, tr.bigSwayToday, HomeState.red),
+            _ => (tr.noAlert, tr.noWalkingChangeThisWeek, HomeState.green),
+          };
+    final (ink, tint) = switch (tone) {
+      HomeState.yellow => (C.yellowInk, C.yellowTint),
+      HomeState.red => (C.redInk, C.redTint),
+      _ => (C.greenInk, C.greenTint),
     };
-    return CardBox(
+    return Tap(
+      onTap: () => showPastDays(context), // the card opens the past days (owner, 30 Nov 2026: it did nothing)
+      child: CardBox(
       padding: const EdgeInsets.all(18),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text('This week', style: head(13, color: C.brand)),
-                    const SizedBox(height: 8),
-                    Pill(chip, color: ink, bg: tint, size: 13, radius: 10),
-                    const SizedBox(height: 8),
-                    Text(line, style: body(13)),
-                  ],
-                ),
-              ),
-              const SizedBox(width: 12),
-              Semantics(
-                image: true,
-                label: 'No alert on $count of the last 7 days',
-                child: SizedBox(
-                  width: 80,
-                  height: 80,
-                  child: CustomPaint(
-                    painter: _Ring(days),
-                    child: Center(
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text('$count/7', style: head(18)),
-                          Text('days', style: body(10, weight: FontWeight.w600, color: C.muted)),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ],
+          Text(tr.thisWeek, style: head(13, color: C.brand)),
+          const SizedBox(height: 6),
+          // the line in a box tinted by the week (owner, 18 Dec 2026: "possible fall this week应该加个框")
+          Container(
+            key: const ValueKey('weekLine'),
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+            decoration: BoxDecoration(color: tint, borderRadius: BorderRadius.circular(12)),
+            child: Text(line, style: body(15, weight: FontWeight.w700, color: ink)),
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: 14),
+          _WeekDots(rows),
+          const SizedBox(height: 14),
+          // only the colours this week has (the four-colour key was clutter; owner 18 Dec 2026)
           Wrap(
-            spacing: 12,
+            spacing: 14,
+            runSpacing: 4,
             children: [
-              _legend(C.green, 'nothing flagged'),
-              _legend(C.yellow, 'take a look'),
-              _legend(C.red, say('check on him')),
-              _legend(C.greyLight, 'too few walks'),
+              if (days.contains(Day.check)) _legend(C.red, say(tr.checkOnHim2)),
+              if (days.contains(Day.look)) _legend(C.yellow, tr.takeALook2),
+              if (days.contains(Day.clear)) _legend(C.green, tr.nothingFlagged),
+              if (days.contains(Day.tooFew)) _legend(C.greyLight, tr.tooFewWalks),
             ],
           ),
         ],
       ),
+    ),
     );
   }
 
@@ -468,25 +572,57 @@ class _Week extends StatelessWidget {
   );
 }
 
-class _Ring extends CustomPainter {
-  const _Ring(this.days);
-  final List<Day> days;
+/// The week as seven dots, oldest first, today last and ringed; a tap on a day opens it (owner, 18 Dec 2026:
+/// "看圆点效果").
+class _WeekDots extends StatelessWidget {
+  const _WeekDots(this.rows);
+  final List<DayRow> rows; // oldest first
 
-  @override
-  void paint(Canvas canvas, Size size) {
-    final rect = Rect.fromCircle(center: size.center(Offset.zero), radius: 32);
-    final step = 2 * math.pi / 7;
-    final p = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 9;
-    for (var i = 0; i < days.length; i++) {
-      p.color = days[i] == Day.tooFew ? C.greyLight : dayColor(days[i]);
-      canvas.drawArc(rect, -math.pi / 2 + i * step + 0.03, step - 0.06, false, p);
-    }
+  void _open(BuildContext context, DayRow r) {
+    final d = r.date.replaceFirst('Today, ', '');
+    if (demo.live) return demo.selectDay(d);
+    go(context, WalksScreen(date: d));
   }
 
   @override
-  bool shouldRepaint(_Ring old) => true;
+  Widget build(BuildContext context) {
+    return Row(
+      key: const ValueKey('weekDots'),
+      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      children: [
+        for (var i = 0; i < rows.length; i++)
+          Builder(builder: (context) {
+            final r = rows[i], today = i == rows.length - 1;
+            final c = r.day == Day.tooFew ? C.greyLight : dayColor(r.day);
+            return Expanded( // the seven share the width: fixed 40s overflowed at 330 (demo_ui_test)
+              child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: () => _open(context, r),
+              child: Column(
+                  children: [
+                    FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(weekdayText(r.date.replaceFirst('Today, ', '').split(' ').first), maxLines: 1,
+                          style: body(12, weight: today ? FontWeight.w800 : FontWeight.w500, color: today ? C.ink : C.muted)),
+                    ),
+                    const SizedBox(height: 6),
+                    Container(
+                      width: 22,
+                      height: 22,
+                      padding: const EdgeInsets.all(3),
+                      decoration: today
+                          ? BoxDecoration(shape: BoxShape.circle, border: Border.all(color: C.ink, width: 1.5))
+                          : null,
+                      child: DecoratedBox(decoration: BoxDecoration(color: c, shape: BoxShape.circle)),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          }),
+      ],
+    );
+  }
 }
 
 class _TodayWalks extends StatelessWidget {
@@ -496,16 +632,18 @@ class _TodayWalks extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final walks = demo.walksOn(demo.homeDay).reversed.toList(); // oldest first
-    return CardBox(
+    return Tap(
+      onTap: () => go(context, WalksScreen(date: demo.homeDay)), // the whole card, not only See all (U35)
+      child: CardBox(
       padding: const EdgeInsets.all(18),
       child: Column(
         children: [
           Row(
             children: [
-              Expanded(child: Text(demo.homeIsToday ? "Today's walks" : 'Walks', style: head(17, weight: FontWeight.w700))),
-              Pill('${walks.length} walks', color: const Color(0xFF44474E), bg: C.greyChip),
+              Expanded(child: Text(demo.homeIsToday ? tr.todaySWalks : tr.walks, style: head(17, weight: FontWeight.w700))),
+              Pill(tr.nWalks(walks.length), color: const Color(0xFF44474E), bg: C.greyChip),
               const SizedBox(width: 8),
-              ChipBtn('See all', arrow: true, onTap: () => go(context, WalksScreen(date: demo.homeDay))),
+              ChipBtn(tr.seeAll, arrow: true, onTap: () => go(context, WalksScreen(date: demo.homeDay))),
             ],
           ),
           const SizedBox(height: 12),
@@ -521,14 +659,15 @@ class _TodayWalks extends StatelessWidget {
                     left: last - 8,
                     top: 6,
                     child: Semantics(
-                      label: '${w.time} walk',
+                      label: tr.timeWalk(w.time),
                       child: Container(
                         width: 16,
                         height: 16,
                         decoration: BoxDecoration(
                           color: switch (w.tag) {
-                            WalkTag.tooShort => const Color(0xFFA3AEBD),
-                            WalkTag.bigSway => C.redDot,
+                            WalkTag.noResult => const Color(0xFFA3AEBD),
+                            WalkTag.bigSway || WalkTag.fall => C.redDot,
+                            WalkTag.look => C.yellow,
                             _ => w.towards ? C.teal : C.brand,
                           },
                           shape: BoxShape.circle,
@@ -564,12 +703,13 @@ class _TodayWalks extends StatelessWidget {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              for (final t in demo.live ? const ['12 am', '6 am', 'Noon', '6 pm', '12 am'] : const ['6 am', 'Noon', '6 pm', 'Midnight'])
+              for (final t in demo.live ? [tr.t12Am, tr.t6Am, tr.noon, tr.t6Pm, tr.t12Am] : [tr.t6Am, tr.noon, tr.t6Pm, tr.midnight])
                 Text(t, style: body(11, color: C.muted)),
             ],
           ),
         ],
       ),
+    ),
     );
   }
 }
@@ -598,9 +738,11 @@ class _DayLine extends StatelessWidget {
           final middle = (g.first.minutes + g.last.minutes) / 2 / 1440;
           final left = math.max(last + size + 2, (box.maxWidth * middle - size / 2).clamp(0.0, box.maxWidth - size));
           last = left.toDouble();
-          final color = g.any((w) => w.tag == WalkTag.bigSway)
+          final color = g.any((w) => w.tag == WalkTag.bigSway || w.tag == WalkTag.fall)
               ? C.redDot
-              : g.every((w) => w.tag == WalkTag.tooShort)
+              : g.any((w) => w.tag == WalkTag.look)
+              ? C.yellow
+              : g.every((w) => w.tag == WalkTag.noResult)
               ? const Color(0xFFA3AEBD)
               : C.teal;
           dots.add(
@@ -608,7 +750,7 @@ class _DayLine extends StatelessWidget {
               left: last,
               top: 0,
               child: Semantics(
-                label: '${g.length} walks around ${g.first.time}',
+                label: tr.walksAround(g.length, g.first.time),
                 child: Container(
                   width: size,
                   height: size,
@@ -643,6 +785,25 @@ class _DayLine extends StatelessWidget {
   }
 }
 
+/// The day assessment's pill: today's alert state, or the picked day's own result; a day without an analysed walk
+/// never says tr.noAlert (docs/app-issues.md U33).
+/// A red day says what made it red (docs/app-issues.md U75: "Check on him" sat above "Not assessed" on a fall day);
+/// a checked one is grey, as green means nothing flagged (U76).
+(String, Color, Color) assessmentPill(HomeState state, {required bool isToday, Day? day, bool checked = false,
+    Set<RedBy> red = const {}}) {
+  final redWord = red.contains(RedBy.fall) ? tr.possibleFall : (red.contains(RedBy.sway) ? tr.bigSway : say(tr.checkOnHim));
+  if (isToday && state == HomeState.yellow) return (tr.pleaseTakeALook, C.yellowInk, C.yellowTint);
+  if (isToday && state == HomeState.red) {
+    return checked ? (tr.checked, C.greyInk, C.greyTint) : (redWord, C.redInk, C.redTint);
+  }
+  return switch (day) {
+    Day.check when !isToday => (redWord, C.redInk, C.redTint),
+    Day.look when !isToday => (tr.pleaseTakeALook, C.yellowInk, C.yellowTint),
+    Day.tooFew => (tr.tooFewWalks2, C.greyInk, C.greyTint),
+    _ => (tr.noAlert, const Color(0xFF334E68), const Color(0xFFE8EEF5)),
+  };
+}
+
 class _Assessment extends StatelessWidget {
   const _Assessment(this.state, this.checked);
   final HomeState state;
@@ -652,12 +813,16 @@ class _Assessment extends StatelessWidget {
   Widget build(BuildContext context) {
     final look = state == HomeState.yellow;
     final red = state == HomeState.red;
-    final (pill, ink, tint) = switch (demo.homeIsToday ? state : HomeState.green) {
-      HomeState.yellow => ('Please take a look', C.yellowInk, C.yellowTint),
-      HomeState.red when checked => ('Checked', C.greenInk, C.greenTint),
-      HomeState.red => (say('Check on him'), C.redInk, C.redTint),
-      _ => ('No alert', const Color(0xFF334E68), const Color(0xFFE8EEF5)),
-    };
+    // the connected app colours the metrics the day is off in (docs/yellow-walk-plan.md); the sample keeps its two
+    final dayOff = demo.dayLooks[demo.homeDay]?.metrics ?? const <String>{};
+    bool off(Metric m) => demo.live ? dayOff.contains(m.name) : look && (m == cadence || m == strideTime);
+    _Tone tone(Metric m) => off(m) ? _Tone.yellow : _Tone.plain;
+    // an unchecked fall from an earlier day is on the card above, not a result of today (docs/app-issues.md U93)
+    final ownState = red && (demo.banner?.age ?? 0) > 0
+        ? (demo.dayLooks.containsKey(demo.todayLabel) ? HomeState.yellow : HomeState.green)
+        : state;
+    final (pill, ink, tint) = assessmentPill(ownState, isToday: demo.homeIsToday, day: demo.dayKindOn(demo.homeDay),
+        checked: checked, red: demo.redByOn(demo.homeDay));
     return CardBox(
       child: Column(
         children: [
@@ -665,7 +830,7 @@ class _Assessment extends StatelessWidget {
             children: [
               Expanded(
                 child: Text(
-                  demo.homeIsToday ? "Today's assessment" : 'Day assessment',
+                  demo.homeIsToday ? tr.todaySAssessment : tr.dayAssessment,
                   style: head(17, weight: FontWeight.w700),
                 ),
               ),
@@ -676,7 +841,7 @@ class _Assessment extends StatelessWidget {
             const SizedBox(height: 6),
             Align(
               alignment: Alignment.centerLeft,
-              child: Text('Model, for information: ${demo.homeResult}', style: body(12, color: C.muted)),
+              child: Text(tr.walkingPatternCheck(demo.homeResult!), style: body(12, color: C.muted)),
             ),
           ],
           const SizedBox(height: 12),
@@ -691,18 +856,21 @@ class _Assessment extends StatelessWidget {
             physics: const NeverScrollableScrollPhysics(),
             padding: EdgeInsets.zero,
             children: [
-              _Tile(cadence, value: look && !demo.live ? '94' : null, tone: look ? _Tone.yellow : _Tone.plain, flag: look ? Flag.low : Flag.none),
-              if (red)
-                _Tile(sway, value: demo.live ? null : '0.31', tone: _Tone.red, label: 'Sway', flag: Flag.high)
+              _Tile(cadence, value: look && !demo.live ? '94' : null, tone: tone(cadence), flag: off(cadence) ? Flag.low : Flag.none),
+              // red only when sway made the day red, not for a possible fall (docs/app-issues.md U94)
+              if (demo.live ? demo.redByOn(demo.homeDay).contains(RedBy.sway) : red)
+                _Tile(sway, value: demo.live ? null : '0.31', tone: _Tone.red, label: tr.sway, flag: Flag.high)
+              else if (demo.live && sway.today != '–')
+                _Tile(sway, label: tr.sway) // the day's sway (docs/app-issues.md U15)
               else
                 const _NoSway(),
-              _Tile(strideTime, value: look && !demo.live ? '1.28' : null, tone: look ? _Tone.yellow : _Tone.plain, flag: look ? Flag.high : Flag.none),
-              _Tile(stance),
-              if (!demo.live) _Tile(leftRight),
-              _Tile(variability),
-              _Tile(speed),
-              _Tile(strideLength),
-              _Tile(stepWidth),
+              _Tile(strideTime, value: look && !demo.live ? '1.28' : null, tone: tone(strideTime), flag: off(strideTime) ? Flag.high : Flag.none),
+              _Tile(stance, tone: tone(stance)),
+              if (demo.live) _Tile(stanceRight, tone: tone(stanceRight)),
+              _Tile(leftRight, tone: tone(leftRight), flag: off(leftRight) ? Flag.high : Flag.none),
+              // the connected app leaves out these four when the day has no value, so Home is shorter (U81)
+              for (final m in [variability, speed, strideLength, stepWidth])
+                if (!demo.live || m.today != '–') _Tile(m),
             ],
           ),
         ],
@@ -733,9 +901,9 @@ class _Tile extends StatelessWidget {
         if ((value ?? m.today) != '–') {
           go(context, MetricScreen(m, value: value ?? m.today, flag: flag));
         } else if (m.kind == MetricKind.estimate) {
-          toast(context, 'Needs the height and the camera view angle (Profile, Camera), then new walks.');
+          toast(context, tr.needsTheHeightAndTheCamera);
         } else {
-          toast(context, 'No value for this day.');
+          toast(context, tr.noValueForThisDay);
         }
       },
       child: Container(
@@ -755,11 +923,10 @@ class _Tile extends StatelessWidget {
                 ),
                 const SizedBox(width: 7),
                 Expanded(
-                  child: Text(
-                    label ?? m.name,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: body(12, weight: FontWeight.w600, color: labelC),
+                  child: FittedBox( // the whole name, smaller, not "Stride leng..." (U81)
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerLeft,
+                    child: Text(label ?? m.label, maxLines: 1, style: body(12, weight: FontWeight.w600, color: labelC)),
                   ),
                 ),
               ],
@@ -769,9 +936,9 @@ class _Tile extends StatelessWidget {
               alignment: Alignment.centerLeft,
               child: Text.rich(
                 TextSpan(
-                  text: '${m.prefix}${value ?? m.today}',
-                  style: head(22, color: num),
-                  children: [if (m.unit.isNotEmpty) TextSpan(text: ' ${m.unit}', style: body(12, color: unit))],
+                        children: [
+                          ...aboutSpans(m), // small and grey (owner, 30 Nov 2026)
+                          TextSpan(text: value ?? m.today, style: head(22, color: num)),if (m.unit.isNotEmpty) TextSpan(text: ' ${m.unitText}', style: body(12, color: unit))],
                 ),
               ),
             ),
@@ -791,10 +958,10 @@ class _NoSway extends StatelessWidget {
       onTap: () => go(
         context,
         InfoScreen(
-          title: 'Sway check',
+          title: tr.swayCheck,
           lines: [
-            say('The sway check compares each walk with his usual sway.'),
-            say('It starts once the app has seen enough of his walks. Until then it cannot say anything.'),
+            say(tr.theSwayCheckComparesEachWalk),
+            say(tr.itStartsOnceTheAppHas),
           ],
         ),
       ),
@@ -816,7 +983,7 @@ class _NoSway extends StatelessWidget {
               const SizedBox(width: 7),
               Expanded(
                 child: Text(
-                  'Sway check',
+                  tr.swayCheck,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: body(12, weight: FontWeight.w600, color: C.muted),
@@ -826,7 +993,7 @@ class _NoSway extends StatelessWidget {
           ),
           FittedBox(
             fit: BoxFit.scaleDown,
-            child: Text('Not enough data', style: head(16, weight: FontWeight.w700, color: C.muted)),
+            child: Text(tr.notEnoughData, style: head(16, weight: FontWeight.w700, color: C.muted)),
           ),
         ],
       ),

@@ -65,6 +65,9 @@ class PoseFrame:
     # (33, 3) MediaPipe world landmarks in metres, hip-centred; only with PoseSettings.keep_world_landmarks and only
     # for poses from the video landmarker (docs/accuracy-protocol.md, 3D experiment)
     world: np.ndarray | None = None
+    # every other pose that is not a duplicate of `landmarks`, people or not (a person lying down is not counted
+    # in `people`): for the fall check with two people and follow_walker (docs/two-people-protocol.md)
+    others: tuple = ()
 
     @property
     def has_pose(self) -> bool:
@@ -240,13 +243,14 @@ class PoseEstimator:
                 elif self._tiles is not None:
                     poses = poses + self._detect_on_tiles(rgb)
             main, people = select_people(poses, prev, w / h, self.settings)
+            others = tuple(distinct_poses(poses, main, w / h, self.settings))
             if (self.settings.never_switch_to_non_person and main is not None and people == 0 and recent
                     and is_plausible_person(prev, w / h, self.settings) and _jumped(main, prev, w, h)):
                 main = None                  # never switch from a person to a non-person (docs/placement-protocol.md)
             if main is not None:
                 prev, prev_ms = main, frame.timestamp_ms
             world = next((wd for p, wd in zip(video_poses, worlds) if p is main), None) if main is not None else None
-            seq.frames.append(PoseFrame(frame.index, frame.timestamp_ms, True, luma, people, main, world))
+            seq.frames.append(PoseFrame(frame.index, frame.timestamp_ms, True, luma, people, main, world, others))
         return seq
 
     def _retry_on_crop(self, rgb: np.ndarray, prev: np.ndarray) -> list[np.ndarray]:
@@ -373,9 +377,113 @@ def select_people(poses: list[np.ndarray], prev: np.ndarray | None, aspect: floa
         main = max(candidates, key=lambda p: _box(p, aspect)[3] - _box(p, aspect)[1])
     if not plausible:
         return main, 0
+    others = other_people(poses, main, aspect, s)
+    return main, (1 if any(p is main for p in plausible) else 0) + len(others)   # identity: arrays have no truth value
+
+
+def other_people(poses: list[np.ndarray], main: np.ndarray | None, aspect: float, s: PoseSettings) -> list:
+    """The plausible poses that count as people besides `main` (not a duplicate box, at least half as tall)."""
+    if main is None:
+        return []
     mb = _box(main, aspect)
     main_h = mb[3] - mb[1]
-    others = [p for p in plausible if p is not main
-              and _iou(_box(p, aspect), mb) < s.person_duplicate_iou
-              and (_box(p, aspect)[3] - _box(p, aspect)[1]) >= s.person_min_height_ratio * main_h]
-    return main, (1 if any(p is main for p in plausible) else 0) + len(others)   # identity: arrays have no truth value
+    return [p for p in poses if p is not main and is_plausible_person(p, aspect, s)
+            and _iou(_box(p, aspect), mb) < s.person_duplicate_iou
+            and (_box(p, aspect)[3] - _box(p, aspect)[1]) >= s.person_min_height_ratio * main_h]
+
+
+def distinct_poses(poses: list[np.ndarray], main: np.ndarray | None, aspect: float, s: PoseSettings) -> list:
+    """Poses other than `main` whose box is not a duplicate of main's."""
+    if main is None:
+        return []
+    mb = _box(main, aspect)
+    return [p for p in poses if p is not main and _iou(_box(p, aspect), mb) < s.person_duplicate_iou]
+
+
+def person_tracks(seq: PoseSequence, s: PoseSettings, plausible_only: bool = False) -> list[dict]:
+    """Everyone seen (`landmarks` and `others`), linked frame to frame by the nearest hips within
+    max(walker_max_jump, track_max_speed x the time since the track was last seen).
+    Each track: {"poses": {frame position: landmarks}, "path": hip path length, ...}."""
+    w, h = seq.source.width or 1, seq.source.height or 1
+    aspect = w / h
+
+    def hip(p):
+        return np.array([p[[23, 24], X].mean() * aspect, p[[23, 24], Y].mean()])
+
+    tracks: list[dict] = []
+    for k, f in enumerate(seq.frames):
+        cands = ([f.landmarks] if f.landmarks is not None else []) + list(f.others)
+        if plausible_only:
+            cands = [c for c in cands if is_plausible_person(c, aspect, s)]
+        used = set()
+        for c in cands:
+            hp = hip(c)
+            best = None
+            for ti, tr in enumerate(tracks):
+                if ti in used:
+                    continue
+                dt = (f.timestamp_ms - tr["ms"]) / 1000
+                limit = max(s.walker_max_jump, s.track_max_speed * dt)
+                d = float(np.linalg.norm(hp - tr["last"]))
+                if d <= limit and (best is None or d < best[1]):
+                    best = (ti, d)
+            if best is None:
+                tracks.append({"last": hp, "ms": f.timestamp_ms, "poses": {k: c}, "path": 0.0})
+                used.add(len(tracks) - 1)
+            else:
+                tr = tracks[best[0]]
+                tr["path"] += best[1]
+                tr["last"], tr["ms"] = hp, f.timestamp_ms
+                tr["poses"][k] = c
+                used.add(best[0])
+    return tracks
+
+
+def track_sequence(seq: PoseSequence, poses: dict) -> PoseSequence:
+    """`seq` with only one tracked person's poses (None where they are not seen)."""
+    frames = [PoseFrame(f.index, f.timestamp_ms, f.decoded, f.mean_luma, 1 if k in poses else 0, poses.get(k))
+              for k, f in enumerate(seq.frames)]
+    return PoseSequence(seq.source, frames, seq.model)
+
+
+def follow_walker(seq: PoseSequence, s: PoseSettings, max_multi_fraction: float):
+    """(sequence, outcome) for two people in view (docs/two-people-protocol.md).
+
+    Only a recording that would fail `multiple_people` (second person in more than `max_multi_fraction` of frames)
+    is looked at, and only with `s.follow_walker`. The people are linked frame to frame by their hips; the walker is
+    the one with the longest hip path. outcome "followed": every frame now holds the walker (None where the walker
+    is not seen). "unclear": the longest path is not `walker_path_ratio` times the next one. "crossed": the walker's
+    hips came within `walker_min_gap` of another person's. With "unclear" / "crossed" / None the sequence is
+    returned unchanged."""
+    decoded = [f for f in seq.frames if f.decoded]
+    if not s.follow_walker or not decoded or sum(f.people >= 2 for f in decoded) / len(decoded) <= max_multi_fraction:
+        return seq, None
+    w, h = seq.source.width or 1, seq.source.height or 1
+    aspect = w / h
+
+    def hip(p):
+        return np.array([p[[23, 24], X].mean() * aspect, p[[23, 24], Y].mean()])
+
+    tracks = person_tracks(seq, s, plausible_only=True)
+    close = False
+    pair_frames = []                         # per frame: (landmarks, hip) of every person seen
+    for f in seq.frames:
+        cands = ([f.landmarks] if f.landmarks is not None else []) + list(f.others)
+        pair_frames.append([(c, hip(c)) for c in cands if is_plausible_person(c, aspect, s)])
+    ranked = sorted(tracks, key=lambda tr: tr["path"], reverse=True)
+    walker = ranked[0]
+    if len(ranked) > 1 and walker["path"] < s.walker_path_ratio * ranked[1]["path"]:
+        return seq, "unclear"
+    for k, seen in enumerate(pair_frames):
+        if k in walker["poses"] and len(seen) >= 2:
+            mine = walker["poses"][k]
+            me = hip(mine)
+            if any(c is not mine and float(np.linalg.norm(me - o)) < s.walker_min_gap for c, o in seen):
+                close = True
+                break
+    if close:
+        return seq, "crossed"
+    frames = [PoseFrame(f.index, f.timestamp_ms, f.decoded, f.mean_luma, f.people, walker["poses"].get(k),
+                        f.world if walker["poses"].get(k) is f.landmarks else None, f.others)
+              for k, f in enumerate(seq.frames)]
+    return PoseSequence(seq.source, frames, seq.model), "followed"

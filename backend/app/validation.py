@@ -6,6 +6,8 @@ import re
 from flask import request
 
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+# 7 to 15 digits (ITU-T E.164: at most 15), optional leading +, spaces, dashes or brackets between (app-issues U65)
+PHONE_RE = re.compile(r"^\+?(?:[ ()-]*\d){7,15}[ ()-]*$")
 
 
 class ValidationError(Exception):

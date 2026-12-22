@@ -2,12 +2,52 @@
 values built for the rule, not measurements."""
 from __future__ import annotations
 
+from datetime import datetime, time, timedelta, timezone
+from zoneinfo import ZoneInfo
+
 import pytest
 
+import test_alerts
 from app.alerts import SWAY_ANOMALY_WALKS, SWAY_BASELINE_DAYS, check_session, sway_anomaly
 from app.extensions import db
-from app.models import Device, utcnow
+from app.models import Device
 from test_alerts import notes, walk
+
+_clock = {}
+
+
+def utcnow():
+    """The walks' clock (see `noon_clock`)."""
+    return _clock["now"]
+
+
+def walk_clock(now_local: datetime) -> datetime:
+    """The real local time kept between 01:00 and 23:00 of its own day, so the walks' "N minutes ago" (at most 12 here)
+    and "1 minute from now" never cross a local midnight. It stays within an hour of the real time, so the walks are
+    not late uploads (`LATE_UPLOAD`, which compares with the real time of the upload)."""
+    day = now_local.date()
+    lo, hi = (datetime.combine(day, time(h), now_local.tzinfo) for h in (1, 23))
+    return min(max(now_local, lo), hi)
+
+
+@pytest.fixture(autouse=True)
+def midnight_safe_clock(app, monkeypatch):
+    """With the plain real clock, two tests failed in the first minutes after a local midnight: walks meant for
+    today fell on the day before and joined the baseline."""
+    tz = ZoneInfo(app.config["LOCAL_TIMEZONE"])
+    _clock["now"] = walk_clock(datetime.now(tz)).astimezone(timezone.utc).replace(tzinfo=None)
+    monkeypatch.setattr(test_alerts, "utcnow", utcnow)          # `walk` dates its sessions with this
+
+
+@pytest.mark.parametrize("hm, expect", [((0, 0), (1, 0)), ((0, 5), (1, 0)), ((12, 0), (12, 0)),
+                                        ((23, 30), (23, 0)), ((23, 59), (23, 0))])
+def test_walk_clock_keeps_away_from_midnight(hm, expect):
+    tz = ZoneInfo("Asia/Kuala_Lumpur")
+    now = datetime(2026, 11, 29, *hm, tzinfo=tz)
+    t = walk_clock(now)
+    assert (t.hour, t.minute) == expect and t.date() == now.date()
+    assert (t - timedelta(minutes=12)).date() == (t + timedelta(minutes=1)).date() == now.date()
+    assert abs(t - now) <= timedelta(hours=1)
 
 
 def calm(i):
@@ -65,7 +105,7 @@ def test_unsteady_walk_alerts_against_own_earlier_walks(client, user, elderly, s
     b = ch[0].details["sway_anomaly"]
     assert b["walks"] == 40 and b["days"] == 8 and b["changed"] and b["score"] > b["limit"]
     msg = ch[0].message.lower()
-    assert "not a diagnosis" in msg and "stroke" not in msg and "normal" not in msg and "999" in msg
+    assert "swayed" in msg and "stroke" not in msg and "normal" not in msg and "experimental" not in msg
     check_session(s)                                                      # repeated check: deduplicated
     assert len(notes("sway_change")) == 1
 
@@ -97,7 +137,7 @@ def test_baseline_counts_earlier_days_only_and_skips_excluded(client, user, elde
 def test_moving_the_camera_starts_a_new_baseline(client, user, elderly, sway_on):
     cam = camera(elderly["id"])
     baseline(elderly["id"], device=cam, start=20)                          # 40 walks, 8 days, before the move
-    cam.placed_at = utcnow() - __import__("datetime").timedelta(days=10)
+    cam.placed_at = utcnow() - timedelta(days=10)
     db.session.commit()
     baseline(elderly["id"], days=3, per_day=5, device=cam, start=1)        # after the move: 15 walks, 3 days
     s = front_walk(elderly["id"], unsteady(), device=cam, check=True)

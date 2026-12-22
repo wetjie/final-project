@@ -1,4 +1,4 @@
-# Papa Go v2 — AIoT Vision Gait Analysis for Stroke Risk Awareness
+# GaitSafe AI — AIoT-Based Vision Gait Analysis System for Abnormal Gait Awareness in Elderly Living Alone
 
 Final Year Project, Lim Wet Jie (B240022A), Southern University College. Supervisor: Ts. So Yong Quay.
 
@@ -12,22 +12,23 @@ PIR motion → ESP32-S3-CAM captures a JPEG burst → upload to Flask backend �
 
 | Folder | Contents | Status |
 | --- | --- | --- |
-| `backend/` | Flask REST API, database, auth, background analysis | M5: accounts, elderly profiles, devices, upload → analysis → stored results, trends |
-| `gait_engine/` | Pose + gait analysis package | M3: input, pose, quality checks, gait timing metrics (`analyse()`) |
-| `training/` | Random Forest training/evaluation on real labelled data | M4 |
-| `mobile/` | Flutter app for family members (from your UI prototype) | UI only, static data; wired to API in M6 |
-| `firmware/` | ESP32-S3-CAM firmware (PlatformIO) | M7: PIR-triggered bursts, chunked upload, heartbeat, measured fps; compiled, not yet run on the board |
-| `tools/gait_viewer/` | Local developer page: upload a video, see skeleton, quality checks, metrics, gait events | Dev tool (after M3) |
-| `tools/mock_device/` | Simulated camera (same protocol as the firmware) | M7: data labelled simulated |
-| `migrations/` | Alembic migrations | M5: initial schema (12 tables) |
-| `deploy/azure/` | Azure configuration | M10 |
-| `docs/` | Architecture, milestones, licence audit | Ongoing |
+| `backend/` | Flask REST API, database, auth, background analysis | Accounts, people looked after, cameras, recordings, daily check, live fall check, alerts, push, password reset |
+| `gait_engine/` | Pose + gait analysis package | Pose, quality checks, gait timing metrics for side and front view (`analyse()`) |
+| `training/` | Random Forest training and evaluation on real labelled data, and the experiments behind each rule | v2 model in use |
+| `mobile/` | Flutter app for family members (English / Chinese) | Connected to the backend; runs on an Android phone |
+| `firmware/` | ESP32-S3-CAM firmware (PlatformIO) | PIR-triggered recording, live frames, chunked upload, Bluetooth binding; runs on the board |
+| `tools/gait_viewer/` | Local developer page: upload a video, see skeleton, quality checks, metrics, gait events | Developer tool |
+| `tools/mock_device/` | Simulated camera (same protocol as the firmware) | Data labelled simulated |
+| `migrations/` | Alembic migrations | Database schema history |
+| `deploy/azure/` | Azure App Service: package builder, start-up script, notes | Deployed |
+| `functions/` | Azure Functions: walk analysis and timed jobs (`docs/azure-functions.md`) | Deployed |
+| `docs/` | API guide, test protocols, metric evidence, issue log, licence audit | - |
 
 ## Prerequisites (Windows)
 
 - Python **3.12** (64-bit) from python.org — tick "Add to PATH"
 - Flutter (stable) + Android Studio or a connected Android phone
-- Arduino IDE 2 with "esp32 by Espressif"
+- PlatformIO (`pip install platformio`) to build the camera firmware
 - Git
 
 ## Backend — first run (PowerShell)
@@ -35,13 +36,12 @@ PIR motion → ESP32-S3-CAM captures a JPEG burst → upload to Flask backend �
 The backend analyses uploads with the gait engine, so it needs the gait engine's requirements and pose model too (see [Gait engine](#gait-engine)).
 
 ```powershell
-cd papa_go_v2ackend
+cd backend
 py -3.12 -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install --upgrade pip
 pip install -r requirements-dev.txt
-pip install -r ..\gait_engine
-equirements.txt
+pip install -r ..\gait_engine\requirements.txt
 copy .env.example .env
 python -c "import secrets; print(secrets.token_urlsafe(48))"   # paste into SECRET_KEY in .env
 flask --app wsgi db upgrade        # creates / updates the database (SQLite in backend\instance\)
@@ -57,7 +57,7 @@ Uploads are analysed by a background worker. The upload returns at once with `20
 Run the tests:
 
 ```powershell
-cd papa_go_v2ackend
+cd backend
 python -m pytest
 pip-audit -r requirements.txt
 ```
@@ -67,7 +67,7 @@ pip-audit -r requirements.txt
 Install its requirements and download the MediaPipe pose model once (about 31 MB, git-ignored):
 
 ```powershell
-cd papa_go_v2\gait_engine
+cd gait_engine
 pip install -r requirements.txt
 python scripts\download_pose_model.py
 ```
@@ -104,8 +104,8 @@ To test with your own walking clips, put them in `gait_engine\tests\clips\`. Cli
 A local web page for inspecting the gait engine. It is **not** the family app: there's no login, and it listens on 127.0.0.1 only.
 
 ```powershell
-cd papa_go_v2
-.venv\Scripts\python.exe tools\gait_viewerpp.py
+# from the project folder
+.venv\Scripts\python.exe tools\gait_viewer\app.py
 ```
 
 Open <http://127.0.0.1:5050>, then choose or drag in a video (mp4 / mov / avi / webm / ogv / mkv, up to 200 MB and 60 s). The page shows:
@@ -122,16 +122,16 @@ Uploaded videos stay in a temporary folder so they can be played back. They are 
 ## Mobile app
 
 ```powershell
-cd papa_go_v2\mobile
+cd mobile
 flutter pub get
-flutter run
+flutter run --dart-define=API_BASE_URL=https://<server>/api/v1
 ```
 
-The screens still show built-in sample data; they are connected to the backend in Milestone 6.
+This opens the connected GaitSafe AI app. `flutter run -t lib/main_demo.dart` opens the sample-data app that was used for the user testing.
 
 ## Firmware
 
-PlatformIO project in `firmware/papa_go_cam`. See `firmware/README.md` for setup (device key, `secrets.h`, PC address) and the `pio run` / `pio run -t upload` commands. The board needs to reach the backend, so start Flask with `--host 0.0.0.0`.
+PlatformIO project in `firmware/gaitsafe_cam`. See `firmware/README.md` for setup (device key, `secrets.h`, PC address) and the `pio run` / `pio run -t upload` commands. The board needs to reach the backend, so start Flask with `--host 0.0.0.0`.
 
 To run without hardware, use the mock device (`tools/mock_device/README.md`). Its recordings are labelled simulated.
 

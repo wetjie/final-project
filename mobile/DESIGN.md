@@ -1,5 +1,7 @@
 # GaitSafe AI app: design decisions (Milestone 6)
 
+> History: these are the decisions for the first screens (October 2026). They were replaced by the design in `lib/ui/` and removed on 22 December 2026, so the files and tests named below no longer exist.
+
 The app follows the look of the owner's FYP1 prototype (GaitSafe AI, report chapter 5), because the examiners compare the final system with the report. The prototype's screens showed made-up values. These screens show only what `/api/v1` returns, and they keep the medical-safety rules.
 
 ## History

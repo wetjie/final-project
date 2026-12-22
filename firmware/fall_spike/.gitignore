@@ -1,0 +1,5 @@
+.pio/
+build.log
+sdkconfig.s3
+managed_components/
+dependencies.lock

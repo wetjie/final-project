@@ -1,0 +1,937 @@
+{
+  "@@locale": "en",
+  "notifications": "Notifications",
+  "markAllRead": "Mark all read",
+  "noNotificationsYet": "No notifications yet",
+  "more": "More",
+  "checked": "Checked",
+  "unread": "Unread",
+  "groupAndTime": "{group}, {time}",
+  "@groupAndTime": {
+    "placeholders": {
+      "group": {},
+      "time": {}
+    }
+  },
+  "whatToDo": "What to do",
+  "callOrVisitHimAndAsk": "Call or visit him and ask how he feels.",
+  "askHimHowHeIsFeeling": "Ask him how he is feeling today.",
+  "checkThatTheCameraIsPlugged": "Check that the camera is plugged in and the Wi-Fi is on.",
+  "nothingToDoWalksAreWatched": "Nothing to do: walks are watched again.",
+  "nothingToDoThisIsThe": "Nothing to do. This is the day's result, for your information.",
+  "faceDroopingArmWeaknessOrSlurred": "Face drooping, arm weakness or slurred speech: call 999 now.",
+  "thisIsNotADiagnosisThe": "This is not a diagnosis. The app cannot detect a stroke, and its fall alert can miss falls.",
+  "youCheckedOnHim": "You checked on him",
+  "iCheckedHeSFine": "I checked, he's fine",
+  "seeTheWalks": "See the walks",
+  "getTheCameraBack": "Get the camera back",
+  "close": "Close",
+  "theVideoWillAppearHereOnce": "The video will appear here once the camera has uploaded the walk, usually within 1-2 minutes.",
+  "noRecordingBelongsToThisAlert": "No recording belongs to this alert.",
+  "watchTheWalkToSeeWhether": "Watch the walk to see whether he is all right.",
+  "watch": "Watch",
+  "walkAt": "Walk at {time}",
+  "@walkAt": {
+    "placeholders": {
+      "time": {}
+    }
+  },
+  "thisRecordingWasDeletedAfter7": "This recording was deleted after 7 days.",
+  "alertRecordingsAreOff": "Alert recordings are off.",
+  "settings": "Settings",
+  "recordingOfWalk": "Recording of the {time} walk",
+  "@recordingOfWalk": {
+    "placeholders": {
+      "time": {}
+    }
+  },
+  "deletedAfter7Days": "Deleted after 7 days",
+  "timeWalk": "{time} walk",
+  "@timeWalk": {
+    "placeholders": {
+      "time": {}
+    }
+  },
+  "pause": "Pause",
+  "play": "Play",
+  "placeholderPictureTheRealRecordingPlays": "Placeholder picture. The real recording plays here.",
+  "sidewaysSway": "Sideways sway",
+  "thisWalk": "This walk",
+  "swayCheckThisWalk": "Sway check, this walk",
+  "hisUsual": "His usual",
+  "hisHighestBefore": "His highest before",
+  "thisWalkIsFarAboveHis": "This walk is far above his usual range",
+  "t1CheckTheCameraHasPower": "1. Check the camera has power.",
+  "t2CheckTheWiFiAt": "2. Check the Wi-Fi at home is on.",
+  "t3UnplugTheCameraAndPlug": "3. Unplug the camera and plug it back in.",
+  "thePictureIsNoLongerKept": "The picture is no longer kept.",
+  "pictureWhenTheFallWasSeen": "Picture when the fall was seen",
+  "lastContactWhen": "Last contact {when}",
+  "@lastContactWhen": {
+    "placeholders": {
+      "when": {}
+    }
+  },
+  "lastContactSample": "Last contact 2 min ago",
+  "lastContactSample2": "Last contact 10:50",
+  "online": "Online",
+  "offline": "Offline",
+  "profile": "Profile",
+  "edit": "Edit",
+  "whoYouLookAfter": "Who you look after",
+  "addThePersonYouLookAfter": "Add the person you look after",
+  "ageYears": "{age} years",
+  "@ageYears": {
+    "placeholders": {
+      "age": {}
+    }
+  },
+  "heightCm": "{height} cm",
+  "@heightCm": {
+    "placeholders": {
+      "height": {}
+    }
+  },
+  "morePeople": "More people",
+  "switchPerson": "Switch person",
+  "addAPerson": "Add a person",
+  "camera": "Camera",
+  "addACamera": "Add a camera",
+  "familyWhoGetAlerts": "Family who get alerts",
+  "you": "You",
+  "invited": "Invited",
+  "addAFamilyMember": "Add a family member",
+  "alertsLanguagePrivacyAccount": "Alerts, language, privacy, account",
+  "aboutTheseResults": "About these results",
+  "logOut": "Log out?",
+  "youWillStopSeeingAlertsOn": "You will stop seeing alerts on this phone.",
+  "logOut2": "Log out",
+  "editProfile": "Edit profile",
+  "yourName": "Your name",
+  "fullName": "Full name",
+  "email": "Email",
+  "phoneOptional": "Phone (optional)",
+  "youAreHisOrHer": "You are his or her",
+  "chooseOne": "Choose one",
+  "save": "Save",
+  "saved": "Saved",
+  "enterAName": "Enter a name.",
+  "addedName": "Added {name}",
+  "@addedName": {
+    "placeholders": {
+      "name": {}
+    }
+  },
+  "thisPerson": "this person",
+  "removeNameQ": "Remove {name}?",
+  "@removeNameQ": {
+    "placeholders": {
+      "name": {}
+    }
+  },
+  "removePersonBody": "If other family members also look after {name}, only you are removed and they keep everything. If you are the only one, {name} and all walks, alerts and cameras are deleted. This cannot be undone.",
+  "@removePersonBody": {
+    "placeholders": {
+      "name": {}
+    }
+  },
+  "remove": "Remove",
+  "removedName": "Removed {name}",
+  "@removedName": {
+    "placeholders": {
+      "name": {}
+    }
+  },
+  "name": "Name",
+  "eGPapa": "e.g. Papa",
+  "age": "Age",
+  "eG72": "e.g. 72",
+  "gender": "Gender",
+  "choose": "Choose",
+  "heightCm2": "Height (cm)",
+  "eG165": "e.g. 165",
+  "heightLetsTheAppEstimateWalking": "Height lets the app estimate walking speed and stride length.",
+  "add": "Add",
+  "removeFromMyFamily": "Remove from my family",
+  "theCameraHasNotReportedYet": "The camera has not reported yet",
+  "cameraWatchingForWalks": "Camera: watching for walks",
+  "cameraNotWatching": "Camera: not watching",
+  "waitingForTheCamera": "Waiting for the camera…",
+  "theCameraWillFollowWhenIt": "The camera will follow when it is back online",
+  "bindAgain": "Bind again?",
+  "theCameraGetsANewKey": "The camera gets a new key and stops sending walks until it is bound over Bluetooth.",
+  "continueText": "Continue",
+  "status": "Status",
+  "lastContact": "Last contact",
+  "never": "Never",
+  "t2MinAgo": "2 min ago",
+  "place": "Place",
+  "now": "Now",
+  "estimatedFromWhenItLastCalled": "Estimated from when it last called",
+  "watchForWalks": "Watch for walks",
+  "bindAgain2": "Bind again",
+  "moveItToANewWi": "Move it to a new Wi-Fi",
+  "livePicture": "Live picture",
+  "toAimTheCamera": "To aim the camera",
+  "cameraViewAngleDegrees": "Camera view angle (degrees)",
+  "topToBottomOfThePicture": "Top to bottom of the picture",
+  "viewAngleHelp": "With the height, this lets new walks estimate speed and stride length. Measure it: stand D metres away, note the height H that fills the picture; the angle is 2 × atan(H ÷ 2D).",
+  "saveAngle": "Save angle",
+  "enterTheAngleInDegrees": "Enter the angle in degrees.",
+  "savedNewWalksWillUseIt": "Saved. New walks will use it.",
+  "cameraNotWorking": "Camera not working?",
+  "removeCamera": "Remove camera",
+  "removeCamera2": "Remove camera?",
+  "newWalksWillNotBeSeen": "New walks will not be seen.",
+  "plugTheCameraInNearWhere": "Plug the camera in near where he usually walks, then give it a name.",
+  "cameraName": "Camera name",
+  "eGLivingRoomCamera": "e.g. Living room camera",
+  "eGLivingRoom": "e.g. Living room",
+  "addCamera": "Add camera",
+  "giveTheCameraANameFirst": "Give the camera a name first.",
+  "addFamilyHelp": "They need the GaitSafe AI app and their own account first. Enter the email they signed up with; they will then see the walks and get the alerts too.",
+  "nameExampleCom": "name@example.com",
+  "addToFamily": "Add to family",
+  "enterAnEmailAddress": "Enter an email address.",
+  "addedToYourFamily": "Added to your family",
+  "noOneIsAddedInThis": "No one is added in this sample.",
+  "noAccountYet": "{email} has no GaitSafe AI account yet. Ask them to install the app and sign up, then add them here.",
+  "@noAccountYet": {
+    "placeholders": {
+      "email": {}
+    }
+  },
+  "theyAreAlreadyInYourFamily": "They are already in your family.",
+  "alerts": "Alerts",
+  "alertsOnThisPhone": "Alerts on this phone",
+  "checkOnHim": "Check on him",
+  "bigSwayOnAWalk": "Big sway on a walk",
+  "walkingChanged": "Walking changed",
+  "dailyCheck": "Daily check",
+  "cameraOff": "Camera off",
+  "display": "Display",
+  "language": "Language",
+  "textSize": "Text size",
+  "privacy": "Privacy",
+  "walkRecordings": "Walk recordings",
+  "howYourDataIsUsed": "How your data is used",
+  "account": "Account",
+  "changePassword": "Change password",
+  "deleteAccount": "Delete account",
+  "deleteAccount2": "Delete account?",
+  "yourAccountAndWalkHistoryWill": "Your account and walk history will be deleted. This cannot be undone.",
+  "delete": "Delete",
+  "about": "About",
+  "appVersion": "App version",
+  "currentPassword": "Current password",
+  "yourPassword": "Your password",
+  "newPassword": "New password",
+  "atLeast8Characters": "At least 8 characters",
+  "newPasswordAgain": "New password again",
+  "typeItAgain": "Type it again",
+  "enterYourCurrentPassword": "Enter your current password.",
+  "useAtLeast8Characters": "Use at least 8 characters.",
+  "theTwoNewPasswordsDoNot": "The two new passwords do not match.",
+  "nothingIsSavedInThisSample": "Nothing is saved in this sample.",
+  "passwordChanged": "Password changed",
+  "eachWalkIsRecordedByThe": "Each walk is recorded by the camera and analysed online by GaitSafe AI.",
+  "walkRecordingsText": "Walk recordings: {text}.",
+  "@walkRecordingsText": {
+    "placeholders": {
+      "text": {}
+    }
+  },
+  "onlyFamilyOnThisAccountCan": "Only family on this account can see the results.",
+  "theAppLooksForChangesIn": "The app looks for changes in how he walks and tells you when it is worth checking on him.",
+  "itIsNotADiagnosisIt": "It is not a diagnosis. It cannot detect, predict or rule out a stroke. Its fall alert is new and can miss falls: in tests it found about 9 of 10 staged falls and wrongly alerted on about 4 in 10 other movements.",
+  "numbersThatStartWithAboutAre": "Numbers that start with \"about\" are estimates. Values from the front camera are a guide, not an exact measurement.",
+  "standard": "Standard",
+  "large": "Large",
+  "largest": "Largest",
+  "male": "Male",
+  "female": "Female",
+  "enterYourName": "Enter your name.",
+  "enterAValidEmailAddress": "Enter a valid email address.",
+  "useAtLeast8CharactersFor": "Use at least 8 characters for the password.",
+  "enterAPhoneNumberWith7": "Enter a phone number with 7 to 15 digits, or leave it empty.",
+  "gaitsafeAiLogo": "GaitSafe AI logo",
+  "knowHowYourLovedOneIs": "Know how your loved one is walking, every day.",
+  "password": "Password",
+  "logIn": "Log in",
+  "forgotPassword": "Forgot password?",
+  "resetPassword": "Reset password",
+  "resetPasswordIntro": "Enter the email you signed up with. We will email you a 6-digit code.",
+  "emailMeACode": "Email me a code",
+  "resetCodeSent": "If {email} has an account, a code is on its way. It works for 15 minutes. Not there? Check your spam folder.",
+  "@resetCodeSent": {
+    "placeholders": {
+      "email": {}
+    }
+  },
+  "resetCode": "Code",
+  "sixDigitCode": "6-digit code",
+  "setNewPassword": "Set new password",
+  "sendANewCode": "Send a new code",
+  "enterTheCodeFromEmail": "Enter the 6-digit code from the email.",
+  "resetCodeWrong": "The code is wrong or has expired. Check it, or send a new code.",
+  "resetEmailUnavailable": "The code cannot be emailed right now. Please try again later.",
+  "resetNeedsServer": "This sample app has no server, so no code can be emailed.",
+  "passwordChangedSignIn": "Password changed. Sign in with your new password.",
+  "ok": "OK",
+  "newHere": "New here? ",
+  "createAnAccount": "Create an account",
+  "stepOf2": "Step {step} of 2",
+  "@stepOf2": {
+    "placeholders": {
+      "step": {}
+    }
+  },
+  "aboutYou": "About you",
+  "youWillGetTheAlerts": "You will get the alerts.",
+  "next": "Next",
+  "alreadyHaveAnAccount": "Already have an account? ",
+  "thePersonTheCameraWillWatch": "The person the camera will watch.",
+  "ageOptional": "Age (optional)",
+  "genderOptional": "Gender (optional)",
+  "heightCmOptional": "Height (cm, optional)",
+  "createAccount": "Create account",
+  "skipForNow": "Skip for now",
+  "youCanAddThePersonLater": "You can add the person later in Profile.",
+  "sonOrDaughter": "Son or daughter",
+  "spouse": "Spouse",
+  "caregiver": "Caregiver",
+  "other": "Other",
+  "rightNow": "Right now",
+  "notADiagnosisFaceArmOr": "Not a diagnosis. Face, arm or speech problems: call 999.",
+  "noAlertToday": "No alert today",
+  "takeALook": "Take a look",
+  "alert": "Alert",
+  "walkingSlowerThanUsualToday": "Walking slower than usual today",
+  "notADiagnosis": "Not a diagnosis. ",
+  "setUpGaitsafe": "Set up GaitSafe",
+  "walksAreWatchedOnceBothSteps": "Walks are watched once both steps are done.",
+  "afterThePersonIsAdded": "After the person is added",
+  "pastDays": "Past days",
+  "pickAnotherDate": "Pick another date",
+  "dateShowPastDays": "{date}, show past days",
+  "@dateShowPastDays": {
+    "placeholders": {
+      "date": {}
+    }
+  },
+  "bigSwayOnThe1042": "Big sway on the 10:42 walk",
+  "viewRecording": "View recording",
+  "openAlert": "Open alert",
+  "heSFine": "He's fine",
+  "walkingDifferentFromUsualToday": "Walking different from usual today",
+  "walkingDiffersFromHealthyAdultsToday": "Walking differs from healthy adults today (not compared with his own yet)",
+  "colonMetrics": ": {metrics}",
+  "@colonMetrics": {
+    "placeholders": {
+      "metrics": {}
+    }
+  },
+  "daysToCheck": "{n, plural, =1{1 day to check on him} other{{n} days to check on him}}",
+  "@daysToCheck": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "daysToLook": "{n, plural, =1{1 day to look at} other{{n} days to look at}}",
+  "@daysToLook": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "bigSwayThisWeek": "Big sway this week",
+  "possibleFallThisWeek": "Possible fall this week",
+  "fallAndSwayThisWeek": "Possible fall and big sway this week",
+  "walkingChangeThisWeek": "Walking change this week",
+  "noAlert": "No alert",
+  "noAlertThisWeek": "No alert this week",
+  "t1DayToLookAt": "1 day to look at",
+  "paceLowerThanUsualToday": "Pace lower than usual today",
+  "t1WalkToCheck": "1 walk to check",
+  "bigSwayToday": "Big sway today",
+  "noWalkingChangeThisWeek": "No walking change this week",
+  "thisWeek": "This week",
+  "noAlertOnDays": "No alert on {count} of the last 7 days",
+  "@noAlertOnDays": {
+    "placeholders": {
+      "count": {}
+    }
+  },
+  "days": "days",
+  "nothingFlagged": "nothing flagged",
+  "takeALook2": "take a look",
+  "checkOnHim2": "check on him",
+  "tooFewWalks": "too few walks",
+  "todaySWalks": "Today's walks",
+  "walks": "Walks",
+  "nWalks": "{n, plural, =1{1 walk} other{{n} walks}}",
+  "@nWalks": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "seeAll": "See all",
+  "walksAround": "{n} walks around {time}",
+  "@walksAround": {
+    "placeholders": {
+      "n": {},
+      "time": {}
+    }
+  },
+  "pleaseTakeALook": "Please take a look",
+  "tooFewWalks2": "Too few walks",
+  "todaySAssessment": "Today's assessment",
+  "dayAssessment": "Day assessment",
+  "walkingPatternCheck": "Walking pattern check: {result}",
+  "@walkingPatternCheck": {
+    "placeholders": {
+      "result": {}
+    }
+  },
+  "sway": "Sway",
+  "needsTheHeightAndTheCamera": "Needs the height and the camera view angle (Profile, Camera), then new walks.",
+  "noValueForThisDay": "No value for this day.",
+  "swayCheck": "Sway check",
+  "theSwayCheckComparesEachWalk": "The sway check compares each walk with his usual sway.",
+  "itStartsOnceTheAppHas": "It starts once the app has seen enough of his walks. Until then it cannot say anything.",
+  "notEnoughData": "Not enough data",
+  "t12Am": "12 am",
+  "t6Am": "6 am",
+  "noon": "Noon",
+  "t6Pm": "6 pm",
+  "midnight": "Midnight",
+  "listSep": ", ",
+  "cadence": "Cadence",
+  "strideTime": "Stride time",
+  "stanceLeft": "Stance left",
+  "stanceRight": "Stance right",
+  "leftRight": "Left / right",
+  "variability": "Variability",
+  "speed": "Speed",
+  "strideLength": "Stride length",
+  "stepWidth": "Step width",
+  "min": "/min",
+  "stepsMin": "steps/min",
+  "mS": "s",
+  "mSeconds": "seconds",
+  "torsoLengths": "torso lengths",
+  "mM": "m",
+  "mSEstimate": "m/s, estimate",
+  "mEstimate": "m, estimate",
+  "mEstimateNotAccurate": "m, estimate, not accurate",
+  "mLower": "lower",
+  "mHigher": "higher",
+  "mSlower": "slower",
+  "mFaster": "faster",
+  "mLess": "less",
+  "mMore": "more",
+  "mQuicker": "quicker",
+  "mSteadier": "steadier",
+  "mMoreUneven": "more uneven",
+  "insideHisUsualRange": "Inside his usual range",
+  "hisUsualRangeIsNotKnown": "His usual range is not known yet",
+  "steadyThisWeek": "Steady this week",
+  "shareOfEachStepWithThe": "Share of each step with the foot on the ground",
+  "t100MeansBothSidesTake": "1.00 means both sides take the same time",
+  "doNotRelyOnThisNumber": "Do not rely on this number",
+  "howManyStepsHeTakesIn": "How many steps he takes in a minute.",
+  "howFarHisUpperBodyMoves": "How far his upper body moves from side to side on a walk, in torso lengths. Sway alerts use a separate check that compares each walk with his own earlier walks.",
+  "theTimeForTwoStepsOne": "The time for two steps, one with each foot.",
+  "howLongEachFootStaysOn": "How long each foot stays on the ground during a step.",
+  "howMuchOfEachStepHis": "How much of each step his right foot stays on the floor.",
+  "fromTheCameraTheTimeThe": "From the camera, the time the right foot is still on the floor in each step. Front-view values are rough (about 6-10 points off in the lab check).",
+  "comparesTheTimeOfHisLeft": "Compares the time of his left and right steps: 1.00 means both sides take the same time.",
+  "howMuchTheTimeOfEach": "How much the time of each stride changes during a walk.",
+  "howFastHeWalks": "How fast he walks.",
+  "theDistanceCoveredInTwoSteps": "The distance covered in two steps.",
+  "howFarApartHisFeetAre": "How far apart his feet are from side to side.",
+  "notShownThisValueIsToo": "Not shown: this value is too rough to compare.",
+  "aRoughEstimateFromHisHeight": "A rough estimate from his height. One camera often gets this wrong.",
+  "fromTheFrontCameraFrontValues": "From the front camera. Front values are a guide: they are not yet checked against a lab measurement.",
+  "fromTheFrontCameraFrontValues2": "From the front camera. Front values are a guide: they are not yet checked against a lab measurement. Treat this as a rough value.",
+  "anEstimateFromHisHeightAnd": "An estimate from his height and the camera. It is not an exact measurement.",
+  "notKnownYet": "Not known yet",
+  "notKnownYetHisUsualRange": "Not known yet: his usual range appears after more days of walks.",
+  "t101To109StepsAMinute": "101 to 109 steps a minute.",
+  "t012To015": "0.12 to 0.15.",
+  "t109To119Seconds": "1.09 to 1.19 seconds.",
+  "t60To63Percent": "60 to 63 percent.",
+  "t100To104": "1.00 to 1.04.",
+  "t22To34Percent": "2.2 to 3.4 percent.",
+  "about09To10": "About 0.9 to 1.0 metres a second.",
+  "about10To12": "About 1.0 to 1.2 metres.",
+  "towardsCamera": "Towards camera",
+  "awayFromCamera": "Away from camera",
+  "frontView": "Front view",
+  "sideView": "Side view",
+  "thisWk": "This wk",
+  "watchingForWalks": "Watching for walks",
+  "idle": "Idle",
+  "recordingAWalk": "Recording a walk",
+  "uploadingAWalk": "Uploading a walk",
+  "showingTheLivePicture": "Showing the live picture",
+  "notResponding": "Not responding",
+  "notConnectedYet": "Not connected yet",
+  "couldNotUpdate": "Could not update. Showing data from {when}.",
+  "@couldNotUpdate": {
+    "placeholders": {
+      "when": {}
+    }
+  },
+  "updatingShowing": "Updating… showing data from {when}.",
+  "@updatingShowing": {
+    "placeholders": {
+      "when": {}
+    }
+  },
+  "never2": "never",
+  "justNow": "just now",
+  "minAgo": "{n} min ago",
+  "@minAgo": {
+    "placeholders": {
+      "n": {}
+    }
+  },
+  "hoursAgo": "{n} h ago",
+  "@hoursAgo": {
+    "placeholders": {
+      "n": {}
+    }
+  },
+  "cameraOn": "Camera on",
+  "cameraOnLastSeen": "Camera on, last seen {when}",
+  "@cameraOnLastSeen": {
+    "placeholders": {
+      "when": {}
+    }
+  },
+  "walksAreNotSeenUntilA": "Walks are not seen until a camera is in contact.",
+  "sinceNotSeen": "Since {when}. Walks after that are not seen.",
+  "@sinceNotSeen": {
+    "placeholders": {
+      "when": {}
+    }
+  },
+  "whenTheCameraStopsSending": "When the camera stops sending",
+  "keptForAShortTimeThen": "Kept for a short time, then deleted",
+  "deletedAfterEachWalkIsAnalysed": "Deleted after each walk is analysed",
+  "today": "Today",
+  "yesterday": "Yesterday",
+  "earlier": "Earlier",
+  "noContactSeconds": "No contact for {n} seconds",
+  "@noContactSeconds": {
+    "placeholders": {
+      "n": {}
+    }
+  },
+  "noContactMinutes": "{n, plural, =1{No contact for 1 minute} other{No contact for {n} minutes}}",
+  "@noContactMinutes": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "keptHours": "Kept for {n} hours, then deleted",
+  "@keptHours": {
+    "placeholders": {
+      "n": {}
+    }
+  },
+  "keptDays": "Kept for {n} days, then deleted",
+  "@keptDays": {
+    "placeholders": {
+      "n": {}
+    }
+  },
+  "analysed": "Analysed",
+  "tooShort": "Too short",
+  "bigSway": "Big sway",
+  "possibleFall": "Possible fall",
+  "noWalksOnThisDay": "No walks on this day.",
+  "dateStrides": "{date}, {n} strides",
+  "@dateStrides": {
+    "placeholders": {
+      "date": {},
+      "n": {}
+    }
+  },
+  "watchThisWalk": "Watch this walk.",
+  "tooShortToMeasure": "Too short to measure.",
+  "metricWhatMeans": "{metric}: what this means",
+  "@metricWhatMeans": {
+    "placeholders": {
+      "metric": {}
+    }
+  },
+  "lowerThanUsual": "Lower than usual",
+  "higherThanUsual": "Higher than usual",
+  "estimate": "Estimate",
+  "notAccurate": "Not accurate",
+  "t100Even": "1.00 = even",
+  "closeToEven": "Close to even",
+  "roughValue": "Rough value",
+  "usualRange": "Usual range",
+  "belowHisUsualRange": "Below his usual range",
+  "aboveHisUsualRange": "Above his usual range",
+  "last7Days": "Last 7 days",
+  "last30Days": "Last 30 days",
+  "t7Days": "7 days",
+  "t30Days": "30 days",
+  "whatItMeans": "What it means",
+  "howItIsMeasured": "How it is measured",
+  "footDown": "Foot down {n}%",
+  "@footDown": {
+    "placeholders": {
+      "n": {}
+    }
+  },
+  "footInAir": "Foot in the air {n}%",
+  "@footInAir": {
+    "placeholders": {
+      "n": {}
+    }
+  },
+  "hisLeftAndRightStepsTake": "His left and right steps take about the same time.",
+  "oneSideLonger": "One side's steps take {n} % longer than the other's.",
+  "@oneSideLonger": {
+    "placeholders": {
+      "n": {}
+    }
+  },
+  "analysis": "Analysis",
+  "noWalksYet": "No walks yet",
+  "trendsAppearHereOnceTheCamera": "Trends appear here once the camera has seen walks.",
+  "trend": "Trend",
+  "unitAverage": "{unit}, average",
+  "@unitAverage": {
+    "placeholders": {
+      "unit": {}
+    }
+  },
+  "couldNotLoadTheYearTap": "Could not load the year. Tap Year to try again.",
+  "loadingTheYear": "Loading the year…",
+  "last30Summary": "{clear} days nothing flagged, {look} to look at, {check} to check on him, {few} too few walks",
+  "@last30Summary": {
+    "placeholders": {
+      "clear": {},
+      "look": {},
+      "check": {},
+      "few": {}
+    }
+  },
+  "tooFew": "too few",
+  "recentDays": "Recent days",
+  "days2": "Days",
+  "week": "Week",
+  "month": "Month",
+  "year": "Year",
+  "couldNotLoadTryAgain": "Could not load. Try again.",
+  "back": "Back",
+  "pleaseWait": "{text}, please wait",
+  "@pleaseWait": {
+    "placeholders": {
+      "text": {}
+    }
+  },
+  "showPassword": "Show password",
+  "cancel": "Cancel",
+  "aboutWord": "about ",
+  "home": "Home",
+  "weekOf": "Week of {d}",
+  "@weekOf": {
+    "placeholders": {
+      "d": {}
+    }
+  },
+  "noWalksInThisPeriodYet": "No walks in this period yet.",
+  "trendFromTo": "Trend from {first} to {last}, {n} values between {low} and {high}",
+  "@trendFromTo": {
+    "placeholders": {
+      "first": {},
+      "last": {},
+      "n": {},
+      "low": {},
+      "high": {}
+    }
+  },
+  "theRecordingOfThisWalkIs": "The recording of this walk is not kept.",
+  "couldNotLoadTheRecordingCheck": "Could not load the recording. Check the connection and try again.",
+  "walkRecording": "Walk recording",
+  "loadingTheRecording": "Loading the recording…",
+  "playerPosition": "{at} of {total}, as filmed by the camera",
+  "@playerPosition": {
+    "placeholders": {
+      "at": {},
+      "total": {}
+    }
+  },
+  "playAgain": "Play again",
+  "onlyTheFamilyCanWatchIt": "Only the family can watch it. Nothing is saved on this phone.",
+  "snapshotFromTheCorridorCameraPlaceholder": "Snapshot from the corridor camera (placeholder picture). Play the recording",
+  "allowNearbyDevicesForGaitsafeAi": "Allow \"Nearby devices\" for GaitSafe AI to find the camera.",
+  "turnOnBluetoothToFindThe": "Turn on Bluetooth to find the camera.",
+  "turnOnLocationToFindThe": "Turn on Location to find the camera (older Android).",
+  "thisPhoneCannotUseBluetoothHere": "This phone cannot use Bluetooth here.",
+  "settingsNotReached": "The settings did not reach the camera over Bluetooth ({error}).",
+  "@settingsNotReached": {
+    "placeholders": {
+      "error": {}
+    }
+  },
+  "bluetoothSearchStoppedTryAgain": "Bluetooth search stopped. Try again.",
+  "couldNotConnectCamera": "Could not connect to the camera ({error}). Hold its button for 5 s again, then search.",
+  "@couldNotConnectCamera": {
+    "placeholders": {
+      "error": {}
+    }
+  },
+  "bluetoothError": "Bluetooth error: {error}",
+  "@bluetoothError": {
+    "placeholders": {
+      "error": {}
+    }
+  },
+  "wifiWrongPassword": "The camera could not join \"{ssid}\": the password was not accepted.",
+  "@wifiWrongPassword": {
+    "placeholders": {
+      "ssid": {}
+    }
+  },
+  "wifiFull": "\"{ssid}\" is full: too many devices are connected. Raise its device limit or disconnect one, then try again.",
+  "@wifiFull": {
+    "placeholders": {
+      "ssid": {}
+    }
+  },
+  "wifiOther": "The camera could not join \"{ssid}\". It works only with 2.4 GHz home Wi-Fi with a password; try again closer to the router.",
+  "@wifiOther": {
+    "placeholders": {
+      "ssid": {}
+    }
+  },
+  "wifiNotFound": "The camera cannot see \"{ssid}\" any more. Move it closer to the router.",
+  "@wifiNotFound": {
+    "placeholders": {
+      "ssid": {}
+    }
+  },
+  "gaitsafeAiDidNotAcceptThe": "GaitSafe AI did not accept the camera. Add the camera again.",
+  "cannotReachServer": "The camera joined \"{ssid}\" but cannot reach GaitSafe AI. Check that this Wi-Fi has internet, then try again.",
+  "@cannotReachServer": {
+    "placeholders": {
+      "ssid": {}
+    }
+  },
+  "cannotReachComputer": "The camera joined \"{ssid}\" but cannot reach {api}. That computer must be on the same Wi-Fi.",
+  "@cannotReachComputer": {
+    "placeholders": {
+      "ssid": {},
+      "api": {}
+    }
+  },
+  "theCameraDidNotUnderstandThe": "The camera did not understand the settings. Try again.",
+  "noAnswerFromTheCameraIf": "No answer from the camera. If its light turned green it is bound; otherwise try again.",
+  "bindName": "Bind {name}",
+  "@bindName": {
+    "placeholders": {
+      "name": {}
+    }
+  },
+  "connectingToTheCamera": "Connecting to the camera…",
+  "theCameraIsConnectingToThe": "The camera is connecting to the Wi-Fi (up to 30 s)…",
+  "boundTheCameraRestartsAndShows": "Bound. The camera restarts and shows as online in about 30 s.",
+  "done": "Done",
+  "holdTheButtonOnTheCamera": "Hold the button on the camera for 5 seconds, until its light blinks blue. Keep this phone near it.",
+  "searching": "Searching…",
+  "tapToBind": "Tap to bind",
+  "searchForTheCamera": "Search for the camera",
+  "chooseTheHomeWiFiFor": "Choose the home Wi-Fi for the camera. The password goes only to the camera; it is not saved.",
+  "theCameraSeesNoWiFi": "The camera sees no Wi-Fi",
+  "needsASignInNotSupported": "Needs a sign-in: not supported",
+  "strong": "Strong",
+  "fair": "Fair",
+  "weak": "Weak",
+  "wiFiPassword": "Wi-Fi password",
+  "passwordOf": "Password of {ssid}",
+  "@passwordOf": {
+    "placeholders": {
+      "ssid": {}
+    }
+  },
+  "bindCamera": "Bind camera",
+  "cannotConnectServer": "Cannot connect to GaitSafe AI.",
+  "checkPluggedIn": "Check that it is plugged in and its Wi-Fi is on.",
+  "offlineOpenAgain": "{check} When the camera shows Online again, open the picture again.",
+  "@offlineOpenAgain": {
+    "placeholders": {
+      "check": {}
+    }
+  },
+  "theCameraIsOffline": "The camera is offline",
+  "checkThePhoneSInternetConnection": "Check the phone's internet connection.",
+  "theCameraHasNotSentA": "The camera has not sent a picture",
+  "turningOnThePicture": "Turning on the picture…",
+  "cameraPicture": "Camera picture",
+  "livePictureHelp": "Live picture for aiming the camera; walks are not recorded while it is open. Nothing is saved, and it stops when you leave.",
+  "connecting": "Connecting",
+  "gettingTodaySWalks": "Getting today's walks",
+  "almostReady": "Almost ready",
+  "ready": "Ready",
+  "loading": "Loading",
+  "notReceived": "Not received",
+  "theCameraDidNotSendThis": "The camera did not send this walk in full, so it could not be analysed.",
+  "differsFromTheWalkingOfHealthy": "Differs from the walking of healthy adults (not compared with his own walking yet).",
+  "differentFromHisUsualWalking": "Different from his usual walking",
+  "fallVideoReady": "Fall video ready",
+  "cameraBackOn": "Camera back on",
+  "dailyWalkingCheck": "Daily walking check",
+  "swayedMoreSummary": "Swayed more than usual on a walk (score {score}, usual up to {limit})",
+  "@swayedMoreSummary": {
+    "placeholders": {
+      "score": {},
+      "limit": {}
+    }
+  },
+  "thisIsAnEstimateSoIt": "This is an estimate, so it is not compared with his usual.",
+  "aboutRange": "About {lo} to {hi} {unit}.",
+  "@aboutRange": {
+    "placeholders": {
+      "lo": {},
+      "hi": {},
+      "unit": {}
+    }
+  },
+  "notKnownYetDays": "Not known yet: his usual range appears after {needed} days of walks ({sofar} so far).",
+  "@notKnownYetDays": {
+    "placeholders": {
+      "needed": {},
+      "sofar": {}
+    }
+  },
+  "upTo": "up to {limit}",
+  "@upTo": {
+    "placeholders": {
+      "limit": {}
+    }
+  },
+  "analysing": "Analysing",
+  "thisWalkIsStillBeingReceived": "This walk is still being received or analysed.",
+  "notAnalysed": "Not analysed",
+  "thisWalkCouldNotBeAnalysed": "This walk could not be analysed.",
+  "notMeasured": "Not measured",
+  "thisWalkDidNotPassThe": "This walk did not pass the quality check.",
+  "tooLong": "Too long",
+  "lowFrameRate": "Choppy video",
+  "noOneSeen": "No one seen",
+  "bodyOutOfView": "Body out of view",
+  "bodyUnclear": "Body unclear",
+  "legsUnclear": "Legs unclear",
+  "noClearView": "No clear view",
+  "tooDark": "Too dark",
+  "tooBright": "Too bright",
+  "stepTime": "Step time",
+  "dayFlagged": "{n, plural, =1{Flagged, 1 walk} other{Flagged, {n} walks}}",
+  "@dayFlagged": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "dayFlaggedSoFar": "{n, plural, =1{Flagged, 1 walk so far} other{Flagged, {n} walks so far}}",
+  "@dayFlaggedSoFar": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "dayNoFlag": "{n, plural, =1{No flag raised, 1 walk} other{No flag raised, {n} walks}}",
+  "@dayNoFlag": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "dayNoFlagSoFar": "{n, plural, =1{No flag raised, 1 walk so far} other{No flag raised, {n} walks so far}}",
+  "@dayNoFlagSoFar": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "dayNotAssessed": "{n, plural, =1{Not assessed: too few usable steps that day (1 walk)} other{Not assessed: too few usable steps that day ({n} walks)}}",
+  "@dayNotAssessed": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "dayNotAssessedYet": "{n, plural, =1{Not assessed yet: too few usable steps (1 walk so far). A few more walks towards the camera are needed} other{Not assessed yet: too few usable steps ({n} walks so far). A few more walks towards the camera are needed}}",
+  "@dayNotAssessedYet": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "swayNoteEarlier": "He swayed more on this walk than on any of his earlier walks. The sway check is new and can be wrong. This is not a diagnosis.",
+  "swayNoteEarlierAt": "He swayed more on this walk ({sec} s in) than on any of his earlier walks. The sway check is new and can be wrong. This is not a diagnosis.",
+  "@swayNoteEarlierAt": {
+    "placeholders": {
+      "sec": {}
+    }
+  },
+  "swayNoteLast": "He swayed more on this walk than on any of his last {n} walks. The sway check is new and can be wrong. This is not a diagnosis.",
+  "@swayNoteLast": {
+    "placeholders": {
+      "n": {}
+    }
+  },
+  "swayNoteLastAt": "He swayed more on this walk ({sec} s in) than on any of his last {n} walks. The sway check is new and can be wrong. This is not a diagnosis.",
+  "@swayNoteLastAt": {
+    "placeholders": {
+      "sec": {},
+      "n": {}
+    }
+  },
+  "fullStop": ".",
+  "sampleData": "Sample data",
+  "@sampleData": {
+    "description": "Tag shown on every page of the sample build (main_demo.dart)"
+  },
+  "fallWhatToDo": "Call or visit him now. Ask whether he can get up and whether he is hurt.",
+  "fallCall999": "If he cannot get up, is hurt or does not answer: call 999 now.",
+  "noResult": "No result",
+  "usualRangeNotKnownYet": "Usual range not known yet",
+  "fewStridesNote": "Only {n} strides on this walk: too few to judge it on its own. Read these numbers as rough; the day's result puts all of the day's walks together.",
+  "@fewStridesNote": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "fewDaysNote": "{n, plural, =1{Only 1 day in this period has a value.} other{Only {n} days in this period have a value.}}",
+  "@fewDaysNote": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  }
+}

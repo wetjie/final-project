@@ -12,6 +12,8 @@ Deviations from the ERD, and why (see docs/api.md):
 - Setting.alertThreshold is omitted: no validated threshold exists; the M8 alert rules are
   fixed design choices (docs/m8-protocol.md), not a per-user sensitivity.
 - `devices` is added (not in the ERD) for the ESP32 camera (M7).
+- `password_resets` is added (19 Dec 2026, docs/app-issues.md U86) for forgot-password codes sent by email; the FYP2
+  report's ERD shows it as PasswordReset.
 
 IDs are UUID4 strings; times are stored as naive UTC and serialised with "Z".
 """
@@ -19,6 +21,8 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime, timezone
+
+import sqlalchemy as sa
 
 from .extensions import db
 
@@ -74,6 +78,19 @@ class RefreshToken(db.Model):
     created_at = db.Column(db.DateTime, nullable=False, default=utcnow)
 
 
+class PasswordReset(db.Model):
+    """A forgot-password code emailed to the account (docs/app-issues.md U86). Only a keyed hash of the code is kept;
+    it works once (used_at), until expires_at, for at most a few tries (attempts). A newer code ends the older ones."""
+    __tablename__ = "password_resets"
+    id = db.Column(db.String(36), primary_key=True, default=new_id)
+    account_id = db.Column(db.String(36), db.ForeignKey("accounts.id", ondelete="CASCADE"), nullable=False, index=True)
+    code_hash = db.Column(db.String(64), nullable=False)       # HMAC-SHA256(SECRET_KEY, account id + code)
+    expires_at = db.Column(db.DateTime, nullable=False)
+    attempts = db.Column(db.Integer, nullable=False, default=0)
+    used_at = db.Column(db.DateTime)
+    created_at = db.Column(db.DateTime, nullable=False, default=utcnow)
+
+
 class FamilyMember(db.Model):
     __tablename__ = "family_members"
     id = db.Column(db.String(36), primary_key=True, default=new_id)
@@ -84,6 +101,7 @@ class FamilyMember(db.Model):
     account = db.relationship("Account", back_populates="family_member")
     setting = db.relationship("Setting", back_populates="family_member", uselist=False, cascade="all, delete-orphan")
     elderly = db.relationship("ElderlyUser", secondary=family_elderly, back_populates="family_members")
+    push_tokens = db.relationship("PushToken", back_populates="family_member", cascade="all, delete-orphan")
 
     def to_dict(self):
         return {"id": self.id, "email": self.account.email, "full_name": self.full_name,
@@ -96,10 +114,43 @@ class Setting(db.Model):
     family_member_id = db.Column(db.String(36), db.ForeignKey("family_members.id", ondelete="CASCADE"),
                                  unique=True, nullable=False)
     notification_enabled = db.Column(db.Boolean, nullable=False, default=True)
+    # en | zh: the app's language and the language of this member's alerts and pushes (docs/language-protocol.md)
+    language = db.Column(db.String(8), nullable=False, default="en", server_default="en")
+    # push each kind of alert to this member's phone (docs/app-issues.md U48); off = inbox only, and the camera
+    # notices leave the inbox too (U97)
+    alert_sway = db.Column(db.Boolean, nullable=False, default=True, server_default=sa.true())
+    alert_walking = db.Column(db.Boolean, nullable=False, default=True, server_default=sa.true())
+    alert_camera = db.Column(db.Boolean, nullable=False, default=True, server_default=sa.true())
     family_member = db.relationship("FamilyMember", back_populates="setting")
 
     def to_dict(self):
-        return {"notification_enabled": self.notification_enabled}
+        return {"notification_enabled": self.notification_enabled, "language": self.language,
+                "alert_sway": self.alert_sway, "alert_walking": self.alert_walking, "alert_camera": self.alert_camera}
+
+    def pushes(self, alert_type: str) -> bool:
+        """Whether this member wants a push for this kind of alert."""
+        kind = ALERT_KINDS.get(alert_type)
+        return self.notification_enabled and (kind is None or getattr(self, kind))
+
+
+# which switch covers which alert type (U48); unknown types follow notification_enabled only
+ALERT_KINDS = {"sway_change": "alert_sway", "gait_change": "alert_walking", "gait_pattern_flag": "alert_walking",
+               "gait_pattern_flag_repeated": "alert_walking", "device_offline": "alert_camera",
+               "device_online": "alert_camera"}
+
+
+class PushToken(db.Model):
+    """A phone that receives this family member's push notifications (Firebase Cloud Messaging registration token).
+    A token belongs to one app install: when another account signs in on that phone it moves to that account."""
+    __tablename__ = "push_tokens"
+    id = db.Column(db.String(36), primary_key=True, default=new_id)
+    family_member_id = db.Column(db.String(36), db.ForeignKey("family_members.id", ondelete="CASCADE"),
+                                 nullable=False, index=True)
+    token = db.Column(db.String(512), nullable=False, unique=True)
+    platform = db.Column(db.String(16), nullable=False)
+    created_at = db.Column(db.DateTime, nullable=False, default=utcnow)
+    updated_at = db.Column(db.DateTime, nullable=False, default=utcnow)
+    family_member = db.relationship("FamilyMember", back_populates="push_tokens")
 
 
 class ElderlyUser(db.Model):
@@ -138,7 +189,19 @@ class Device(db.Model):
     # when the family last said the camera was moved; per-walk baselines (sway) start again from here
     # (docs/sway-anomaly-protocol.md, baseline version 2). None = not moved since it was registered.
     placed_at = db.Column(db.DateTime)
+    # camera control from the app (docs/camera-control.md): the family's switch, what the camera last reported,
+    # and the end of the current live-picture lease (None = no picture)
+    detection_wanted = db.Column(db.Boolean, nullable=False, default=False, server_default=db.false())
+    detection_on = db.Column(db.Boolean)
+    detection_reported_at = db.Column(db.DateTime)
+    preview_until = db.Column(db.DateTime)
+    # the last live frame (firmware 0.10+ sends one a second while it records): recording is measured from it
+    # (docs/app-issues.md U53). None = this camera has never sent one (older firmware).
+    live_frame_at = db.Column(db.DateTime)
     elderly = db.relationship("ElderlyUser", back_populates="devices")
+
+    def preview_active(self) -> bool:
+        return self.preview_until is not None and self.preview_until > utcnow()
 
     def status(self, offline_after_s: int) -> str:
         """never_seen / online / offline, from real contact times only (never invented)."""
@@ -146,12 +209,48 @@ class Device(db.Model):
             return "never_seen"
         return "online" if (utcnow() - self.last_seen_at).total_seconds() <= offline_after_s else "offline"
 
+    # what the camera is doing now, from contact times only (supervisor's request, 4 Dec 2026). The board calls
+    # every 5-10 s while it waits, makes no call while it records (at most 45 s), then uploads chunk by chunk.
+    WAITING_GAP_S = 15          # a call within this: it is waiting (watching or idle)
+    RECORDING_GAP_S = 60        # silent for longer than WAITING_GAP_S and up to this, with no upload: recording
+    UPLOAD_RECENT_S = 30        # a receiving walk and a call within this: uploading
+    LIVE_RECENT_S = 5           # a live frame within this and no upload: recording (frames come about 1 s apart)
+
+    def activity(self, offline_after_s: int) -> dict:
+        """never_seen / live_picture / uploading / recording (estimated) / watching / idle / not_responding /
+        offline."""
+        def say(state, note, estimated=False):
+            return {"state": state, "estimated": estimated, "note": note, "since": iso(self.last_seen_at)}
+        if self.last_seen_at is None:
+            return say("never_seen", "The camera has not been in contact yet.")
+        gap = (utcnow() - self.last_seen_at).total_seconds()
+        if gap > offline_after_s:
+            return say("offline", "No contact for longer than the offline time.")
+        receiving = MonitoringSession.query.filter_by(device_id=self.id, status="receiving").first() is not None
+        if receiving and gap <= self.UPLOAD_RECENT_S:
+            return say("uploading", "A walk is being sent to the server.")
+        live_gap = None if self.live_frame_at is None else (utcnow() - self.live_frame_at).total_seconds()
+        if live_gap is not None and live_gap <= self.LIVE_RECENT_S:
+            return say("recording", "Recording a walk: its live frames are arriving.")
+        if self.preview_active() and gap <= self.WAITING_GAP_S:
+            return say("live_picture", "Showing the live picture; walks are not recorded meanwhile.")
+        if gap <= self.WAITING_GAP_S:
+            return (say("watching", "Waiting for someone to walk past.") if self.detection_on
+                    else say("idle", "Watching for walks is off."))
+        # the silence guess only for a camera that never sends live frames, and never while detection is off (U53)
+        if gap <= self.RECORDING_GAP_S and not receiving and self.live_frame_at is None and self.detection_on:
+            return say("recording", "Estimated: the camera makes no call while it records (up to 45 s).", True)
+        return say("not_responding", "No call for over a minute; it may be busy or losing Wi-Fi.")
+
     def to_dict(self, offline_after_s: int = 180):
         return {"id": self.id, "elderly_id": self.elderly_id, "name": self.name, "is_simulated": self.is_simulated,
+                "activity": self.activity(offline_after_s),
                 "status": self.status(offline_after_s), "last_seen_at": iso(self.last_seen_at),
                 "firmware_version": self.firmware_version, "last_heartbeat": self.last_heartbeat,
                 "camera_vfov_deg": self.camera_vfov_deg, "created_at": iso(self.created_at),
-                "placed_at": iso(self.placed_at)}
+                "placed_at": iso(self.placed_at), "detection_wanted": bool(self.detection_wanted),
+                "detection_on": self.detection_on, "detection_reported_at": iso(self.detection_reported_at),
+                "preview_active": self.preview_active()}
 
 
 class MonitoringSession(db.Model):
@@ -191,6 +290,15 @@ class MonitoringSession(db.Model):
             "cycles_detected": None if a is None else a.cycles_detected,
             "sway_peak": None if a is None else a.sway_peak,
             "assessment_outcome": None if a is None or a.assessment is None else a.assessment.outcome,
+            # yellow walk (docs/yellow-walk-plan.md): the level and the names of the metrics that are off
+            "attention": None if a is None or a.attention is None else {
+                "level": a.attention.get("level"), "basis": a.attention.get("basis"),
+                "metrics": [m["metric"] for m in a.attention.get("metrics", [])],
+                "baseline_days": a.attention.get("baseline_days"), "needed_days": a.attention.get("needed_days")},
+            # why a walk has no result (docs/app-issues.md U22): the failure's code, or the first quality issue
+            "error_code": self.error_code,
+            "quality_issue": (None if a is None or a.quality_passed or not a.quality_issues
+                              else {k: a.quality_issues[0].get(k) for k in ("code", "message")}),
         }
 
 
@@ -244,6 +352,13 @@ class GaitAnalysis(db.Model):
     # front view only, experimental (docs/sway-anomaly-protocol.md): 1 s feature windows for the personal sway
     # anomaly score; None before engine schema 9
     sway_windows = db.Column(db.JSON)
+    # any recording with poses, experimental (owner's decision 30 Nov 2026; docs/stability-protocol.md): the start
+    # (s into the recording) and the posture of a possible fall; None = no fall seen, never "did not fall"
+    fall_at_s = db.Column(db.Float)
+    fall_reason = db.Column(db.String(120))
+    # yellow walks (docs/yellow-walk-plan.md): {level: yellow | none | not_judged, basis, metrics, ...}; NULL = not
+    # checked (walks before 7 Dec 2026, or YELLOW_WALKS off)
+    attention = db.Column(db.JSON)
     session = db.relationship("MonitoringSession", back_populates="analysis")
     metrics = db.relationship("GaitMetric", back_populates="analysis", cascade="all, delete-orphan",
                               order_by="GaitMetric.name")
@@ -267,10 +382,12 @@ class GaitAnalysis(db.Model):
                 "unit": "torso lengths",
                 # the project rules: front-view values carry FRONT_NOTE (sway uses that detector's strides)
                 "note": f"{_front_note()}; experimental sideways hip sway measure, not yet validated"},
+            "fall": None if self.fall_at_s is None else {"time_s": self.fall_at_s, "reason": self.fall_reason},
             "warnings": self.warnings,
             "engine_versions": self.engine_versions,
             "analysed_at": iso(self.analysed_at),
             "assessment": None if self.assessment is None else self.assessment.to_dict(),
+            "attention": self.attention,
         }
 
 
@@ -352,9 +469,11 @@ class DayAssessment(db.Model):
     model_score = db.Column(db.Float)                        # RF only; a model score, not a probability
     disclaimer = db.Column(db.String(300), nullable=False)
     assessed_at = db.Column(db.DateTime, nullable=False, default=utcnow)
+    attention = db.Column(db.JSON)        # the day's yellow level (app.attention.day_attention); NULL = not yet
 
     def to_dict(self):
         return {"date": self.day.isoformat(), "view": self.view, "simulated": self.simulated, "final": True,
+                "attention": self.attention,
                 "walks": self.walks, "strides": self.strides, "method": self.method, "outcome": self.outcome,
                 "reasons": self.reasons, "model_version": self.model_version, "model_score": self.model_score,
                 "disclaimer": self.disclaimer, "assessed_at": iso(self.assessed_at)}
@@ -374,7 +493,7 @@ class Notification(db.Model):
     details = db.Column(db.JSON, nullable=False, default=dict)
     dedup_key = db.Column(db.String(160), nullable=False)
     is_simulated = db.Column(db.Boolean, nullable=False, default=False)
-    # not_configured | muted | pending | sent | failed
+    # not_configured | muted | pending | sent | failed | no_device (push on, but no phone registered)
     push_status = db.Column(db.String(16), nullable=False, default="not_configured")
     push_attempts = db.Column(db.Integer, nullable=False, default=0)
     sent_at = db.Column(db.DateTime)
@@ -382,8 +501,16 @@ class Notification(db.Model):
     created_at = db.Column(db.DateTime, nullable=False, default=utcnow, index=True)
     __table_args__ = (db.UniqueConstraint("family_member_id", "dedup_key"),)
 
-    def to_dict(self):
+    def to_dict(self, lang: str | None = None):
+        """`lang`: show the message in that language when the notification kept its text key (U73)."""
+        from .alert_texts import TEXT_KEY, message_in
+        details = {k: v for k, v in (self.details or {}).items() if k != TEXT_KEY}
+        if lang is None:
+            message = self.message
+        else:
+            from .alerts import text_spec
+            message = message_in(self.message, text_spec(self), self.is_simulated, lang)
         return {"id": self.id, "elderly_id": self.elderly_id, "session_id": self.session_id,
-                "alert_type": self.alert_type, "message": self.message, "details": self.details,
+                "alert_type": self.alert_type, "message": message, "details": details,
                 "is_simulated": self.is_simulated, "push_status": self.push_status, "sent_at": iso(self.sent_at),
                 "is_read": self.is_read, "created_at": iso(self.created_at)}

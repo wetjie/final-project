@@ -7,7 +7,7 @@ sends is stored and shown as origin = simulated (demo mode only).
     python tools/mock_device/mock_device.py --key <device_key> --video walk.mp4
     python tools/mock_device/mock_device.py --key <device_key> --heartbeat-only
 
-The device key can also come from the PAPA_GO_DEVICE_KEY environment variable.
+The device key can also come from the GAITSAFE_DEVICE_KEY environment variable.
 """
 from __future__ import annotations
 
@@ -103,9 +103,9 @@ class MockDevice:
 
 
 def main(argv=None) -> int:
-    p = argparse.ArgumentParser(description="Mock Papa Go camera (simulated data).")
+    p = argparse.ArgumentParser(description="Mock GaitSafe AI camera (simulated data).")
     p.add_argument("--server", default="http://127.0.0.1:5000")
-    p.add_argument("--key", default=os.environ.get("PAPA_GO_DEVICE_KEY"), help="device key from the API")
+    p.add_argument("--key", default=os.environ.get("GAITSAFE_DEVICE_KEY"), help="device key from the API")
     p.add_argument("--video", help="walking video to send as one PIR-triggered burst")
     p.add_argument("--fps", type=float, default=20.0, help="capture rate to imitate (ESP32 preview runs ~18-20 fps)")
     p.add_argument("--chunk", type=int, default=20, help="frames per upload chunk")
@@ -113,7 +113,7 @@ def main(argv=None) -> int:
     p.add_argument("--repeat", type=int, default=1, help="heartbeats to send (60 s apart) with --heartbeat-only")
     a = p.parse_args(argv)
     if not a.key:
-        p.error("--key (or PAPA_GO_DEVICE_KEY) is required")
+        p.error("--key (or GAITSAFE_DEVICE_KEY) is required")
     dev = MockDevice(a.server, a.key)
 
     print("heartbeat:", dev.heartbeat())

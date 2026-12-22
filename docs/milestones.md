@@ -4,14 +4,14 @@
 | --- | --- | --- |
 | 1 | Project structure, dependencies, configuration, README | Done (tests run on Windows) |
 | 2 | Video/frame input, pose estimation, landmark quality checks | Done (merged in PR #1) |
-| 3 | Step detection, cadence and supported gait measurements | In review (no real side-view walk across a fixed camera yet) |
+| 3 | Step detection, cadence and supported gait measurements | Done (side view checked on public motion-capture data; front view stays experimental) |
 | 4 | Random Forest training and evaluation on real labelled data | Done (v2 deployed; external test 0.86) |
 | 5 | Flask API, authentication, database, persistent records | Done (merged in PR #5) |
-| 6 | Flutter app connected to the backend | In review (web and Android emulator run against the live backend; no push) |
+| 6 | Flutter app connected to the backend | Done (runs on an Android 12 phone against Azure, with push) |
 | 7 | PIR, ESP32-S3-CAM uploads, device status, mock device | Done (ran on the board 22 Oct 2026; about 10–14 fps) |
-| 8 | Event notifications, deduplication, failure recovery | In review (in-app inbox; no push service yet) |
-| 9 | End-to-end tests and fixes | Not started |
-| 10 | Azure deployment configuration and documentation | Not started |
+| 8 | Event notifications, deduplication, failure recovery | Done (in-app inbox and Firebase push) |
+| 9 | End-to-end tests and fixes | Done (automated tests and checks on the phone and board; issues in `docs/app-issues.md`) |
+| 10 | Azure deployment configuration and documentation | Done (App Service, Functions and MySQL; `deploy/azure/README.md`, `docs/azure-functions.md`) |
 
 ## Milestone 1 — results (18 Oct 2026)
 

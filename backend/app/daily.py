@@ -18,6 +18,7 @@ from datetime import date, datetime, timezone
 from zoneinfo import ZoneInfo
 
 from flask import current_app
+from sqlalchemy.orm import load_only
 
 from .extensions import db
 from .models import GaitAnalysis, GaitMetric, GaitStride, MonitoringSession
@@ -58,16 +59,20 @@ def _filters(q, elderly_id, since, until, view, simulated):
 def metric_rows(elderly_id, metric, since, *, until=None, view=None, simulated=None,
                 statuses=("measured", "estimated")):
     """(session, analysis, metric) rows of one metric, oldest first."""
+    # the analysis without its JSON columns: callers read only its cycles and view (docs/mobile-performance.md)
     q = (db.session.query(MonitoringSession, GaitAnalysis, GaitMetric)
          .join(GaitAnalysis, GaitAnalysis.session_id == MonitoringSession.id)
          .join(GaitMetric, GaitMetric.analysis_id == GaitAnalysis.id)
-         .filter(GaitMetric.name == metric, GaitMetric.status.in_(statuses)))
+         .filter(GaitMetric.name == metric, GaitMetric.status.in_(statuses))
+         .options(load_only(GaitAnalysis.id, GaitAnalysis.session_id, GaitAnalysis.view,
+                            GaitAnalysis.cycles_detected, GaitAnalysis.quality_passed)))
     return _filters(q, elderly_id, since, until, view, simulated).order_by(MonitoringSession.captured_at).all()
 
 
 def daily_values(elderly_id, metric, since, *, until=None, view=None, simulated=None,
-                 statuses=("measured", "estimated"), rows=None) -> list[dict]:
-    """One dict per local day: date, walks, cycles, value, reliable (+ pooled_from for stride-based metrics)."""
+                 statuses=("measured", "estimated"), rows=None, strides=None) -> list[dict]:
+    """One dict per local day: date, walks, cycles, value, reliable (+ pooled_from for stride-based metrics).
+    `strides`: rows of [stride_rows] for the same person, period, view and origin, shared by several metrics."""
     if metric in POOLABLE:
         rows = rows if rows is not None else metric_rows(elderly_id, metric, since, until=until, view=view,
                                                          simulated=simulated, statuses=statuses)
@@ -83,7 +88,17 @@ def daily_values(elderly_id, metric, since, *, until=None, view=None, simulated=
                         "value": None if mean is None else round(mean, 3),
                         "reliable": cycles >= MIN_RELIABLE_CYCLES})
         return out
-    return _pooled_from_strides(elderly_id, metric, since, until, view, simulated)
+    return _pooled_from_strides(elderly_id, metric, since, until, view, simulated, strides)
+
+
+def stride_rows(elderly_id, since, *, until=None, view=None, simulated=None) -> list:
+    """(session id, captured_at, stride, analysis id) per stored stride, oldest walk first. A row carries the walk's
+    id, time and analysis id, not the whole analysis: decoding the analysis' JSON columns for every stride made the
+    baseline request take 0.6-1.7 s (docs/mobile-performance.md)."""
+    q = (db.session.query(MonitoringSession.id, MonitoringSession.captured_at, GaitStride, GaitAnalysis.id)
+         .join(GaitAnalysis, GaitAnalysis.session_id == MonitoringSession.id)
+         .join(GaitStride, GaitStride.analysis_id == GaitAnalysis.id))
+    return _filters(q, elderly_id, since, until, view, simulated).order_by(MonitoringSession.captured_at).all()
 
 
 def steady_variability(analyses) -> dict | None:
@@ -101,16 +116,24 @@ def steady_variability(analyses) -> dict | None:
     return {"value": round(cv[0], 3), "strides": cv[1]}
 
 
-def _pooled_from_strides(elderly_id, metric, since, until, view, simulated) -> list[dict]:
-    q = (db.session.query(MonitoringSession, GaitStride, GaitAnalysis)
-         .join(GaitAnalysis, GaitAnalysis.session_id == MonitoringSession.id)
-         .join(GaitStride, GaitStride.analysis_id == GaitAnalysis.id))
-    rows = _filters(q, elderly_id, since, until, view, simulated).order_by(MonitoringSession.captured_at).all()
+def _pooled_from_strides(elderly_id, metric, since, until, view, simulated, rows=None) -> list[dict]:
+    if rows is None:
+        rows = stride_rows(elderly_id, since, until=until, view=view, simulated=simulated)
     by_day = defaultdict(list)
+    analysis_days = defaultdict(set)
+    for sid, captured_at, st, aid in rows:
+        by_day[local_date(captured_at)].append((sid, st))
+        analysis_days[local_date(captured_at)].add(aid)
     analyses = defaultdict(dict)
-    for s, st, a in rows:
-        by_day[local_date(s.captured_at)].append((s.id, st))
-        analyses[local_date(s.captured_at)][a.id] = a
+    if metric == "stride_time_variability" and rows:
+        # each walk's view and steady strides, read once per walk
+        wanted = {aid for ids in analysis_days.values() for aid in ids}
+        aq = (db.session.query(GaitAnalysis)
+              .join(MonitoringSession, GaitAnalysis.session_id == MonitoringSession.id)
+              .options(load_only(GaitAnalysis.id, GaitAnalysis.view, GaitAnalysis.steady_strides)))
+        found = {a.id: a for a in _filters(aq, elderly_id, since, until, view, simulated) if a.id in wanted}
+        for day, ids in analysis_days.items():
+            analyses[day] = {aid: found[aid] for aid in ids}
     out = []
     for day in sorted(by_day):
         strides = [st for _, st in by_day[day]]

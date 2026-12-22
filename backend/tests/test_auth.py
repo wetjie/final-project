@@ -66,7 +66,25 @@ def test_refresh_rotates_and_logout_revokes(client):
 def test_profile_and_settings(client, user):
     r = client.patch("/api/v1/me", json={"phone_number": "+60 12-345 6789", "relationship": "daughter"}, headers=user["h"])
     assert r.get_json()["data"]["relationship"] == "daughter"
-    assert client.get("/api/v1/me/settings", headers=user["h"]).get_json()["data"] == {"notification_enabled": True}
+    data = client.get("/api/v1/me/settings", headers=user["h"]).get_json()["data"]
+    assert {k: data[k] for k in ("notification_enabled", "language")} == {
+        "notification_enabled": True, "language": "en"}                     # docs/language-protocol.md, LG-02
+    assert data["alert_sway"] and data["alert_walking"] and data["alert_camera"]   # app-issues U48
     r = client.put("/api/v1/me/settings", json={"notification_enabled": False}, headers=user["h"])
     assert r.get_json()["data"]["notification_enabled"] is False
     assert client.put("/api/v1/me/settings", json={"notification_enabled": "no"}, headers=user["h"]).status_code == 422
+
+
+def test_phone_number_must_look_like_one(client, user):
+    """docs/app-issues.md U65 (owner, 7 Dec 2026): sign-up took "1" as a phone number. 7 to 15 digits (ITU-T E.164
+    allows at most 15), with an optional leading + and spaces, dashes or brackets; the field stays optional."""
+    base = {"email": "p@example.com", "password": "correct-horse", "full_name": "P"}
+    for bad in ("1", "123456", "12345678901234567", "abc1234567", "+60 12-345 678x"):
+        r = client.post("/api/v1/auth/register", json={**base, "phone_number": bad})
+        assert r.status_code == 422 and "phone_number" in r.get_json()["error"]["details"], bad
+        r = client.patch("/api/v1/me", json={"phone_number": bad}, headers=user["h"])
+        assert r.status_code == 422 and "phone_number" in r.get_json()["error"]["details"], bad
+    for good in ("+60 12-345 6789", "0123456789", "(03) 1234 5678", "1234567", "123456789012345"):
+        assert client.patch("/api/v1/me", json={"phone_number": good}, headers=user["h"]).status_code == 200, good
+    assert client.patch("/api/v1/me", json={"phone_number": None}, headers=user["h"]).status_code == 200
+    assert client.post("/api/v1/auth/register", json=base).status_code == 201

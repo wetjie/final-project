@@ -2,15 +2,32 @@ import 'package:flutter/material.dart';
 
 import 'alert_screens.dart';
 import 'home_screen.dart';
+import 'live.dart' show live, lookWhy;
 import 'sample_data.dart';
 import 'tokens.dart';
+import 'trend_chart.dart';
+import 'walk_player.dart';
 import 'widgets.dart';
+import 'language.dart';
 
-(String, Color, Color) walkTag(WalkTag t) => switch (t) {
-  WalkTag.asUsual => ('Analysed', C.greenInk, C.greenTint),
-  WalkTag.tooShort => ('Too short', C.muted, C.divider),
-  WalkTag.bigSway => ('Big sway', C.redInk, C.redTint),
+/// A walk's pill: a walk without a result shows why (docs/app-issues.md U22); sample walks keep 'Too short'.
+(String, Color, Color) walkTag(Walk w) => switch (w.tag) {
+  WalkTag.asUsual => (tr.analysed, C.greenInk, C.greenTint),
+  // one meaning per pill (U82): the pill says there is no result, the row's second line says why
+  WalkTag.noResult => (w.id == null ? w.reason ?? tr.tooShort : tr.noResult, C.muted, C.divider),
+  WalkTag.bigSway => (tr.bigSway, C.redInk, C.redTint),
+  // checked is grey: green means nothing flagged (docs/app-issues.md U76)
+  WalkTag.fall when demo.checked.contains(w.alert) => (tr.checked, C.greyInk, C.greyTint),
+  WalkTag.fall => (tr.possibleFall, C.redInk, C.redTint),
+  WalkTag.look => (tr.takeALook, C.yellowInk, C.yellowTint), // no "I checked" (docs/yellow-walk-plan.md)
 };
+
+/// Fewer strides than this are not judged on their own by the server (backend/app/attention.py WALK_MIN_STRIDES).
+const walkMinStrides = 10;
+
+/// Only a yellow walk offers its recording (owner, 7 Dec 2026: "Yellow only"); red walks open their alert, which has
+/// its own Watch; green walks have none.
+bool canWatch(Walk w) => w.tag == WalkTag.look && w.id != null;
 
 void openWalk(BuildContext context, Walk w, {String? date}) {
   final on = date ?? demo.todayLabel;
@@ -26,17 +43,17 @@ class WalksScreen extends StatelessWidget {
     final date = this.date.isEmpty ? demo.todayLabel : this.date;
     final walks = demo.walksOn(date);
     return SubPage(
-      title: 'Walks',
+      title: tr.walks,
       children: [
         Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
-            DateButton(date: date, onTap: () => showPastDays(context, replace: true)),
-            Pill('${walks.length} walks', color: const Color(0xFF44474E), bg: C.greyChip),
+            DateButton(date: date, onTap: () => showPastDays(context, replace: true, shown: date)),
+            Pill(tr.nWalks(walks.length), color: const Color(0xFF44474E), bg: C.greyChip),
           ],
         ),
         if (walks.isEmpty)
-          CardBox(child: Text('No walks on this day.', style: body(14, color: C.inkSoft)))
+          CardBox(child: Text(tr.noWalksOnThisDay, style: body(14, color: C.inkSoft)))
         else
           RowsCard(rows: [for (final w in walks) _WalkRow(w, date)]),
       ],
@@ -51,15 +68,20 @@ class _WalkRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final (tag, ink, tint) = walkTag(w.tag);
+    final (tag, ink, tint) = walkTag(w);
+    final done = w.tag == WalkTag.fall && demo.checked.contains(w.alert); // a checked fall is not red any more (U76)
     final bg = switch (w.tag) {
-      WalkTag.bigSway => C.redTint,
-      WalkTag.tooShort => C.divider,
+      _ when done => C.greyTint,
+      WalkTag.bigSway || WalkTag.fall => C.redTint,
+      WalkTag.look => C.yellowTint,
+      WalkTag.noResult => C.divider,
       _ => w.towards ? C.tealTint : C.skyTint,
     };
     final fg = switch (w.tag) {
-      WalkTag.bigSway => C.redInk,
-      WalkTag.tooShort => C.muted,
+      _ when done => C.greyInk,
+      WalkTag.bigSway || WalkTag.fall => C.redInk,
+      WalkTag.look => C.yellowInk,
+      WalkTag.noResult => C.muted,
       _ => w.towards ? C.teal : C.link,
     };
     return InkWell(
@@ -81,7 +103,9 @@ class _WalkRow extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(w.time, style: head(16)),
-                  Text(w.direction, style: body(13, color: C.muted)),
+                  if (w.direction.isNotEmpty) Text(w.direction, style: body(13, color: C.muted)),
+                  if (w.tag == WalkTag.noResult && w.id != null && w.reason != null)
+                    Text(w.reason!, style: body(13, color: C.muted)),
                 ],
               ),
             ),
@@ -110,9 +134,9 @@ class WalkDetailScreen extends StatelessWidget {
   }
 
   Widget _build(BuildContext context, Map<String, String>? values) {
-    final (tag, ink, tint) = walkTag(walk.tag);
+    final (tag, ink, tint) = walkTag(walk);
     return SubPage(
-      title: '${walk.time} walk',
+      title: tr.timeWalk(walk.time),
       children: [
         CardBox(
           child: Row(
@@ -129,8 +153,12 @@ class WalkDetailScreen extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(walk.direction, style: body(15, weight: FontWeight.w600)),
-                    Text('$date, ${walk.strides} strides', style: body(13, color: C.muted)),
+                    Text(
+                      walk.direction.isEmpty ? dayText(date) : walk.direction,
+                      style: body(15, weight: FontWeight.w600),
+                    ),
+                    if (walk.direction.isNotEmpty)
+                      Text(walk.analysed ? tr.dateStrides(dayText(date), walk.strides) : dayText(date), style: body(13, color: C.muted)),
                   ],
                 ),
               ),
@@ -138,15 +166,51 @@ class WalkDetailScreen extends StatelessWidget {
             ],
           ),
         ),
-        if (walk.tag == WalkTag.tooShort)
-          CardBox(child: Text('Too short to measure.', style: body(14, color: C.inkSoft)))
+        if (walk.tag == WalkTag.look)
+          CardBox(
+            child: Row(
+              children: [
+                const IconBox(Icons.priority_high_rounded, bg: C.yellowTint, color: C.yellowInk),
+                const SizedBox(width: 12),
+                Expanded(child: Text(lookWhy(walk), style: body(14, color: C.yellowInk))),
+              ],
+            ),
+          ),
+        // a yellow walk's recording (docs/yellow-walk-plan.md); kept like every recording for FRAME_RETENTION_HOURS
+        if (canWatch(walk) && live != null)
+          CardBox(
+            child: Row(
+              children: [
+                const IconBox(Icons.play_circle_outline_rounded, bg: C.tile, color: C.inkSoft),
+                const SizedBox(width: 12),
+                Expanded(child: Text(tr.watchThisWalk, style: body(14, color: C.inkSoft))),
+                ChipBtn(tr.watch, arrow: true, onTap: () => go(
+                  context,
+                  WalkPlayerScreen(title: tr.walkAt(walk.time), load: () => live!.walkFrames(walk.id!)),
+                )),
+              ],
+            ),
+          ),
+        // a walk the server does not judge on its own (attention.WALK_MIN_STRIDES = 10) says its numbers are rough (U77)
+        if (walk.analysed && walk.id != null && walk.strides < walkMinStrides)
+          CardBox(
+            child: Row(
+              children: [
+                const IconBox(Icons.info_outline_rounded, bg: C.tile, color: C.inkSoft),
+                const SizedBox(width: 12),
+                Expanded(child: Text(tr.fewStridesNote(walk.strides), style: body(14, color: C.inkSoft))),
+              ],
+            ),
+          ),
+        if (walk.tag == WalkTag.noResult)
+          CardBox(child: Text(walk.note ?? tr.tooShortToMeasure, style: body(14, color: C.inkSoft)))
         else
           CardBox(
             padding: const EdgeInsets.all(14),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text('This walk', style: head(17, weight: FontWeight.w700)),
+                Text(tr.thisWalk, style: head(17, weight: FontWeight.w700)),
                 const SizedBox(height: 10),
                 GridView(
                   gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
@@ -158,7 +222,10 @@ class WalkDetailScreen extends StatelessWidget {
                   shrinkWrap: true,
                   physics: const NeverScrollableScrollPhysics(),
                   padding: EdgeInsets.zero,
-                  children: [for (final m in walkMetrics) _WalkTile(m, values == null ? m.walk : values[m.name] ?? '–')],
+                  children: [
+                    for (final m in walkMetrics)
+                      _WalkTile(m, values == null ? m.walk : values[m.name] ?? '–', off: walk.offMetrics.contains(m.name)),
+                  ],
                 ),
               ],
             ),
@@ -169,36 +236,37 @@ class WalkDetailScreen extends StatelessWidget {
 }
 
 class _WalkTile extends StatelessWidget {
-  const _WalkTile(this.m, this.value);
+  const _WalkTile(this.m, this.value, {this.off = false});
   final Metric m;
   final String value;
+  final bool off; // a yellow walk's metric that is off his usual walking
 
   @override
   Widget build(BuildContext context) {
     return Semantics(
       button: true,
-      label: '${m.name}: what this means',
+      label: tr.metricWhatMeans(m.label),
       child: Tap(
         onTap: () {
           if (value != '–') go(context, MetricScreen(m, value: value));
         },
         child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-          decoration: BoxDecoration(color: C.tile, borderRadius: BorderRadius.circular(14)),
+          decoration: BoxDecoration(color: off ? C.yellowTint : C.tile, borderRadius: BorderRadius.circular(14)),
           child: Stack(
             children: [
               Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Text(m.name, style: body(12, weight: FontWeight.w600, color: C.muted)),
+                  Text(m.label, style: body(12, weight: FontWeight.w600, color: C.muted)),
                   FittedBox(
                     fit: BoxFit.scaleDown,
                     child: Text.rich(
                       TextSpan(
-                        text: '${m.prefix}$value',
-                        style: head(20),
-                        children: [if (m.unit.isNotEmpty) TextSpan(text: ' ${m.unit}', style: body(12, color: C.muted))],
+                        children: [
+                          ...aboutSpans(m), // small and grey (owner, 30 Nov 2026)
+                          TextSpan(text: value, style: head(20)),if (m.unit.isNotEmpty) TextSpan(text: ' ${m.unitText}', style: body(12, color: C.muted))],
                       ),
                     ),
                   ),
@@ -232,16 +300,23 @@ class MetricScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final inline = m.kind == MetricKind.estimate || m.kind == MetricKind.notAccurate;
+    // no day-by-day chart for the estimates, and no Last 7 days for sway (owner, 7 Dec 2026; docs/app-issues.md U67)
+    final noRecent = inline || m.name == sampleSway.name;
+    // the value judged against the usual range shown, never a fixed "inside" (docs/app-issues.md U32)
+    final flag = this.flag != Flag.none ? this.flag : (m.judge(value) ?? Flag.none);
     final (chip, ink, tint) = switch (m.kind) {
-      _ when flag == Flag.low => ('Lower than usual', C.yellowInk, C.yellowTint),
-      _ when flag == Flag.high => ('Higher than usual', C.yellowInk, C.yellowTint),
-      MetricKind.estimate => ('Estimate', C.link, C.skyTint),
-      MetricKind.notAccurate => ('Not accurate', const Color(0xFF6B5A1E), const Color(0xFFF6EED6)),
-      MetricKind.leftRight => ('Close to even', C.greenInk, C.greenTint),
-      _ => ('Usual range', C.greenInk, C.greenTint),
+      _ when flag == Flag.low => (tr.lowerThanUsual, C.yellowInk, C.yellowTint),
+      _ when flag == Flag.high => (tr.higherThanUsual, C.yellowInk, C.yellowTint),
+      MetricKind.estimate => (tr.estimate, C.link, C.skyTint),
+      MetricKind.notAccurate => (tr.notAccurate, const Color(0xFF6B5A1E), const Color(0xFFF6EED6)),
+      MetricKind.leftRight when demo.live => (tr.t100Even, C.link, C.skyTint),
+      MetricKind.leftRight => (tr.closeToEven, C.greenInk, C.greenTint),
+      MetricKind.stance when demo.live => (tr.roughValue, C.link, C.skyTint),
+      _ when demo.live && isLearning(m.usual) => (tr.notKnownYet, C.greyInk, C.greyTint),
+      _ => (tr.usualRange, C.greenInk, C.greenTint),
     };
     return SubPage(
-      title: m.name,
+      title: m.label,
       children: [
         CardBox(
           child: Column(
@@ -253,10 +328,10 @@ class MetricScreen extends StatelessWidget {
                   Flexible(
                     child: Text.rich(
                       TextSpan(
-                        text: '${m.prefix}$value',
-                        style: head(34),
                         children: [
-                          if (m.longUnit.isNotEmpty) TextSpan(text: ' ${m.longUnit}', style: body(14, color: C.muted)),
+                          ...aboutSpans(m), // small and grey (owner, 30 Nov 2026)
+                          TextSpan(text: value, style: head(34)),
+                          if (m.longUnit.isNotEmpty) TextSpan(text: ' ${m.longUnitText}', style: body(14, color: C.muted)),
                         ],
                       ),
                     ),
@@ -265,30 +340,36 @@ class MetricScreen extends StatelessWidget {
                 ],
               ),
               const SizedBox(height: 12),
-              switch (m.kind) {
-                MetricKind.band => _Band(m, flag),
-                MetricKind.stance => _Stance(double.parse(value).round()),
-                MetricKind.leftRight => _LeftRight(double.parse(value)),
-                _ => _Week(m),
-              },
-              const SizedBox(height: 12),
+              if (!inline) ...[
+                switch (m.kind) {
+                  // the connected app has no band positions: its usual range in words (docs/app-issues.md U18)
+                  MetricKind.band when demo.live => Text(say(m.usualText), style: body(13, color: C.muted)),
+                  MetricKind.band => _Band(m, flag),
+                  MetricKind.stance => _Stance(double.parse(value).round()),
+                  MetricKind.leftRight => _LeftRight(double.parse(value)),
+                  _ => _Week(m),
+                },
+                const SizedBox(height: 12),
+              ],
               Text(
                 say(switch (flag) {
-                  Flag.low => 'Below his usual range',
-                  Flag.high => 'Above his usual range',
-                  Flag.none => m.note,
+                  Flag.low => tr.belowHisUsualRange,
+                  Flag.high => tr.aboveHisUsualRange,
+                  Flag.none => m.noteText,
                 }),
                 style: body(13, color: C.muted),
               ),
             ],
           ),
         ),
-        if (!inline)
+        if (!noRecent && (m.series?.length ?? 0) >= 2)
+          _Recent(m)
+        else if (!noRecent)
           CardBox(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text('Last 7 days', style: head(17, weight: FontWeight.w700)),
+                Text(tr.last7Days, style: head(17, weight: FontWeight.w700)),
                 const SizedBox(height: 10),
                 _Week(m),
               ],
@@ -298,11 +379,11 @@ class MetricScreen extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              _Fact('What it means', say(m.meaning)),
+              _Fact(tr.whatItMeans, say(m.meaningText)),
               const SizedBox(height: 12),
-              _Fact(say('His usual'), say(m.usual)),
+              _Fact(say(tr.hisUsual), say(m.usualText)),
               const SizedBox(height: 12),
-              _Fact('How it is measured', say(m.how)),
+              _Fact(tr.howItIsMeasured, say(m.howText)),
             ],
           ),
         ),
@@ -378,7 +459,7 @@ class _Band extends StatelessWidget {
         const SizedBox(height: 6),
         Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [Text(m.lowWord, style: body(12, color: C.muted)), Text(m.highWord, style: body(12, color: C.muted))],
+          children: [Text(m.lowWordText, style: body(12, color: C.muted)), Text(m.highWordText, style: body(12, color: C.muted))],
         ),
       ],
     );
@@ -406,8 +487,8 @@ class _Stance extends StatelessWidget {
         Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
-            Text('Foot down $down%', style: body(12, color: C.muted)),
-            Text('Foot in the air ${100 - down}%', style: body(12, color: C.muted)),
+            Text(tr.footDown(down), style: body(12, color: C.muted)),
+            Text(tr.footInAir(100 - down), style: body(12, color: C.muted)),
           ],
         ),
       ],
@@ -415,38 +496,80 @@ class _Stance extends StatelessWidget {
   }
 }
 
+/// What the left/right timing means, in one sentence. The camera gives only the ratio, so no step times are shown
+/// (docs/app-issues.md U38: they used to be made up from a fixed 0.58 s).
 class _LeftRight extends StatelessWidget {
   const _LeftRight(this.ratio);
   final double ratio;
 
   @override
   Widget build(BuildContext context) {
-    Widget side(String name, String value, double fill) => Row(
-      children: [
-        SizedBox(width: 40, child: Text(name, style: body(12, color: C.muted))),
-        Expanded(
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(6),
-            child: LinearProgressIndicator(
-              value: fill,
-              minHeight: 12,
-              backgroundColor: const Color(0xFFE3ECEF),
-              color: const Color(0xFFA9E0D6),
-            ),
-          ),
-        ),
-        const SizedBox(width: 10),
-        Text(value, style: body(12, weight: FontWeight.w600)),
-      ],
+    final longer = ((ratio >= 1 ? ratio : 1 / ratio) - 1) * 100;
+    return Text(
+      longer < 1
+          ? say(tr.hisLeftAndRightStepsTake)
+          : tr.oneSideLonger(longer.round()),
+      style: body(14, weight: FontWeight.w600),
     );
-    const left = 0.58;
-    final right = left / ratio;
-    return Column(
-      children: [
-        side('Left', '${left.toStringAsFixed(2)} s', 0.8),
-        const SizedBox(height: 8),
-        side('Right', '${right.toStringAsFixed(2)} s', 0.8 * right / left),
-      ],
+  }
+}
+
+/// The connected app's last 7 or 30 days on the chart that follows a finger (docs/app-issues.md U28, U29).
+class _Recent extends StatefulWidget {
+  const _Recent(this.m);
+  final Metric m;
+
+  @override
+  State<_Recent> createState() => _RecentState();
+}
+
+class _RecentState extends State<_Recent> {
+  int _range = 0; // 0 = 7 days, 1 = 30 days
+
+  static int _digits(String s) {
+    final i = s.indexOf('.');
+    return i < 0 ? 0 : s.length - i - 1;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final m = widget.m;
+    Widget choice(int i, String text) => Tap(
+          onTap: () => setState(() => _range = i),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+            decoration: BoxDecoration(
+              color: i == _range ? C.violet : C.lilac,
+              borderRadius: BorderRadius.circular(999),
+            ),
+            child: Text(text,
+                style: body(12, weight: FontWeight.w600, color: i == _range ? Colors.white : C.violetLink)),
+          ),
+        );
+    return CardBox(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(_range == 0 ? tr.last7Days : tr.last30Days, style: head(17, weight: FontWeight.w700)),
+              ),
+              choice(0, tr.t7Days),
+              const SizedBox(width: 6),
+              choice(1, tr.t30Days),
+            ],
+          ),
+          const SizedBox(height: 12),
+          TrendChart(
+            m.series![_range],
+            key: ValueKey(_range),
+            digits: _digits(m.average),
+            unit: m.longUnitText,
+            height: 170,
+          ),
+        ],
+      ),
     );
   }
 }
@@ -457,19 +580,22 @@ class _Week extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final week = m.series?.first; // the connected app: the last 7 real days (docs/app-issues.md U18)
     return Column(
       children: [
         SizedBox(
           height: 56,
           width: double.infinity,
-          child: CustomPaint(painter: Sparkline(m.week)),
+          child: CustomPaint(
+            painter: week == null ? Sparkline(m.week) : DatedLine(week.values, week.gridAt),
+          ),
         ),
         const SizedBox(height: 6),
         Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
-            for (final d in const ['Sat', 'Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Today'])
-              Text(d, style: body(11, color: C.muted)),
+            for (final d in week?.labels ?? const ['Sat', 'Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Today'])
+              Text(weekdayText(d), style: body(11, color: C.muted)),
           ],
         ),
       ],
@@ -478,6 +604,52 @@ class _Week extends StatelessWidget {
 }
 
 /// y values are in the canvas's 56 px chart space, top down.
+/// A trend on a real time scale (docs/app-issues.md U14): a dot for every slot with a value, a line only between
+/// neighbouring slots (a gap where there were no walks) and light vertical lines at the labelled slots.
+class DatedLine extends CustomPainter {
+  const DatedLine(this.values, this.gridAt, {this.color = const Color(0xFF8E7BE6)});
+  final List<double?> values;
+  final List<int> gridAt;
+  final Color color;
+
+  double x(int i, Size size) => values.length == 1 ? size.width / 2 : 6 + (size.width - 12) * i / (values.length - 1);
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final grid = Paint()
+      ..color = const Color(0xFFE3E0F2)
+      ..strokeWidth = 1;
+    for (final i in gridAt) {
+      canvas.drawLine(Offset(x(i, size), 0), Offset(x(i, size), size.height), grid);
+    }
+    final known = [for (final v in values) ?v];
+    if (known.isEmpty) return;
+    var lo = known.reduce((a, b) => a < b ? a : b), hi = known.reduce((a, b) => a > b ? a : b);
+    if (hi - lo < 1e-9) {
+      lo -= 1;
+      hi += 1;
+    }
+    double y(double v) => size.height * (0.88 - 0.76 * (v - lo) / (hi - lo));
+    final line = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 3
+      ..strokeCap = StrokeCap.round;
+    final dot = Paint()..color = color;
+    for (var i = 0; i < values.length; i++) {
+      final v = values[i];
+      if (v == null) continue;
+      if (i > 0 && values[i - 1] != null) {
+        canvas.drawLine(Offset(x(i - 1, size), y(values[i - 1]!)), Offset(x(i, size), y(v)), line);
+      }
+      canvas.drawCircle(Offset(x(i, size), y(v)), 3.5, dot);
+    }
+  }
+
+  @override
+  bool shouldRepaint(DatedLine old) => old.values != values;
+}
+
 class Sparkline extends CustomPainter {
   const Sparkline(this.ys, {this.color = const Color(0xFF0E7C70), this.space = 56});
   final List<double> ys;

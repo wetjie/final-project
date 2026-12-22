@@ -15,12 +15,12 @@ curl.exe -s -X POST "http://127.0.0.1:5000/api/v1/elderly/<elderly_id>/devices" 
 2. Send a walking video as one burst. It's resampled to `--fps` (default 20, like the ESP32 preview) and resized to 640 px wide, like the camera's VGA output:
 
 ```powershell
-cd papa_go_v2
+# from the project folder
 .venv\Scripts\python.exe tools\mock_device\mock_device.py --key <device_key> --video path\to\walk.mp4
 .venv\Scripts\python.exe tools\mock_device\mock_device.py --key <device_key> --heartbeat-only --repeat 5
 ```
 
-Options: `--server` (default `http://127.0.0.1:5000`), `--fps`, `--chunk` (frames per upload), and `PAPA_GO_DEVICE_KEY` instead of `--key`.
+Options: `--server` (default `http://127.0.0.1:5000`), `--fps`, `--chunk` (frames per upload), and `GAITSAFE_DEVICE_KEY` instead of `--key`.
 
 ## Tests
 

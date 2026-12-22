@@ -1,6 +1,10 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
+import 'sample_data.dart' show Metric, demo;
 import 'tokens.dart';
+import 'language.dart';
 
 /// The lilac page with the two soft waves at the top.
 class PageBg extends StatelessWidget {
@@ -45,15 +49,46 @@ class _Waves extends CustomPainter {
 /// Set by the connected app: pulling a page down loads the data again.
 Future<void> Function()? pullToRefresh;
 
+/// How far (dp) a page must be pulled past its top to refresh on release. Flutter's RefreshIndicator needs a quarter
+/// of the page's height (about 200 dp on the test phone); the owner's flicks were 150-200 dp (touch recording,
+/// 20 Nov 2026), so most did nothing.
+const pullToRefreshDistance = 80.0;
+
 /// A scrolling page on the lilac background.
-class AppPage extends StatelessWidget {
+class AppPage extends StatefulWidget {
   const AppPage({super.key, required this.children, this.top = 12, this.gap = 14});
   final List<Widget> children;
   final double top;
   final double gap;
 
   @override
+  State<AppPage> createState() => _AppPageState();
+}
+
+class _AppPageState extends State<AppPage> {
+  final _indicator = GlobalKey<RefreshIndicatorState>();
+  double _pulled = 0;
+
+  /// Measures a drag past the top; on release after [pullToRefreshDistance] it starts the same refresh the
+  /// indicator would (show() switches the indicator to refreshing, so it never starts twice).
+  bool _onScroll(ScrollNotification n) {
+    if (n.depth != 0 || n.metrics.axis != Axis.vertical) return false;
+    if (n is ScrollStartNotification) {
+      _pulled = 0;
+    } else if (n is OverscrollNotification && n.dragDetails != null && n.overscroll < 0) {
+      _pulled -= n.overscroll;
+    } else if (n is ScrollEndNotification) {
+      if (_pulled >= pullToRefreshDistance) _indicator.currentState?.show();
+      _pulled = 0;
+    }
+    return false;
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final children = widget.children;
+    final top = widget.top;
+    final gap = widget.gap;
     final refresh = pullToRefresh;
     final list = ListView(
       physics: refresh == null ? null : const AlwaysScrollableScrollPhysics(),
@@ -68,15 +103,16 @@ class AppPage extends StatelessWidget {
         child: refresh == null
             ? list
             : RefreshIndicator(
+                key: _indicator,
                 color: C.brand,
                 onRefresh: () async {
                   try {
                     await refresh();
                   } on Exception {
-                    if (context.mounted) toast(context, 'Could not load. Try again.');
+                    if (context.mounted) toast(context, tr.couldNotLoadTryAgain);
                   }
                 },
-                child: list,
+                child: NotificationListener<ScrollNotification>(onNotification: _onScroll, child: list),
               ),
       ),
     );
@@ -116,7 +152,7 @@ class BackBtn extends StatelessWidget {
   Widget build(BuildContext context) {
     return Semantics(
       button: true,
-      label: 'Back',
+      label: tr.back,
       child: Tap(
         onTap: () => Navigator.pop(context),
         child: Container(
@@ -201,18 +237,42 @@ class ChipBtn extends StatelessWidget {
 }
 
 /// The light gradient button. Never a dark solid one.
-class SoftButton extends StatelessWidget {
+/// The main button. When [onTap] returns a Future (it waits for the server), the button shows a spinner and ignores
+/// more taps until it ends, so the user sees the tap worked (docs/app-issues.md U26).
+class SoftButton extends StatefulWidget {
   const SoftButton(this.text, {super.key, required this.onTap, this.icon});
   final String text;
-  final VoidCallback onTap;
+  final FutureOr<void> Function() onTap;
   final IconData? icon;
+
+  @override
+  State<SoftButton> createState() => _SoftButtonState();
+}
+
+class _SoftButtonState extends State<SoftButton> {
+  bool _busy = false;
+
+  Future<void> _tap() async {
+    if (_busy) return;
+    final result = widget.onTap();
+    if (result is! Future) return;
+    setState(() => _busy = true);
+    try {
+      await result;
+    } catch (_) {
+      // the action reports its own errors; the button only stops waiting
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
     return Semantics(
       button: true,
+      label: _busy ? tr.pleaseWait(widget.text) : null,
       child: Tap(
-        onTap: onTap,
+        onTap: _tap,
         child: Container(
           height: 52,
           alignment: Alignment.center,
@@ -220,8 +280,18 @@ class SoftButton extends StatelessWidget {
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              if (icon != null) ...[Icon(icon, size: 20, color: C.violet), const SizedBox(width: 8)],
-              Text(text, style: head(16, weight: FontWeight.w700, color: C.violet)),
+              if (_busy) ...[
+                const SizedBox(
+                  width: 18,
+                  height: 18,
+                  child: CircularProgressIndicator(strokeWidth: 2.4, color: C.violet),
+                ),
+                const SizedBox(width: 10),
+              ] else if (widget.icon != null) ...[
+                Icon(widget.icon, size: 20, color: C.violet),
+                const SizedBox(width: 8),
+              ],
+              Text(widget.text, style: head(16, weight: FontWeight.w700, color: _busy ? C.violetSoft : C.violet)),
             ],
           ),
         ),
@@ -425,7 +495,7 @@ class _FieldState extends State<Field> {
           ),
           if (widget.password)
             IconButton(
-              tooltip: 'Show password',
+              tooltip: tr.showPassword,
               icon: Icon(_hidden ? Icons.visibility_outlined : Icons.visibility_off_outlined, size: 20),
               color: C.muted,
               onPressed: () => setState(() => _hidden = !_hidden),
@@ -479,11 +549,14 @@ class DropField extends StatefulWidget {
     required this.options,
     this.initial,
     this.onChanged,
+    this.show,
   });
   final String label;
   final IconData icon;
   final String hint;
   final List<String> options;
+  /// How an option is shown (in the chosen language); the option itself is what is kept.
+  final String Function(String)? show;
   final String? initial;
   final ValueChanged<String>? onChanged;
 
@@ -492,7 +565,8 @@ class DropField extends StatefulWidget {
 }
 
 class _DropFieldState extends State<DropField> {
-  late String? _value = widget.initial;
+  // an empty or unknown starting value shows the hint instead of breaking the menu (e.g. a person with no gender)
+  late String? _value = widget.options.contains(widget.initial) ? widget.initial : null;
 
   @override
   Widget build(BuildContext context) {
@@ -506,7 +580,7 @@ class _DropFieldState extends State<DropField> {
           hint: Text(widget.hint, style: body(15, color: C.muted)),
           style: body(15),
           dropdownColor: Colors.white,
-          items: [for (final o in widget.options) DropdownMenuItem(value: o, child: Text(o))],
+          items: [for (final o in widget.options) DropdownMenuItem(value: o, child: Text(widget.show?.call(o) ?? o))],
           onChanged: (v) {
             setState(() => _value = v);
             if (v != null) widget.onChanged?.call(v);
@@ -591,7 +665,7 @@ Future<bool> confirm(BuildContext context, String title, String text, String act
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(context, false),
-          child: Text('Cancel', style: body(14, weight: FontWeight.w600, color: C.muted)),
+          child: Text(tr.cancel, style: body(14, weight: FontWeight.w600, color: C.muted)),
         ),
         TextButton(
           onPressed: () => Navigator.pop(context, true),
@@ -655,3 +729,26 @@ void toast(BuildContext context, String text) {
     ..hideCurrentSnackBar()
     ..showSnackBar(SnackBar(content: Text(text), behavior: SnackBarBehavior.floating));
 }
+
+/// The text size chosen in Settings, on top of the phone's own text size, so Largest is always larger than what the
+/// phone already shows (docs/app-issues.md U42).
+class TextSizeScope extends StatelessWidget {
+  const TextSizeScope({super.key, required this.child});
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: demo,
+      builder: (context, _) {
+        final media = MediaQuery.of(context);
+        final phone = media.textScaler.scale(100) / 100;
+        return MediaQuery(data: media.copyWith(textScaler: TextScaler.linear(phone * demo.textScale)), child: child);
+      },
+    );
+  }
+}
+
+/// "about " before an estimate's number: small and grey, so the number stands out (owner, 30 Nov 2026: too large).
+List<InlineSpan> aboutSpans(Metric m) =>
+    m.approx ? [TextSpan(text: tr.aboutWord, style: body(13, weight: FontWeight.w600, color: C.muted))] : const [];

@@ -40,6 +40,15 @@ class PoseSettings:
     person_max_width_to_height: float = 1.0   # upright: body box no wider than tall
     person_min_height_ratio: float = 0.5      # a second person must be >= half the main person's height
     person_duplicate_iou: float = 0.5         # boxes overlapping more than this are the same person
+    # Two people in view (docs/two-people-protocol.md, supervisor's question 6 Dec 2026): only for a recording that
+    # would fail `multiple_people`, follow the person who walks when that is clear. Off until its check passes.
+    follow_walker: bool = False
+    walker_path_ratio: float = 2.0            # [engineering] the walker's hip path >= 2x the next person's
+    walker_min_gap: float = 0.25              # [engineering] hips never closer than 0.25 picture heights
+    walker_max_jump: float = 0.15             # [engineering] a person moves at most 0.15 picture heights a frame
+    track_max_speed: float = 1.8              # [engineering] ... or 1.8 picture heights a second (= 0.15 at 12 fps)
+    # Fall check with two people (owner, 6 Dec 2026): every person tracked at least this long is checked
+    fall_track_min_s: float = 1.0
     # Frames where the video-mode landmarker finds nobody are tried once more on a square crop
     # around the person of the last few frames ([owner's videos, 25 Oct 2026]: on a shiny floor
     # MediaPipe lost a clearly visible walker for 3-4 frames at a time; the crop found them all).

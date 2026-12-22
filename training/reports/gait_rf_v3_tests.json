@@ -1,0 +1,233 @@
+{
+ "protocol": "docs/m4-v3-protocol.md",
+ "voisard_use": "second use (first: v2 decision, 23 Oct 2026), optimistic",
+ "gait_rf_v2": {
+  "fr_test": {
+   "n": 22,
+   "flagged": 4,
+   "flag_rate": 0.182,
+   "flagged_ids": [
+    "FR:Subject14",
+    "FR:Subject16",
+    "FR:Subject17",
+    "FR:Subject19"
+   ]
+  },
+  "voisard": {
+   "n": 122,
+   "auc": 0.912,
+   "sensitivity": 0.796,
+   "specificity": 0.918,
+   "balanced_accuracy": 0.857,
+   "ci95": {
+    "auc": [
+     0.852,
+     0.966
+    ],
+    "sensitivity": [
+     0.685,
+     0.905
+    ],
+    "specificity": [
+     0.847,
+     0.974
+    ],
+    "balanced_accuracy": [
+     0.792,
+     0.922
+    ]
+   },
+   "age_matched": {
+    "auc": 0.772,
+    "sensitivity": 0.796,
+    "specificity": 0.7,
+    "balanced_accuracy": 0.748,
+    "n_healthy": 20
+   },
+   "camera_noise_front": {
+    "auc": 0.889,
+    "sensitivity": 0.796,
+    "specificity": 0.874,
+    "balanced_accuracy": 0.835
+   }
+  }
+ },
+ "gait_rf_v3": {
+  "fr_test": {
+   "n": 22,
+   "flagged": 3,
+   "flag_rate": 0.136,
+   "flagged_ids": [
+    "FR:Subject14",
+    "FR:Subject16",
+    "FR:Subject17"
+   ]
+  },
+  "voisard": {
+   "n": 122,
+   "auc": 0.899,
+   "sensitivity": 0.776,
+   "specificity": 0.932,
+   "balanced_accuracy": 0.854,
+   "ci95": {
+    "auc": [
+     0.836,
+     0.955
+    ],
+    "sensitivity": [
+     0.66,
+     0.891
+    ],
+    "specificity": [
+     0.866,
+     0.986
+    ],
+    "balanced_accuracy": [
+     0.789,
+     0.918
+    ]
+   },
+   "age_matched": {
+    "auc": 0.797,
+    "sensitivity": 0.776,
+    "specificity": 0.75,
+    "balanced_accuracy": 0.763,
+    "n_healthy": 20
+   },
+   "camera_noise_front": {
+    "auc": 0.88,
+    "sensitivity": 0.769,
+    "specificity": 0.903,
+    "balanced_accuracy": 0.836
+   }
+  }
+ },
+ "gait_rf_v2_noage": {
+  "fr_test": {
+   "n": 22,
+   "flagged": 1,
+   "flag_rate": 0.045,
+   "flagged_ids": [
+    "FR:Subject14"
+   ]
+  },
+  "voisard": {
+   "n": 122,
+   "auc": 0.86,
+   "sensitivity": 0.714,
+   "specificity": 0.904,
+   "balanced_accuracy": 0.809,
+   "ci95": {
+    "auc": [
+     0.789,
+     0.927
+    ],
+    "sensitivity": [
+     0.592,
+     0.839
+    ],
+    "specificity": [
+     0.831,
+     0.971
+    ],
+    "balanced_accuracy": [
+     0.738,
+     0.88
+    ]
+   },
+   "age_matched": {
+    "auc": 0.848,
+    "sensitivity": 0.714,
+    "specificity": 0.85,
+    "balanced_accuracy": 0.782,
+    "n_healthy": 20
+   },
+   "camera_noise_front": {
+    "auc": 0.807,
+    "sensitivity": 0.674,
+    "specificity": 0.822,
+    "balanced_accuracy": 0.748
+   }
+  }
+ },
+ "gait_rf_v3_noage": {
+  "fr_test": {
+   "n": 22,
+   "flagged": 1,
+   "flag_rate": 0.045,
+   "flagged_ids": [
+    "FR:Subject14"
+   ]
+  },
+  "voisard": {
+   "n": 122,
+   "auc": 0.856,
+   "sensitivity": 0.694,
+   "specificity": 0.89,
+   "balanced_accuracy": 0.792,
+   "ci95": {
+    "auc": [
+     0.786,
+     0.921
+    ],
+    "sensitivity": [
+     0.569,
+     0.821
+    ],
+    "specificity": [
+     0.813,
+     0.957
+    ],
+    "balanced_accuracy": [
+     0.723,
+     0.863
+    ]
+   },
+   "age_matched": {
+    "auc": 0.842,
+    "sensitivity": 0.694,
+    "specificity": 0.8,
+    "balanced_accuracy": 0.747,
+    "n_healthy": 20
+   },
+   "camera_noise_front": {
+    "auc": 0.804,
+    "sensitivity": 0.633,
+    "specificity": 0.842,
+    "balanced_accuracy": 0.738
+   }
+  }
+ },
+ "limits_gait_rf_v3": {
+  "age_matched_spec_min": 0.8,
+  "bal_min": 0.84,
+  "sens_min": 0.75
+ },
+ "decision_gait_rf_v3": {
+  "rules": {
+   "fr_test_fewer_flagged": true,
+   "age_matched_spec": false,
+   "voisard_bal": true,
+   "front_noise": true,
+   "sensitivity": true
+  },
+  "all_lab_rules_pass": false,
+  "note": "home-day rule checked separately"
+ },
+ "limits_gait_rf_v3_noage": {
+  "age_matched_spec_min": 0.95,
+  "bal_min": 0.789,
+  "sens_min": 0.664
+ },
+ "decision_gait_rf_v3_noage": {
+  "rules": {
+   "fr_test_fewer_flagged": false,
+   "age_matched_spec": false,
+   "voisard_bal": true,
+   "front_noise": true,
+   "sensitivity": true
+  },
+  "all_lab_rules_pass": false,
+  "note": "home-day rule checked separately"
+ }
+}

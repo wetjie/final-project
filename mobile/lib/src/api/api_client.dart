@@ -1,4 +1,4 @@
-/// HTTP client for the Papa Go (GaitSafe AI) backend (`/api/v1`, docs/api.md).
+/// HTTP client for the GaitSafe AI backend (`/api/v1`, docs/api.md).
 ///
 /// Every response is the `{data, error, meta}` envelope. The access token is
 /// kept in memory only; the refresh token lives in a [TokenStore]. When the
@@ -9,9 +9,12 @@ library;
 
 import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
 
+import 'http_client_web.dart' if (dart.library.io) 'http_client_io.dart';
+import 'response_cache.dart';
 import 'token_store.dart';
 
 class ApiException implements Exception {
@@ -46,12 +49,28 @@ class ApiResponse {
 class ApiClient {
   ApiClient({required String baseUrl, required this.tokens, http.Client? httpClient})
     : baseUrl = baseUrl.endsWith('/') ? baseUrl.substring(0, baseUrl.length - 1) : baseUrl,
-      _http = httpClient ?? http.Client();
+      _http = httpClient ?? defaultHttpClient(connectTimeout),
+      _cacheOnly = false;
+
+  /// Answers GET requests from [cache] only and sends nothing: the screens are built from the last answers while the
+  /// app opens (docs/mobile-performance.md). Anything else fails.
+  ApiClient.fromCache(ResponseCache this.cache)
+    : baseUrl = '',
+      tokens = MemoryTokenStore(),
+      _http = http.Client(),
+      _cacheOnly = true;
 
   final String baseUrl;
   final TokenStore tokens;
   final http.Client _http;
+  final bool _cacheOnly;
+
+  /// Keeps the answers of GET requests for the next opening; null keeps nothing.
+  ResponseCache? cache;
   static const timeout = Duration(seconds: 20);
+
+  /// How long a new connection may take before it is given up (and a reading request tried once more).
+  static const connectTimeout = Duration(seconds: 5);
 
   String? _accessToken;
   Future<bool>? _refreshing;
@@ -71,7 +90,22 @@ class ApiClient {
     await tokens.clear();
   }
 
-  Future<ApiResponse> get(String path, {Map<String, String>? query}) => _send('GET', path, query: query);
+  Future<ApiResponse> get(String path, {Map<String, String>? query}) async {
+    if (_cacheOnly) {
+      return cache!.get(path, query) ?? (throw ApiException(0, 'not_cached', 'Not kept on this phone.'));
+    }
+    ApiResponse res;
+    try {
+      res = await _send('GET', path, query: query);
+    } on ApiException catch (e) {
+      // a connection that got no answer (about 1 in 5 from the owner's hotspot to Azure, docs/mobile-performance.md):
+      // reading again is harmless, so once more; changes (POST, PUT, ...) are never repeated
+      if (e.code != 'network_error') rethrow;
+      res = await _send('GET', path, query: query);
+    }
+    cache?.put(path, query, res);
+    return res;
+  }
 
   Future<ApiResponse> post(String path, [Object? body]) => _send('POST', path, body: body);
 
@@ -79,7 +113,7 @@ class ApiClient {
 
   Future<ApiResponse> patch(String path, Object body) => _send('PATCH', path, body: body);
 
-  Future<ApiResponse> delete(String path) => _send('DELETE', path);
+  Future<ApiResponse> delete(String path, [Object? body]) => _send('DELETE', path, body: body);
 
   /// Multipart upload (one file field plus text fields).
   Future<ApiResponse> upload(
@@ -136,6 +170,28 @@ class ApiClient {
     });
   }
 
+  /// GET an image (e.g. the live picture). Null when the server has none (404); other errors throw as usual.
+  Future<Uint8List?> getImage(String path) => getBytes(path, accept: 'image/jpeg', expect: 'image/');
+
+  /// GET binary content of the expected type; null on 404; other errors throw as usual.
+  Future<Uint8List?> getBytes(String path, {required String accept, required String expect}) async {
+    if (_accessToken == null && !await refresh()) {
+      _lost();
+      throw ApiException(401, 'unauthorized', 'Please sign in again.');
+    }
+    Future<http.Response> call() =>
+        _http.get(_uri(path), headers: {..._headers(json: false), 'Accept': accept}).timeout(const Duration(minutes: 1));
+    var res = await _guard(call);
+    if (res.statusCode == 401 && await refresh()) {
+      res = await _guard(call);
+    }
+    if (res.statusCode == 401) _lost();
+    if (res.statusCode == 200 && (res.headers['content-type'] ?? '').startsWith(expect)) return res.bodyBytes;
+    if (res.statusCode == 404) return null;
+    _decode(res);
+    throw ApiException(res.statusCode, 'bad_response', 'Something went wrong (error ${res.statusCode}). Try again.');
+  }
+
   Future<ApiResponse> _authorised(Future<http.Response> Function() call) async {
     if (_accessToken == null && !await refresh()) {
       _lost();
@@ -155,15 +211,16 @@ class ApiClient {
   }
 
   Future<http.Response> _guard(Future<http.Response> Function() call) async {
+    if (_cacheOnly) throw ApiException(0, 'not_cached', 'Not kept on this phone.'); // never the network
     try {
       return await call();
     } on TimeoutException {
-      throw ApiException(0, 'timeout', 'The server did not answer in time. Check the connection and try again.');
+      throw ApiException(0, 'timeout', 'GaitSafe AI did not answer in time. Check the internet and try again.');
     } on http.ClientException {
       throw ApiException(
         0,
         'network_error',
-        'Cannot reach the GaitSafe AI server. Check the connection and try again.',
+        'Cannot connect to GaitSafe AI. Check the internet and try again.',
       );
     }
   }
@@ -185,7 +242,7 @@ class ApiClient {
       throw ApiException(
         res.statusCode,
         'bad_response',
-        'The server sent an unexpected reply (HTTP ${res.statusCode}).',
+        'Something went wrong (error ${res.statusCode}). Try again.',
       );
     }
     final error = body['error'];

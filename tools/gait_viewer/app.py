@@ -10,16 +10,16 @@ back with the skeleton overlay; they are deleted with the "Delete video"
 button or when the server stops.
 
 "Latest device recording" replays the newest ESP32 burst the backend received
-(its upload folder, PAPA_GO_UPLOAD_DIR, default backend/instance/uploads), with
+(its upload folder, GAITSAFE_UPLOAD_DIR, default backend/instance/uploads), with
 the skeleton and results. The backend deletes bursts after analysis unless it
 runs with FRAME_RETENTION_HOURS > 0 (development only).
 
 Computer-camera recordings can also be SENT TO THE BACKEND as camera sessions (the same protocol
 as the ESP32, docs/api.md), so they are stored and analysed there like any device walk. Set
-PAPA_GO_DEVICE_KEY (the key of a camera registered on the backend) and optionally PAPA_GO_SERVER
+GAITSAFE_DEVICE_KEY (the key of a camera registered on the backend) and optionally GAITSAFE_SERVER
 (default http://127.0.0.1:5000). Without a key nothing is sent.
 
-    cd papa_go_v2
+    # from the project folder
     python tools/gait_viewer/app.py          # then open http://127.0.0.1:5050
 """
 from __future__ import annotations
@@ -51,14 +51,14 @@ from gait_engine.schemas import DataOrigin, SubjectInfo  # noqa: E402
 from gait_engine.video_input import open_frame_burst, open_video  # noqa: E402
 
 ALLOWED = {".mp4", ".mov", ".avi", ".webm", ".ogv", ".mkv"}
-DEVICE_KEY = os.environ.get("PAPA_GO_DEVICE_KEY", "").strip()
-SERVER = os.environ.get("PAPA_GO_SERVER", "http://127.0.0.1:5000").rstrip("/")
+DEVICE_KEY = os.environ.get("GAITSAFE_DEVICE_KEY", "").strip()
+SERVER = os.environ.get("GAITSAFE_SERVER", "http://127.0.0.1:5000").rstrip("/")
 MAX_UPLOAD_MB = 200
 
-KEEP_DIR = os.environ.get("PAPA_GO_KEEP_DIR", "").strip()   # set: recordings are kept there (dev data collection)
-UPLOADS = Path(KEEP_DIR).resolve() if KEEP_DIR else Path(tempfile.mkdtemp(prefix="papa_go_viewer_"))
+KEEP_DIR = os.environ.get("GAITSAFE_KEEP_DIR", "").strip()   # set: recordings are kept there (dev data collection)
+UPLOADS = Path(KEEP_DIR).resolve() if KEEP_DIR else Path(tempfile.mkdtemp(prefix="gaitsafe_viewer_"))
 UPLOADS.mkdir(parents=True, exist_ok=True)
-DEVICE_UPLOADS = Path(os.environ.get("PAPA_GO_UPLOAD_DIR", ROOT / "backend" / "instance" / "uploads"))
+DEVICE_UPLOADS = Path(os.environ.get("GAITSAFE_UPLOAD_DIR", ROOT / "backend" / "instance" / "uploads"))
 if not KEEP_DIR:
     atexit.register(shutil.rmtree, UPLOADS, ignore_errors=True)
 
@@ -74,11 +74,11 @@ def index():
 
 
 def _board_key() -> str:
-    """The board's device key: PAPA_GO_BOARD_KEY, else firmware/papa_go_cam/include/secrets.h (git-ignored)."""
-    key = os.environ.get("PAPA_GO_BOARD_KEY", "").strip()
+    """The board's device key: GAITSAFE_BOARD_KEY, else firmware/gaitsafe_cam/include/secrets.h (git-ignored)."""
+    key = os.environ.get("GAITSAFE_BOARD_KEY", "").strip()
     if key:
         return key
-    secrets = ROOT / "firmware" / "papa_go_cam" / "include" / "secrets.h"
+    secrets = ROOT / "firmware" / "gaitsafe_cam" / "include" / "secrets.h"
     found = re.search(r'#define\s+DEVICE_KEY\s+"([^"]+)"', secrets.read_text(encoding="utf-8")) if secrets.is_file() else None
     return found.group(1) if found else ""
 
@@ -119,7 +119,7 @@ def api_board_detect():
         return error
     key = _board_key()
     if not key:
-        return _error("no_key", "找不到板子的设备密钥（firmware/papa_go_cam/include/secrets.h）", 400)
+        return _error("no_key", "找不到板子的设备密钥（firmware/gaitsafe_cam/include/secrets.h）", 400)
     url = f"http://{ip}/detect"
     if request.method == "POST":
         if request.args.get("on") not in ("0", "1"):
@@ -229,7 +229,7 @@ def _payload(detail, measurement, diagnostic_metrics, video_id, filename, video_
 
 def _burst_frames(folder: Path) -> list[tuple[int, bytes]]:
     import importlib.util
-    spec = importlib.util.spec_from_file_location("papa_go_burst_format", ROOT / "backend" / "app" / "burst_format.py")
+    spec = importlib.util.spec_from_file_location("gaitsafe_burst_format", ROOT / "backend" / "app" / "burst_format.py")
     fmt = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(fmt)
     frames = []
@@ -317,7 +317,7 @@ def device_latest():
 def webcam():
     """Frames captured in the browser from the computer's camera, as one PGB1 body (real capture times)."""
     import importlib.util
-    spec = importlib.util.spec_from_file_location("papa_go_burst_format", ROOT / "backend" / "app" / "burst_format.py")
+    spec = importlib.util.spec_from_file_location("gaitsafe_burst_format", ROOT / "backend" / "app" / "burst_format.py")
     fmt = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(fmt)
     try:
@@ -419,5 +419,5 @@ def _error(code, message, status):
 if __name__ == "__main__":
     port = int(os.environ.get("GAIT_VIEWER_PORT", "5050"))
     print(f"Gait viewer: http://127.0.0.1:{port}  (uploads in {UPLOADS}, {'kept' if KEEP_DIR else 'deleted on exit'})")
-    print(f"Webcam recordings sent to the backend: {SERVER if DEVICE_KEY else 'no (PAPA_GO_DEVICE_KEY not set)'}")
+    print(f"Webcam recordings sent to the backend: {SERVER if DEVICE_KEY else 'no (GAITSAFE_DEVICE_KEY not set)'}")
     app.run(host="127.0.0.1", port=port, debug=False, threaded=True)

@@ -20,6 +20,7 @@ from .video_input import FrameSource, InputError
 class RecordingCheck:
     quality: QualityReport
     pose: PoseSequence | None   # None when the recording could not be read
+    walker: str | None = None   # pose.follow_walker's outcome (docs/two-people-protocol.md); None = one person
 
 
 def check_recording(open_source, config: EngineConfig | None = None) -> RecordingCheck:
@@ -38,7 +39,9 @@ def check_recording(open_source, config: EngineConfig | None = None) -> Recordin
             seq = estimator.run(source)
     except InputError as err:
         return RecordingCheck(quality.from_input_error(err), None)
-    return RecordingCheck(quality.assess(seq, config.quality), seq)
+    from .pose import follow_walker
+    seq, walker = follow_walker(seq, config.pose, config.quality.max_multi_person_fraction)
+    return RecordingCheck(quality.assess(seq, config.quality, walker_followed=walker == "followed"), seq, walker)
 
 
 @dataclass(frozen=True)
@@ -70,10 +73,11 @@ def analyse_detailed(open_source, origin: DataOrigin, config: EngineConfig | Non
     if check.pose is not None:
         versions["pose_model"] = check.pose.model
 
+    fall = possible_fall(check.pose)                             # experimental; also for failed walks
     if not check.quality.passed:
         reason = "recording failed quality checks: " + ", ".join(i.code for i in check.quality.issues)
         metrics = {name: Measurement.unavailable(unit, reason) for name, unit in METRIC_UNITS.items()}
-        return AnalysisDetail(GaitResult(origin, check.quality, metrics, 0, versions), check, None)
+        return AnalysisDetail(GaitResult(origin, check.quality, metrics, 0, versions, fall=fall), check, None)
 
     view = check.quality.view
     segments = _front_segments(check.pose, view, config)          # computed once, for timing and sway
@@ -85,10 +89,31 @@ def analyse_detailed(open_source, origin: DataOrigin, config: EngineConfig | Non
     if view == FRONT:                                            # docs/sway-anomaly-protocol.md (experimental)
         from .sway_anomaly import windows
         sway_windows = tuple(windows(check.pose, config))
-    result = GaitResult(origin, check.quality, m.metrics, m.cycles_detected, versions, tuple(m.warnings),
+    warnings = tuple(m.warnings)
+    if check.walker == "followed":
+        warnings += (WALKER_NOTE,)
+    result = GaitResult(origin, check.quality, m.metrics, m.cycles_detected, versions, warnings,
                         strides=tuple(m.strides), sway=front_sway(check.pose, view, config, m.strides, segments),
-                        steady_strides=tuple(m.steady), sway_windows=sway_windows)
+                        steady_strides=tuple(m.steady), sway_windows=sway_windows, fall=fall)
     return AnalysisDetail(result, check, m)
+
+
+WALKER_NOTE = ("Another person was in view. The person who walked was analysed; the system cannot tell who "
+               "a person is.")
+
+
+def possible_fall(seq: PoseSequence | None):
+    """The experimental fall detector's first event as a schemas.PossibleFall, or None (no poses, or no fall).
+    Owner's decision, 30 Nov 2026: shipped below its validation bar, with its accuracy stated."""
+    from . import stability
+    from .schemas import PossibleFall
+
+    if seq is None:
+        return None
+    # the followed person only: stability.detect_fall_people (everyone in view) is not used (owner, 6 Dec 2026:
+    # "不用两个先"; docs/two-people-protocol.md)
+    event = stability.detect_fall(seq)
+    return None if event is None else PossibleFall(round(event.time_s, 2), event.reason)
 
 
 def _front_segments(seq: PoseSequence, view: str | None, config: EngineConfig):

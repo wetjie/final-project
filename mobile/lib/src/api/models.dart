@@ -52,11 +52,20 @@ class Device {
       lastHeartbeat = j['last_heartbeat'] as Json?,
       cameraVfovDeg = _num(j['camera_vfov_deg']),
       placedAt = _time(j['placed_at']),
+      detectionWanted = j['detection_wanted'] as bool? ?? false,
+      detectionOn = j['detection_on'] as bool?,
+      activityState = (j['activity'] as Json?)?['state'] as String?,
+      activityEstimated = (j['activity'] as Json?)?['estimated'] as bool? ?? false,
       deviceKey = j['device_key'] as String?;
 
   final String id;
   final String name;
   final bool isSimulated;
+
+  /// What the camera is doing now, worked out by the server from contact times (supervisor's request, 4 Dec 2026):
+  /// never_seen, live_picture, uploading, recording (estimated), watching, idle, not_responding, offline.
+  final String? activityState;
+  final bool activityEstimated;
 
   /// never_seen | online | offline, computed by the server from real contact only.
   final String status;
@@ -67,6 +76,12 @@ class Device {
 
   /// When the family last said the camera was moved; null = not moved since it was registered.
   final DateTime? placedAt;
+
+  /// The family's detection switch (docs/camera-control.md); the camera follows it within about 5 s.
+  final bool detectionWanted;
+
+  /// Whether detection is on, as the camera last reported it; null = it has not reported yet.
+  final bool? detectionOn;
 
   /// Only present in the response that registered the camera.
   final String? deviceKey;
@@ -83,7 +98,26 @@ class RecordingSummary {
       view = j['view'] as String?,
       cycles = j['cycles_detected'] as int?,
       swayPeak = _num(j['sway_peak']),
-      outcome = j['assessment_outcome'] as String?;
+      outcome = j['assessment_outcome'] as String?,
+      errorCode = j['error_code'] as String?,
+      issueCode = (j['quality_issue'] as Json?)?['code'] as String?,
+      issueMessage = (j['quality_issue'] as Json?)?['message'] as String?,
+      attentionLevel = (j['attention'] as Json?)?['level'] as String?,
+      attentionBasis = (j['attention'] as Json?)?['basis'] as String?,
+      attentionMetrics = [for (final m in (j['attention'] as Json?)?['metrics'] as List? ?? const []) m.toString()];
+
+  /// Yellow walk (docs/yellow-walk-plan.md): yellow | none | not_judged, null from an older server or before it was
+  /// checked; `own_range` (his usual walking) or `model` (before his own range exists); the server names of the
+  /// metrics that are off.
+  final String? attentionLevel;
+  final String? attentionBasis;
+  final List<String> attentionMetrics;
+
+  /// Why there is no result (docs/app-issues.md U22): the failure's code, e.g. `upload_incomplete`, or the first
+  /// quality issue of a walk that did not pass, e.g. `low_frame_rate`, with the engine's own sentence.
+  final String? errorCode;
+  final String? issueCode;
+  final String? issueMessage;
 
   final String id;
 
@@ -278,6 +312,24 @@ class BaselineReport {
   final String note;
 }
 
+/// GET/PUT /me/settings: the member's switches, and the server's real camera-offline time and recording retention.
+class MemberSettings {
+  MemberSettings.fromJson(Json j)
+    : pushOn = j['notification_enabled'] as bool,
+      sway = j['alert_sway'] as bool? ?? true,
+      walking = j['alert_walking'] as bool? ?? true,
+      camera = j['alert_camera'] as bool? ?? true,
+      cameraOfflineAfterS = (j['camera_offline_after_s'] as num?)?.toInt(),
+      retentionHours = (j['recording_retention_hours'] as num?)?.toInt(),
+      language = j['language'] as String? ?? 'en';
+
+  final bool pushOn, sway, walking, camera;
+  /// en | zh: the app's language and the language of this member's alerts and pushes (docs/language-protocol.md).
+  final String language;
+  final int? cameraOfflineAfterS;
+  final int? retentionHours;
+}
+
 class AlertItem {
   AlertItem.fromJson(Json j)
     : id = j['id'] as String,
@@ -288,7 +340,20 @@ class AlertItem {
       isSimulated = j['is_simulated'] as bool? ?? false,
       pushStatus = j['push_status'] as String,
       isRead = j['is_read'] as bool,
-      createdAt = _time(j['created_at'])!;
+      createdAt = _time(j['created_at'])!,
+      details = j['details'] as Json?;
+
+  /// What the alert was based on (e.g. `sway_anomaly`: score, limit, at_s, walks); may be absent.
+  final Json? details;
+  Json? get _sway => details?['sway_anomaly'] as Json?;
+
+  /// A live fall alert keeps the frame that raised it, seen in the app only (docs/live-fall-protocol.md LF-08).
+  bool get hasSnapshot => details?['snapshot'] != null;
+  bool get isLive => details?['live'] == true;
+  double? get swayScore => _num(_sway?['score']);
+  double? get swayLimit => _num(_sway?['limit']);
+  double? get swayAtS => _num(_sway?['at_s']);
+  int? get swayWalks => (_sway?['walks'] as num?)?.toInt();
 
   final String id;
   final String? elderlyId;
@@ -321,7 +386,15 @@ class DayAssessment {
       outcome = j['outcome'] as String,
       reasons = [for (final r in j['reasons'] as List? ?? const []) r.toString()],
       modelVersion = j['model_version'] as String?,
-      disclaimer = j['disclaimer'] as String;
+      disclaimer = j['disclaimer'] as String,
+      attentionLevel = (j['attention'] as Json?)?['level'] as String?,
+      attentionBasis = (j['attention'] as Json?)?['basis'] as String?,
+      attentionMetrics = [for (final m in (j['attention'] as Json?)?['metrics'] as List? ?? const []) m.toString()];
+
+  /// The day's yellow level (docs/yellow-walk-plan.md), as on [RecordingSummary].
+  final String? attentionLevel;
+  final String? attentionBasis;
+  final List<String> attentionMetrics;
 
   /// The server's local day.
   final DateTime date;

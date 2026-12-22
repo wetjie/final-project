@@ -1,4 +1,4 @@
-name: papa_go
+name: gaitsafe
 description: "GaitSafe AI family app: abnormal-gait awareness for an older relative living alone (not a diagnosis)."
 publish_to: 'none'
 version: 0.6.0+1
@@ -9,12 +9,18 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
+  flutter_localizations:           # English / Chinese (docs/language-protocol.md; owner's choice 7 Dec 2026)
+    sdk: flutter
   fl_chart: ^1.2.0                 # trend chart
-  intl: ^0.20.3                    # local dates and times
+  intl: ^0.20.2                    # local dates and times (0.20.2: the version flutter_localizations pins)
   http: ^1.6.0                     # REST client for /api/v1
   flutter_secure_storage: ^11.2.0  # refresh token (Keystore / Keychain / WebCrypto)
-  file_picker: ^13.1.0             # pick a walk video to upload
   google_fonts: ^8.2.1
+  path_provider: ^2.1.6             # where the last loaded data is kept (owner's approval 28 Nov 2026)
+  firebase_core: ^5.1.0
+  firebase_messaging: ^17.0.1
+  flutter_reactive_ble: 5.6.0       # Bluetooth binding of the camera (BSD-3-Clause; docs/camera-control.md)
+  permission_handler: 13.0.2        # asks for the "nearby devices" permission (MIT)
 
 dev_dependencies:
   flutter_test:
@@ -23,8 +29,11 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
+  generate: true                   # lib/l10n/gen from the ARB files (l10n.yaml)
 
   # GaitSafe AI logo, from the owner's FYP1 prototype.
   assets:
     - assets/images/logo.png
     - assets/images/logo_full.png
+    # Figtree and Noto Sans (SIL OFL 1.1), so the text never waits for a download (docs/mobile-performance.md)
+    - google_fonts/

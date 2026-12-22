@@ -102,8 +102,12 @@ def load_config(instance_path: str | os.PathLike, overrides: dict | None = None)
         "DEVICE_OFFLINE_AFTER_S": _int("DEVICE_OFFLINE_AFTER_S", 180, minimum=10),
         # A device session that has not been finished after this long is marked failed (upload_incomplete).
         "DEVICE_SESSION_TIMEOUT_MIN": _int("DEVICE_SESSION_TIMEOUT_MIN", 10, minimum=1),
-        # thread = background worker (uploads return 202); sync = analyse inside the request
+        # thread = background worker (uploads return 202); sync = analyse inside the request; queue = put the walk on
+        # an Azure Storage queue for the Azure Function, which also runs the sweep (docs/azure-functions.md)
         "ANALYSIS_MODE": os.environ.get("ANALYSIS_MODE", "thread").strip().lower(),
+        # queue mode: the storage account's connection string (a secret: app setting only) and the queue's name
+        "ANALYSIS_QUEUE_CONNECTION": os.environ.get("ANALYSIS_QUEUE_CONNECTION", "").strip(),
+        "ANALYSIS_QUEUE_NAME": os.environ.get("ANALYSIS_QUEUE_NAME", "").strip() or "walk-analysis",
         # Alerts (Milestone 8, docs/m8-protocol.md): design choices, not clinically validated thresholds.
         "LOCAL_TIMEZONE": os.environ.get("LOCAL_TIMEZONE", "").strip() or "Asia/Kuala_Lumpur",
         "ALERT_REPEAT_DAYS": _int("ALERT_REPEAT_DAYS", 2, minimum=2),
@@ -114,6 +118,25 @@ def load_config(instance_path: str | os.PathLike, overrides: dict | None = None)
         "BASELINE_ASYMMETRY_ALERT": _bool("BASELINE_ASYMMETRY_ALERT", False),
         # docs/sway-alert-protocol.md: per-walk sudden-sway alert, experimental, off until its home test passes
         "SWAY_ALERT": _bool("SWAY_ALERT", False),
+        # docs/yellow-walk-plan.md (owner, 7 Dec 2026): yellow walks and days; a push only after RUN_LENGTH yellow
+        # walks in a row; the day-level walking alerts (gait_change, gait_pattern_flag) become a yellow day instead
+        "YELLOW_WALKS": _bool("YELLOW_WALKS", True),
+        # experimental possible-fall alert, shipped below its validation bar on the owner's decision (30 Nov 2026;
+        # docs/stability-protocol.md); off unless set
+        "FALL_ALERT": _bool("FALL_ALERT", False),
+        # plan B, live fall check while the camera records (docs/live-fall-protocol.md); off unless set
+        "LIVE_FALL": _bool("LIVE_FALL", False),
+        "LIVE_FALL_ASYNC": _bool("LIVE_FALL_ASYNC", True),   # the check runs beside the request, newest frame only
+        # web: the check runs in this app; queue: frames go to the Storage queue LIVE_QUEUE_NAME and the Azure
+        # Function runs the check (owner, 6 Dec 2026), so the pose model does not share the web app's CPU
+        "LIVE_FALL_MODE": os.environ.get("LIVE_FALL_MODE", "").strip().lower() or "web",
+        "LIVE_QUEUE_NAME": os.environ.get("LIVE_QUEUE_NAME", "").strip() or "live-frames",
+        # LF-14: follow the person from one live frame to the next; off = each picture alone (before 20 Dec 2026)
+        "LIVE_TRACK": _bool("LIVE_TRACK", True),
+        "LIVE_WINDOW_S": _int("LIVE_WINDOW_S", 15, minimum=5),
+        "LIVE_ALERT_GAP_S": _int("LIVE_ALERT_GAP_S", 120, minimum=10),
+        "LIVE_FALL_FLAG_S": _int("LIVE_FALL_FLAG_S", 60, minimum=5),   # LF-10
+        "LIVE_FRAME_MAX_BYTES": _int("LIVE_FRAME_MAX_BYTES", 200_000, minimum=10_000),
         # device IDs (comma-separated) whose walks form ONE sway baseline although they are different cameras; empty =
         # every camera placement has its own baseline (docs/sway-anomaly-protocol.md rule 2)
         "SWAY_SHARED_BASELINE_DEVICES": [d.strip() for d in os.environ.get("SWAY_SHARED_BASELINE_DEVICES", "").split(",")
@@ -129,18 +152,39 @@ def load_config(instance_path: str | os.PathLike, overrides: dict | None = None)
         # adult's home front-view walks. Supervisor still to confirm (docs/home-baseline-protocol.md item 4)
         "MODEL_FLAG_ALERTS": os.environ.get("MODEL_FLAG_ALERTS", "").strip().lower() or "off",
         "ALERT_SWEEP_S": _int("ALERT_SWEEP_S", 300, minimum=30),
-        # none = in-app inbox only (no push service is configured yet); log = write pushes to the log (demo)
+        # none = in-app inbox only; log = write pushes to the log (demo); fcm = Firebase Cloud Messaging (app.push_fcm)
         "PUSH_PROVIDER": os.environ.get("PUSH_PROVIDER", "none").strip().lower(),
+        # fcm: path of the Firebase service account JSON (a secret: keep it git-ignored, e.g. under backend/instance/)
+        "FCM_SERVICE_ACCOUNT_FILE": os.environ.get("FCM_SERVICE_ACCOUNT_FILE", "").strip(),
+        # Forgot-password emails (docs/app-issues.md U86): none = not available (the app says so); log = write them to
+        # the log (development only: the log then holds the code); acs = Azure Communication Services Email (app.mailer)
+        "EMAIL_PROVIDER": os.environ.get("EMAIL_PROVIDER", "none").strip().lower(),
+        # acs: the Communication Services resource's connection string (a secret: app setting, never in the repo)
+        "ACS_CONNECTION_STRING": os.environ.get("ACS_CONNECTION_STRING", "").strip(),
+        # acs: the sender address of the linked email domain, e.g. DoNotReply@<id>.azurecomm.net
+        "EMAIL_SENDER": os.environ.get("EMAIL_SENDER", "").strip(),
         # Browser origins allowed to call the API (the Flutter web build during development, M6).
         # Empty = no CORS headers at all. The Android app is not a browser and does not need this.
         "CORS_ORIGINS": [o.strip().rstrip("/") for o in os.environ.get("CORS_ORIGINS", "").split(",") if o.strip()],
         "JSON_SORT_KEYS": False,
     }
     config.update(overrides)
-    if config["ANALYSIS_MODE"] not in ("thread", "sync"):
-        raise ConfigError(f"ANALYSIS_MODE must be 'thread' or 'sync', got {config['ANALYSIS_MODE']!r}")
-    if config["PUSH_PROVIDER"] not in ("none", "log"):
-        raise ConfigError(f"PUSH_PROVIDER must be 'none' or 'log', got {config['PUSH_PROVIDER']!r}")
+    if config["ANALYSIS_MODE"] not in ("thread", "sync", "queue"):
+        raise ConfigError(f"ANALYSIS_MODE must be 'thread', 'sync' or 'queue', got {config['ANALYSIS_MODE']!r}")
+    if config["LIVE_FALL_MODE"] not in ("web", "queue"):
+        raise ConfigError("LIVE_FALL_MODE must be web or queue.")
+    if config["LIVE_FALL_MODE"] == "queue" and not config["ANALYSIS_QUEUE_CONNECTION"]:
+        raise ConfigError("LIVE_FALL_MODE=queue needs ANALYSIS_QUEUE_CONNECTION: the storage account's connection string.")
+    if config["ANALYSIS_MODE"] == "queue" and not config["ANALYSIS_QUEUE_CONNECTION"]:
+        raise ConfigError("ANALYSIS_MODE=queue needs ANALYSIS_QUEUE_CONNECTION: the storage account's connection string.")
+    if config["PUSH_PROVIDER"] not in ("none", "log", "fcm"):
+        raise ConfigError(f"PUSH_PROVIDER must be 'none', 'log' or 'fcm', got {config['PUSH_PROVIDER']!r}")
+    if config["PUSH_PROVIDER"] == "fcm" and not os.path.isfile(config["FCM_SERVICE_ACCOUNT_FILE"]):
+        raise ConfigError("PUSH_PROVIDER=fcm needs FCM_SERVICE_ACCOUNT_FILE: the path of the Firebase service account JSON.")
+    if config["EMAIL_PROVIDER"] not in ("none", "log", "acs"):
+        raise ConfigError(f"EMAIL_PROVIDER must be 'none', 'log' or 'acs', got {config['EMAIL_PROVIDER']!r}")
+    if config["EMAIL_PROVIDER"] == "acs" and not (config["ACS_CONNECTION_STRING"] and config["EMAIL_SENDER"]):
+        raise ConfigError("EMAIL_PROVIDER=acs needs ACS_CONNECTION_STRING and EMAIL_SENDER.")
     if config["MODEL_FLAG_ALERTS"] not in ("on", "off", "with_baseline_change"):
         raise ConfigError(f"MODEL_FLAG_ALERTS must be on, off or with_baseline_change, got {config['MODEL_FLAG_ALERTS']!r}")
     if "*" in config["CORS_ORIGINS"]:

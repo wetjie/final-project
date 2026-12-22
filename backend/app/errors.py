@@ -24,11 +24,17 @@ _CODES = {
 
 
 def register_error_handlers(app) -> None:
+    from .mailer import EmailUnavailable
     from .validation import ValidationError
 
     @app.errorhandler(ValidationError)
     def handle_validation(exc: ValidationError):
         return fail("validation_error", "Some fields are invalid.", 422, exc.details)
+
+    @app.errorhandler(EmailUnavailable)
+    def handle_email_unavailable(exc: EmailUnavailable):
+        # the detail (provider, HTTP status) stays in the log; the app shows its own "try again later" text
+        return fail("email_unavailable", "The code cannot be emailed right now. Please try again later.", 503)
 
     @app.errorhandler(HTTPException)
     def handle_http(exc: HTTPException):

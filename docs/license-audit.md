@@ -1,6 +1,6 @@
 # GitHub reuse and licence audit
 
-Inspected 18 Oct 2026 by shallow-cloning each repository and reading its LICENSE, README, source and dependency files. Full comparison and reasoning: the "Papa Go v2 — GitHub Research & Architecture Proposal" document.
+Inspected 18 Oct 2026 by shallow-cloning each repository and reading its LICENSE, README, source and dependency files. Full comparison and reasoning: the "GaitSafe AI — GitHub Research & Architecture Proposal" document.
 
 | Repository | Licence (from LICENSE file) | Decision |
 | --- | --- | --- |

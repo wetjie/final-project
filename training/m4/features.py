@@ -30,7 +30,7 @@ MIN_STANCE, MAX_STANCE = 35.0, 85.0
 def _tolerant_c3d():
     import c3d
     group = c3d.c3d.Group
-    if not getattr(group, "_papa_go_tolerant", False):
+    if not getattr(group, "_gaitsafe_tolerant", False):
         original = group.add_param
 
         def add_param(self, name, **kwargs):
@@ -38,7 +38,7 @@ def _tolerant_c3d():
                 return
             return original(self, name, **kwargs)
         group.add_param = add_param
-        group._papa_go_tolerant = True
+        group._gaitsafe_tolerant = True
     return c3d
 
 

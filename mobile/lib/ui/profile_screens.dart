@@ -1,11 +1,43 @@
-import 'auth_screens.dart' show LoginScreen, relations, serverCall;
+import 'dart:async';
+
+import 'auth_screens.dart' show LoginScreen, phoneProblem, relations, serverCall;
 import 'live.dart';
 import 'package:flutter/material.dart';
+import '../src/api/api_client.dart' show ApiException;
 
 import 'alert_screens.dart';
+import 'camera_binding.dart';
+import 'camera_picture.dart';
 import 'sample_data.dart';
 import 'tokens.dart';
 import 'widgets.dart';
+import 'language.dart';
+
+/// One camera in Profile: its own on/off state and real last contact in the connected app (docs/app-issues.md U13).
+Widget _cameraRow(BuildContext context, Camera c, bool on) {
+  final contact = demo.live
+      ? tr.lastContactWhen(contactAgo(c.lastSeenAt, DateTime.now()))
+      : (on ? tr.lastContactSample : tr.lastContactSample2);
+  return RowTile(
+    leading: IconBox(Icons.videocam_outlined, bg: on ? C.greenTint : C.greyTint, color: on ? C.greenInk : C.greyInk),
+    title: c.name,
+    subtitle: contact,
+    onTap: () => go(context, CameraScreen(c)),
+    trailing: Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Container(
+          width: 8,
+          height: 8,
+          decoration: BoxDecoration(color: on ? C.green : C.grey, shape: BoxShape.circle),
+        ),
+        const SizedBox(width: 6),
+        Text(demo.live ? activityLabel(c.activity) ?? (on ? tr.online : tr.offline) : (on ? tr.online : tr.offline),
+            style: body(13, weight: FontWeight.w600, color: on ? C.greenInk : C.greySoft)),
+      ],
+    ),
+  );
+}
 
 class _Avatar extends StatelessWidget {
   const _Avatar(this.text, {this.size = 56, this.teal = false});
@@ -48,8 +80,10 @@ class ProfileScreen extends StatelessWidget {
     return AppPage(
       gap: 16,
       children: [
-        Text('Profile', style: head(26, color: C.violet)),
-        CardBox(
+        Text(tr.profile, style: head(26, color: C.violet)),
+        Tap(
+          onTap: () => go(context, const EditProfileScreen()), // the whole card, not only Edit (U35)
+          child: CardBox(
           child: Row(
             children: [
               _Avatar(_initials(demo.userName)),
@@ -75,31 +109,32 @@ class ProfileScreen extends StatelessWidget {
                     border: Border.all(color: C.fieldLine),
                     borderRadius: BorderRadius.circular(999),
                   ),
-                  child: Text('Edit', style: body(12, weight: FontWeight.w600, color: C.violetLink)),
+                  child: Text(tr.edit, style: body(12, weight: FontWeight.w600, color: C.violetLink)),
                 ),
               ),
             ],
           ),
         ),
+        ),
         Section(
-          'Who you look after',
+          tr.whoYouLookAfter,
           child: CardBox(
             padding: EdgeInsets.zero,
             child: RowTile(
               leading: const IconBox(Icons.elderly_rounded, bg: C.tealTint, color: C.teal, size: 48, round: true),
-              title: demo.elderName.isEmpty ? 'Add the person you look after' : demo.elderName,
+              title: demo.elderName.isEmpty ? tr.addThePersonYouLookAfter : demo.elderName,
               subtitle: [
-                if (demo.elderAge.isNotEmpty) '${demo.elderAge} years',
-                if (demo.elderGender.isNotEmpty) demo.elderGender.toLowerCase(),
-                if (demo.elderHeight.isNotEmpty) '${demo.elderHeight} cm',
-              ].join(', '),
+                if (demo.elderAge.isNotEmpty) tr.ageYears(demo.elderAge),
+                if (demo.elderGender.isNotEmpty) language.value == 'zh' ? genderText(demo.elderGender) : demo.elderGender.toLowerCase(),
+                if (demo.elderHeight.isNotEmpty) tr.heightCm(demo.elderHeight),
+              ].join(tr.listSep),
               onTap: () => go(context, const EditElderScreen()),
             ),
           ),
         ),
-        if (live != null && live!.others.isNotEmpty)
+        if (live != null && demo.elderName.isNotEmpty) // the first person is added above (docs/app-issues.md U64)
           Section(
-            'Switch person',
+            live!.others.isEmpty ? tr.morePeople : tr.switchPerson,
             child: RowsCard(
               rows: [
                 for (final e in live!.others)
@@ -108,42 +143,25 @@ class ProfileScreen extends StatelessWidget {
                     title: e.fullName,
                     onTap: () => serverCall(context, () => live!.switchTo(e)),
                   ),
+                RowTile(
+                  leading: const IconBox(Icons.person_add_alt_rounded, bg: C.lilac, color: C.violetLink),
+                  title: tr.addAPerson,
+                  color: C.violetLink,
+                  chevron: false,
+                  onTap: () => go(context, const EditElderScreen(adding: true)),
+                ),
               ],
             ),
           ),
         Section(
-          'Camera',
+          tr.camera,
           child: RowsCard(
             rows: [
               for (final c in demo.cameras)
-                RowTile(
-                  leading: IconBox(
-                    Icons.videocam_outlined,
-                    bg: on ? C.greenTint : C.greyTint,
-                    color: on ? C.greenInk : C.greyInk,
-                  ),
-                  title: c.name,
-                  subtitle: on ? 'Last contact 2 min ago' : 'Last contact 10:50',
-                  onTap: () => go(context, CameraScreen(c)),
-                  trailing: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Container(
-                        width: 8,
-                        height: 8,
-                        decoration: BoxDecoration(color: on ? C.green : C.grey, shape: BoxShape.circle),
-                      ),
-                      const SizedBox(width: 6),
-                      Text(
-                        on ? 'Online' : 'Offline',
-                        style: body(13, weight: FontWeight.w600, color: on ? C.greenInk : C.greySoft),
-                      ),
-                    ],
-                  ),
-                ),
+                _cameraRow(context, c, demo.live ? c.online : on),
               RowTile(
                 leading: const IconBox(Icons.add_rounded, bg: C.lilac, color: C.violetLink),
-                title: 'Add a camera',
+                title: tr.addACamera,
                 color: C.violetLink,
                 chevron: false,
                 onTap: () => go(context, const AddCameraScreen()),
@@ -152,20 +170,20 @@ class ProfileScreen extends StatelessWidget {
           ),
         ),
         Section(
-          'Family who get alerts',
+          tr.familyWhoGetAlerts,
           child: RowsCard(
             rows: [
-              RowTile(leading: _Avatar(_initials(demo.userName), size: 36), title: 'You'),
+              RowTile(leading: _Avatar(_initials(demo.userName), size: 36), title: tr.you),
               for (final m in demo.family)
                 RowTile(
                   leading: _Avatar(_initials(m.name), size: 36, teal: true),
                   title: m.name,
                   subtitle: m.email,
-                  value: m.invited ? 'Invited' : null,
+                  value: m.invited ? tr.invited : null,
                 ),
               RowTile(
                 leading: const IconBox(Icons.person_add_alt_rounded, bg: C.lilac, color: C.violetLink, round: true),
-                title: 'Invite by email',
+                title: tr.addAFamilyMember,
                 color: C.violetLink,
                 chevron: false,
                 onTap: () => go(context, const InviteScreen()),
@@ -174,18 +192,18 @@ class ProfileScreen extends StatelessWidget {
           ),
         ),
         Section(
-          'Settings',
+          tr.settings,
           child: RowsCard(
             rows: [
               RowTile(
                 leading: const IconBox(Icons.settings_outlined, bg: C.lilac, color: C.violetLink),
-                title: 'Settings',
-                subtitle: 'Alerts, language, privacy, account',
+                title: tr.settings,
+                subtitle: tr.alertsLanguagePrivacyAccount,
                 onTap: () => go(context, const SettingsScreen()),
               ),
               RowTile(
                 leading: const IconBox(Icons.info_outline_rounded, bg: C.skyTint, color: C.link),
-                title: 'About these results',
+                title: tr.aboutTheseResults,
                 onTap: () => go(context, const AboutScreen()),
               ),
             ],
@@ -193,7 +211,7 @@ class ProfileScreen extends StatelessWidget {
         ),
         Tap(
           onTap: () async {
-            if (await confirm(context, 'Log out?', 'You will stop seeing alerts on this phone.', 'Log out')) {
+            if (await confirm(context, tr.logOut, tr.youWillStopSeeingAlertsOn, tr.logOut2)) {
               await live?.session.signOut();
               if (context.mounted) fadeTo(context, const LoginScreen());
             }
@@ -211,7 +229,7 @@ class ProfileScreen extends StatelessWidget {
               children: [
                 const Icon(Icons.logout_rounded, size: 18, color: C.redAction),
                 const SizedBox(width: 8),
-                Text('Log out', style: body(15, weight: FontWeight.w600, color: C.redAction)),
+                Text(tr.logOut2, style: body(15, weight: FontWeight.w600, color: C.redAction)),
               ],
             ),
           ),
@@ -237,25 +255,25 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
   @override
   Widget build(BuildContext context) {
     return SubPage(
-      title: 'Edit profile',
+      title: tr.editProfile,
       children: [
         Field(
-          label: 'Your name',
+          label: tr.yourName,
           icon: Icons.person_outline_rounded,
-          hint: 'Full name',
+          hint: tr.fullName,
           initial: _name,
           onChanged: (v) => _name = v,
         ),
         Field(
-          label: 'Email',
+          label: tr.email,
           icon: Icons.mail_outline_rounded,
-          hint: 'name@example.com',
+          hint: tr.nameExampleCom,
           initial: _email,
           keyboard: TextInputType.emailAddress,
           onChanged: (v) => _email = v,
         ),
         Field(
-          label: 'Phone (optional)',
+          label: tr.phoneOptional,
           icon: Icons.phone_outlined,
           hint: '+60 12-345 6789',
           initial: _phone,
@@ -263,26 +281,37 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
           onChanged: (v) => _phone = v,
         ),
         DropField(
-          label: 'You are his or her',
+          label: tr.youAreHisOrHer,
           icon: Icons.favorite_border_rounded,
-          hint: 'Choose one',
-          options: relations,
+          hint: tr.chooseOne,
+          options: relations, show: relationText,
           initial: _relation,
           onChanged: (v) => _relation = v,
         ),
         SoftButton(
-          'Save',
+          tr.save,
           onTap: () async {
-            demo.update(() {
-              demo
-                ..userName = _name.trim().isEmpty ? demo.userName : _name.trim()
-                ..email = _email.trim()
-                ..phone = _phone.trim()
-                ..relation = _relation;
-            });
+            if (phoneProblem(_phone) case final p?) return toast(context, p); // U65
+            // shown only once the server saved it; a refused value goes back (docs/app-issues.md U39)
+            final before = (demo.userName, demo.email, demo.phone, demo.relation);
+            demo
+              ..userName = _name.trim().isEmpty ? demo.userName : _name.trim()
+              ..email = _email.trim()
+              ..phone = _phone.trim()
+              ..relation = _relation;
             final l = live;
-            if (l != null && !await serverCall(context, l.saveMember)) return;
-            if (context.mounted) Navigator.pop(context);
+            if (l != null && !await serverCall(context, l.saveMember)) {
+              demo.update(() => demo
+                ..userName = before.$1
+                ..email = before.$2
+                ..phone = before.$3
+                ..relation = before.$4);
+              return;
+            }
+            demo.update(() {});
+            if (!context.mounted) return;
+            toast(context, tr.saved);
+            Navigator.pop(context);
           },
         ),
       ],
@@ -291,27 +320,62 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
 }
 
 class EditElderScreen extends StatefulWidget {
-  const EditElderScreen({super.key});
+  /// [adding]: a new person to look after, with empty fields (docs/app-issues.md U47).
+  const EditElderScreen({super.key, this.adding = false});
+  final bool adding;
 
   @override
   State<EditElderScreen> createState() => _EditElderScreenState();
 }
 
 class _EditElderScreenState extends State<EditElderScreen> {
-  late String _name = demo.elderName;
-  late String _age = demo.elderAge;
-  late String _gender = demo.elderGender;
-  late String _height = demo.elderHeight;
+  late String _name = widget.adding ? '' : demo.elderName;
+  late String _age = widget.adding ? '' : demo.elderAge;
+  late String _gender = widget.adding ? '' : demo.elderGender;
+  late String _height = widget.adding ? '' : demo.elderHeight;
+
+  Future<void> _add() async {
+    final name = _name.trim();
+    if (name.isEmpty) return toast(context, tr.enterAName);
+    final l = live;
+    if (l == null) return;
+    final ok = await serverCall(context, () => l.addPerson(
+          name: name,
+          age: int.tryParse(_age.trim()),
+          gender: _gender.isEmpty ? null : _gender.toLowerCase(),
+          heightCm: int.tryParse(_height.trim()),
+        ));
+    if (!ok || !mounted) return;
+    toast(context, tr.addedName(name));
+    Navigator.pop(context);
+  }
+
+  Future<void> _remove() async {
+    final name = demo.elderName.isEmpty ? tr.thisPerson : demo.elderName;
+    if (!await confirm(
+      context,
+      tr.removeNameQ(name),
+      tr.removePersonBody(name),
+      tr.remove,
+    )) {
+      return;
+    }
+    final l = live;
+    if (l == null || !mounted) return;
+    if (!await serverCall(context, l.removePerson) || !mounted) return;
+    toast(context, tr.removedName(name));
+    Navigator.pop(context);
+  }
 
   @override
   Widget build(BuildContext context) {
     return SubPage(
-      title: 'Who you look after',
+      title: widget.adding ? tr.addAPerson : tr.whoYouLookAfter,
       children: [
         Field(
-          label: 'Name',
+          label: tr.name,
           icon: Icons.person_outline_rounded,
-          hint: 'e.g. Papa',
+          hint: tr.eGPapa,
           initial: _name,
           onChanged: (v) => _name = v,
         ),
@@ -320,9 +384,9 @@ class _EditElderScreenState extends State<EditElderScreen> {
           children: [
             Expanded(
               child: Field(
-                label: 'Age',
+                label: tr.age,
                 icon: Icons.cake_outlined,
-                hint: 'e.g. 72',
+                hint: tr.eG72,
                 initial: _age,
                 keyboard: TextInputType.number,
                 onChanged: (v) => _age = v,
@@ -331,10 +395,11 @@ class _EditElderScreenState extends State<EditElderScreen> {
             const SizedBox(width: 12),
             Expanded(
               child: DropField(
-                label: 'Gender',
+                label: tr.gender,
                 icon: Icons.wc_rounded,
-                hint: 'Choose',
+                hint: tr.choose,
                 options: const ['Male', 'Female'],
+                show: genderText,
                 initial: _gender,
                 onChanged: (v) => _gender = v,
               ),
@@ -342,29 +407,51 @@ class _EditElderScreenState extends State<EditElderScreen> {
           ],
         ),
         Field(
-          label: 'Height (cm)',
+          label: tr.heightCm2,
           icon: Icons.height_rounded,
-          hint: 'e.g. 165',
+          hint: tr.eG165,
           initial: _height,
           keyboard: TextInputType.number,
           onChanged: (v) => _height = v,
         ),
-        Text('Height lets the app estimate walking speed and stride length.', style: body(12, color: C.violetSoft)),
-        SoftButton(
-          'Save',
+        Text(tr.heightLetsTheAppEstimateWalking, style: body(12, color: C.violetSoft)),
+        if (widget.adding) SoftButton(tr.add, onTap: _add) else SoftButton(
+          tr.save,
           onTap: () async {
-            demo.update(() {
-              demo
-                ..elderName = _name.trim().isEmpty ? demo.elderName : _name.trim()
-                ..elderAge = _age.trim()
-                ..elderGender = _gender
-                ..elderHeight = _height.trim();
-            });
+            // shown only once the server saved it; a refused value goes back (docs/app-issues.md U39)
+            final before = (demo.elderName, demo.elderAge, demo.elderGender, demo.elderHeight);
+            demo
+              ..elderName = _name.trim().isEmpty ? demo.elderName : _name.trim()
+              ..elderAge = _age.trim()
+              ..elderGender = _gender
+              ..elderHeight = _height.trim();
             final l = live;
-            if (l != null && !await serverCall(context, l.saveElder)) return;
-            if (context.mounted) Navigator.pop(context);
+            if (l != null && !await serverCall(context, l.saveElder)) {
+              demo.update(() => demo
+                ..elderName = before.$1
+                ..elderAge = before.$2
+                ..elderGender = before.$3
+                ..elderHeight = before.$4);
+              return;
+            }
+            demo.update(() {});
+            if (!context.mounted) return;
+            toast(context, tr.saved);
+            Navigator.pop(context);
           },
         ),
+        if (!widget.adding && live?.session.selected != null)
+          RowsCard(
+            rows: [
+              RowTile(
+                leading: const IconBox(Icons.person_remove_outlined, bg: C.redTint, color: C.redAction),
+                title: tr.removeFromMyFamily,
+                color: C.redAction,
+                chevron: false,
+                onTap: _remove,
+              ),
+            ],
+          ),
       ],
     );
   }
@@ -379,8 +466,65 @@ class CameraScreen extends StatefulWidget {
 }
 
 class _CameraScreenState extends State<CameraScreen> {
-  Camera get camera => widget.camera;
+  late Camera camera = widget.camera;
   late String _angle = camera.vfov?.toString() ?? '';
+  Timer? _wait;
+
+  Timer? _now; // the tr.now row follows the camera while this page is open
+
+  @override
+  void initState() {
+    super.initState();
+    if (demo.live && camera.id != null) {
+      _now = Timer.periodic(const Duration(seconds: 5), (_) async {
+        final c = await live?.refreshCamera(camera).catchError((_) => null);
+        if (mounted && c != null) setState(() => camera = c);
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _wait?.cancel();
+    _now?.cancel();
+    super.dispose();
+  }
+
+  /// What the camera itself last said about detection (never assumed from the switch).
+  String get _detectionNote => switch (camera.detectionOn) {
+    null => tr.theCameraHasNotReportedYet,
+    final on when on == camera.detectionWanted => on ? tr.cameraWatchingForWalks : tr.cameraNotWatching,
+    _ => camera.place == 'Online' ? tr.waitingForTheCamera : tr.theCameraWillFollowWhenIt,
+  };
+
+  Future<void> _setDetection(bool on) async {
+    Camera? now;
+    if (!await serverCall(context, () async => now = await live!.setDetection(camera, on))) return;
+    if (!mounted || now == null) return;
+    setState(() => camera = now!);
+    // the camera checks every 5 s: look again a few times until it reports the new state
+    var tries = 0;
+    _wait?.cancel();
+    _wait = Timer.periodic(const Duration(seconds: 3), (t) async {
+      if (++tries > 6 || camera.detectionOn == camera.detectionWanted) return t.cancel();
+      final c = await live?.refreshCamera(camera).catchError((_) => null);
+      if (mounted && c != null) setState(() => camera = c);
+    });
+  }
+
+  Future<void> _bindAgain() async {
+    if (!await confirm(context, tr.bindAgain,
+        tr.theCameraGetsANewKey, tr.continueText)) {
+      return;
+    }
+    if (!mounted) return;
+    String? key;
+    if (!await serverCall(context, () async => key = await live!.newCameraKey(camera)) || !mounted || key == null) {
+      return;
+    }
+    go(context, BindCameraScreen(cameraName: camera.name, deviceKey: key!, api: live!.cameraApi,
+        finder: BleCameraFinder(), onBound: live!.load));
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -392,42 +536,75 @@ class _CameraScreenState extends State<CameraScreen> {
           rows: [
             RowTile(
               leading: const IconBox(Icons.wifi_rounded, bg: C.greenTint, color: C.greenInk),
-              title: 'Status',
-              value: on ? 'Online' : 'Offline',
+              title: tr.status,
+              value: on ? tr.online : tr.offline,
             ),
             RowTile(
               leading: const IconBox(Icons.schedule_rounded, bg: C.skyTint, color: C.link),
-              title: 'Last contact',
-              value: demo.live ? (camera.lastSeen ?? 'Never') : (on ? '2 min ago' : '10:50'),
+              title: tr.lastContact,
+              value: demo.live ? (camera.lastSeen ?? tr.never) : (on ? tr.t2MinAgo : '10:50'),
             ),
-            RowTile(
-              leading: const IconBox(Icons.place_outlined, bg: C.tealTint, color: C.teal),
-              title: demo.live ? 'State' : 'Place',
-              value: camera.place,
-            ),
+            // the connected app: no "State" row, it repeated Status (docs/app-issues.md U52)
+            if (!demo.live)
+              RowTile(
+                leading: const IconBox(Icons.place_outlined, bg: C.tealTint, color: C.teal),
+                title: tr.place,
+                value: placeText(camera.place),
+              ),
+            if (demo.live && activityLabel(camera.activity) != null)
+              RowTile(
+                leading: const IconBox(Icons.sensors_rounded, bg: C.lilac, color: C.violetLink),
+                title: tr.now,
+                // an estimate only when the server says so: older firmware without live frames (U53)
+                subtitle: camera.activityEstimated ? tr.estimatedFromWhenItLastCalled : null,
+                value: activityLabel(camera.activity),
+              ),
           ],
         ),
+        if (demo.live && camera.id != null)
+          RowsCard(
+            rows: [
+              RowTile(
+                leading: const IconBox(Icons.directions_walk_rounded, bg: C.tealTint, color: C.teal),
+                title: tr.watchForWalks,
+                subtitle: _detectionNote,
+                onTap: () => _setDetection(!camera.detectionWanted), // the whole row, not only the switch (U35)
+                trailing: Toggle(label: tr.watchForWalks, value: camera.detectionWanted, onChanged: _setDetection),
+              ),
+              RowTile(
+                leading: const IconBox(Icons.bluetooth_rounded, bg: C.lilac, color: C.violetLink),
+                title: tr.bindAgain2,
+                subtitle: tr.moveItToANewWi,
+                onTap: _bindAgain,
+              ),
+              RowTile(
+                leading: const IconBox(Icons.videocam_outlined, bg: C.skyTint, color: C.link),
+                title: tr.livePicture,
+                subtitle: tr.toAimTheCamera,
+                onTap: () => go(context, LivePictureScreen(title: camera.name, picture: live!.picture(camera), cameraOnline: camera.online)),
+              ),
+            ],
+          ),
         if (demo.live) ...[
           Field(
-            label: 'Camera view angle (degrees)',
+            label: tr.cameraViewAngleDegrees,
             icon: Icons.photo_camera_outlined,
-            hint: 'Top to bottom of the picture',
+            hint: tr.topToBottomOfThePicture,
             initial: _angle,
             keyboard: TextInputType.number,
             onChanged: (v) => _angle = v,
           ),
           Text(
-            'With the height, this lets new walks estimate speed and stride length. Measure it: stand D metres away, '
-            'note the height H that fills the picture; the angle is 2 × atan(H ÷ 2D).',
+            tr.viewAngleHelp,
             style: body(12, color: C.violetSoft),
           ),
           SoftButton(
-            'Save angle',
+            tr.saveAngle,
             onTap: () async {
               final a = double.tryParse(_angle.trim());
-              if (a == null) return toast(context, 'Enter the angle in degrees.');
+              if (a == null) return toast(context, tr.enterTheAngleInDegrees);
               if (await serverCall(context, () => live!.setViewAngle(camera, a)) && context.mounted) {
-                toast(context, 'Saved. New walks will use it.');
+                toast(context, tr.savedNewWalksWillUseIt);
               }
             },
           ),
@@ -436,15 +613,15 @@ class _CameraScreenState extends State<CameraScreen> {
           rows: [
             RowTile(
               leading: const IconBox(Icons.help_outline_rounded, bg: C.lilac, color: C.violetLink),
-              title: 'Camera not working?',
+              title: tr.cameraNotWorking,
               onTap: () => go(context, const CameraHelpScreen()),
             ),
             RowTile(
               leading: const IconBox(Icons.delete_outline_rounded, bg: C.redTint, color: C.redAction),
-              title: 'Remove camera',
+              title: tr.removeCamera,
               color: C.redAction,
               onTap: () async {
-                if (await confirm(context, 'Remove camera?', 'New walks will not be seen.', 'Remove')) {
+                if (await confirm(context, tr.removeCamera2, tr.newWalksWillNotBeSeen, tr.remove)) {
                   if (!context.mounted) return;
                   final l = live;
                   if (l != null) {
@@ -477,38 +654,44 @@ class _AddCameraScreenState extends State<AddCameraScreen> {
   @override
   Widget build(BuildContext context) {
     return SubPage(
-      title: 'Add a camera',
+      title: tr.addACamera,
       children: [
         CardBox(
           child: Text(
-            'Plug the camera in near where he usually walks, then give it a name.',
+            say(tr.plugTheCameraInNearWhere),
             style: body(14, color: C.inkSoft),
           ),
         ),
         Field(
-          label: 'Camera name',
+          label: tr.cameraName,
           icon: Icons.videocam_outlined,
-          hint: 'e.g. Living room camera',
+          hint: tr.eGLivingRoomCamera,
           onChanged: (v) => _name = v,
         ),
-        Field(label: 'Place', icon: Icons.place_outlined, hint: 'e.g. Living room', onChanged: (v) => _place = v),
+        Field(label: tr.place, icon: Icons.place_outlined, hint: tr.eGLivingRoom, onChanged: (v) => _place = v),
         SoftButton(
-          'Add camera',
+          tr.addCamera,
           onTap: () async {
-            if (_name.trim().isEmpty) return toast(context, 'Give the camera a name first.');
+            if (_name.trim().isEmpty) return toast(context, tr.giveTheCameraANameFirst);
             final l = live;
             if (l != null) {
               String? key;
-              if (!await serverCall(context, () async => key = await l.addCamera(_name.trim()))) return;
-              if (!context.mounted) return;
-              await showDialog<void>(
-                context: context,
-                builder: (d) => AlertDialog(
-                  title: const Text('Camera key'),
-                  content: SelectableText('Put this key on the camera. It is shown only once.\n\n$key'),
-                  actions: [TextButton(onPressed: () => Navigator.pop(d), child: const Text('Done'))],
+              final name = _name.trim();
+              if (!await serverCall(context, () async => key = await l.addCamera(name))) return;
+              if (!context.mounted || key == null) return;
+              // bind it over Bluetooth now (docs/camera-control.md); the server shows the key only once
+              await Navigator.of(context).pushReplacement(
+                MaterialPageRoute<void>(
+                  builder: (_) => BindCameraScreen(
+                    cameraName: name,
+                    deviceKey: key!,
+                    api: l.cameraApi,
+                    finder: BleCameraFinder(),
+                    onBound: l.load,
+                  ),
                 ),
               );
+              return;
             } else {
               demo.update(() => demo.cameras = [...demo.cameras, Camera(_name.trim(), _place.trim())]);
             }
@@ -528,46 +711,64 @@ class InviteScreen extends StatefulWidget {
 }
 
 class _InviteScreenState extends State<InviteScreen> {
-  String _name = '';
   String _email = '';
+  String? _problem; // stays on the page, unlike a toast (docs/app-issues.md U40)
 
   @override
   Widget build(BuildContext context) {
     return SubPage(
-      title: 'Invite by email',
+      title: tr.addAFamilyMember,
       children: [
-        Field(label: 'Name', icon: Icons.person_outline_rounded, hint: 'Their name', onChanged: (v) => _name = v),
+        Text(
+          tr.addFamilyHelp,
+          style: body(13, color: C.violetSoft),
+        ),
         Field(
-          label: 'Email',
+          label: tr.email,
           icon: Icons.mail_outline_rounded,
-          hint: 'name@example.com',
+          hint: tr.nameExampleCom,
           keyboard: TextInputType.emailAddress,
           onChanged: (v) => _email = v,
         ),
+        if (_problem != null) Text(_problem!, style: body(13, weight: FontWeight.w600, color: C.redAction)),
         SoftButton(
-          'Add to family',
+          tr.addToFamily,
           onTap: () async {
-            if (!_email.contains('@')) return toast(context, 'Enter an email address.');
-            final name = _name.trim().isEmpty ? _email.split('@').first : _name.trim();
+            final email = _email.trim();
+            if (!email.contains('@')) return setState(() => _problem = tr.enterAnEmailAddress);
             final l = live;
             if (l != null) {
-              if (!await serverCall(context, () => l.share(_email.trim()))) return;
+              try {
+                await l.share(email);
+              } on ApiException catch (e) {
+                if (mounted) setState(() => _problem = addMemberProblem(e, email));
+                return;
+              }
             } else {
-              demo.update(() => demo.family = [...demo.family, FamilyMember(name, _email.trim(), invited: true)]);
+              demo.update(() => demo.family = [...demo.family, FamilyMember(email.split('@').first, email, invited: true)]);
             }
-            if (context.mounted) Navigator.pop(context);
+            if (!context.mounted) return;
+            toast(context, tr.addedToYourFamily);
+            Navigator.pop(context);
           },
         ),
-        if (!demo.live) Text('No email is sent in this sample.', style: body(12, color: C.muted)),
+        if (!demo.live) Text(tr.noOneIsAddedInThis, style: body(12, color: C.muted)),
       ],
     );
   }
 }
 
+/// The sentence for a refused Add a family member (U40).
+String addMemberProblem(ApiException e, String email) => switch (e.status) {
+      404 => tr.noAccountYet(email),
+      409 => tr.theyAreAlreadyInYourFamily,
+      _ => e.describe(),
+    };
+
 class SettingsScreen extends StatelessWidget {
   const SettingsScreen({super.key});
 
-  static final sizes = {1.0: 'Standard', 1.15: 'Large', 1.3: 'Largest'};
+  static Map<double, String> get sizes => {1.0: tr.standard, 1.15: tr.large, 1.3: tr.largest};
 
   @override
   Widget build(BuildContext context) {
@@ -583,29 +784,29 @@ class SettingsScreen extends StatelessWidget {
         Widget row(IconData icon, Color bg, Color fg, String title, VoidCallback onTap, {String? value, Color color = C.ink}) =>
             RowTile(leading: IconBox(icon, bg: bg, color: fg), title: title, value: value, color: color, onTap: onTap);
         return SubPage(
-          title: 'Settings',
+          title: tr.settings,
           children: [
             Section(
-              'Alerts',
+              tr.alerts,
               child: RowsCard(
                 rows: [
-                  sw('push', Icons.notifications_none_rounded, C.lilac, C.violetLink, 'Alerts on this phone'),
-                  sw('red', Icons.person_rounded, C.redTint, C.redInk, say('Check on him'), 'Big sway on a walk'),
-                  sw('yellow', Icons.priority_high_rounded, C.yellowTint, C.yellowInk, 'Walking changed', 'Daily check'),
-                  sw('grey', Icons.videocam_off_outlined, C.greyTint, C.greyInk, 'Camera off', 'No contact for 1 hour'),
+                  sw('push', Icons.notifications_none_rounded, C.lilac, C.violetLink, tr.alertsOnThisPhone),
+                  sw('red', Icons.person_rounded, C.redTint, C.redInk, say(tr.checkOnHim), tr.bigSwayOnAWalk),
+                  sw('yellow', Icons.priority_high_rounded, C.yellowTint, C.yellowInk, tr.walkingChanged, tr.dailyCheck),
+                  sw('grey', Icons.videocam_off_outlined, C.greyTint, C.greyInk, tr.cameraOff, demo.cameraOffAfterText),
                 ],
               ),
             ),
             Section(
-              'Display',
+              tr.display,
               child: RowsCard(
                 rows: [
-                  row(Icons.language_rounded, C.skyTint, C.link, 'Language', () => _language(context), value: 'English'),
+                  row(Icons.language_rounded, C.skyTint, C.link, tr.language, () => _language(context), value: languages[language.value]),
                   row(
                     Icons.text_fields_rounded,
                     C.skyTint,
                     C.link,
-                    'Text size',
+                    tr.textSize,
                     () => _textSize(context),
                     value: sizes[demo.textScale],
                   ),
@@ -613,36 +814,34 @@ class SettingsScreen extends StatelessWidget {
               ),
             ),
             Section(
-              'Privacy',
+              tr.privacy,
               child: RowsCard(
                 rows: [
-                  sw(
-                    'clips',
-                    Icons.videocam_outlined,
-                    C.greenTint,
-                    C.greenInk,
-                    'Keep alert recordings',
-                    'Only the walk that raised an alert, for 7 days. Other videos are deleted after analysis.',
+                  // recordings follow the server's retention, the same for every walk (docs/app-issues.md U41)
+                  RowTile(
+                    leading: const IconBox(Icons.videocam_outlined, bg: C.greenTint, color: C.greenInk),
+                    title: tr.walkRecordings,
+                    subtitle: demo.retentionText,
                   ),
-                  row(Icons.shield_outlined, C.greenTint, C.greenInk, 'How your data is used', () {
+                  row(Icons.shield_outlined, C.greenTint, C.greenInk, tr.howYourDataIsUsed, () {
                     go(context, const _PrivacyScreen());
                   }),
                 ],
               ),
             ),
             Section(
-              'Account',
+              tr.account,
               child: RowsCard(
                 rows: [
-                  row(Icons.lock_outline_rounded, C.lilac, C.violetLink, 'Change password', () {
+                  row(Icons.lock_outline_rounded, C.lilac, C.violetLink, tr.changePassword, () {
                     go(context, const ChangePasswordScreen());
                   }),
-                  row(Icons.delete_outline_rounded, C.redTint, C.redAction, 'Delete account', () async {
+                  row(Icons.delete_outline_rounded, C.redTint, C.redAction, tr.deleteAccount, () async {
                     if (await confirm(
                       context,
-                      'Delete account?',
-                      'Your account and walk history will be deleted. This cannot be undone.',
-                      'Delete',
+                      tr.deleteAccount2,
+                      tr.yourAccountAndWalkHistoryWill,
+                      tr.delete,
                     )) {
                       if (context.mounted) fadeTo(context, const LoginScreen());
                     }
@@ -651,17 +850,17 @@ class SettingsScreen extends StatelessWidget {
               ),
             ),
             Section(
-              'About',
+              tr.about,
               child: RowsCard(
                 rows: [
                   RowTile(
                     leading: const IconBox(Icons.info_outline_rounded, bg: C.skyTint, color: C.link),
-                    title: 'About these results',
+                    title: tr.aboutTheseResults,
                     onTap: () => go(context, const AboutScreen()),
                   ),
-                  const RowTile(
+                  RowTile(
                     leading: IconBox(Icons.smartphone_rounded, bg: C.greyTint, color: C.greyInk),
-                    title: 'App version',
+                    title: tr.appVersion,
                     value: '1.0',
                   ),
                 ],
@@ -698,27 +897,32 @@ class SettingsScreen extends StatelessWidget {
   }
 
   void _language(BuildContext context) {
-    _sheet(context, 'Language', [
-      ListTile(
-        title: Text('English', style: body(15, weight: FontWeight.w600)),
-        trailing: const Icon(Icons.check_rounded, color: C.violetLink),
-        onTap: () => Navigator.pop(context),
-      ),
-      Padding(
-        padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
-        child: Text('More languages are coming.', style: body(13, color: C.muted)),
-      ),
+    _sheet(context, tr.language, [
+      for (final e in languages.entries)
+        ListTile(
+          title: Text(e.value, style: body(15, weight: FontWeight.w600)),
+          trailing: e.key == language.value ? const Icon(Icons.check_rounded, color: C.violetLink) : null,
+          onTap: () {
+            Navigator.pop(context);
+            if (live != null) {
+              live!.setLanguage(e.key); // also kept on the account, for alerts and pushes (LG-02, LG-05)
+            } else {
+              chooseLanguage(e.key);
+            }
+          },
+        ),
     ]);
   }
 
   void _textSize(BuildContext context) {
-    _sheet(context, 'Text size', [
+    _sheet(context, tr.textSize, [
       for (final e in sizes.entries)
         ListTile(
           title: Text(e.value, style: body(15, weight: FontWeight.w600)),
           trailing: e.key == demo.textScale ? const Icon(Icons.check_rounded, color: C.violetLink) : null,
           onTap: () {
             demo.update(() => demo.textScale = e.key);
+            live?.keepTextScale(); // kept for the next opening (U42)
             Navigator.pop(context);
           },
         ),
@@ -741,36 +945,44 @@ class _ChangePasswordScreenState extends State<ChangePasswordScreen> {
   @override
   Widget build(BuildContext context) {
     return SubPage(
-      title: 'Change password',
+      title: tr.changePassword,
       children: [
         Field(
-          label: 'Current password',
+          label: tr.currentPassword,
           icon: Icons.lock_outline_rounded,
-          hint: 'Your password',
+          hint: tr.yourPassword,
           password: true,
           onChanged: (v) => _old = v,
         ),
         Field(
-          label: 'New password',
+          label: tr.newPassword,
           icon: Icons.lock_outline_rounded,
-          hint: 'At least 8 characters',
+          hint: tr.atLeast8Characters,
           password: true,
           onChanged: (v) => _new = v,
         ),
         Field(
-          label: 'New password again',
+          label: tr.newPasswordAgain,
           icon: Icons.lock_outline_rounded,
-          hint: 'Type it again',
+          hint: tr.typeItAgain,
           password: true,
           onChanged: (v) => _again = v,
         ),
         SoftButton(
-          'Change password',
-          onTap: () {
-            if (_old.isEmpty) return toast(context, 'Enter your current password.');
-            if (_new.length < 8) return toast(context, 'Use at least 8 characters.');
-            if (_new != _again) return toast(context, 'The two new passwords do not match.');
-            toast(context, demo.live ? 'Changing the password is not available yet.' : 'Nothing is saved in this sample.');
+          tr.changePassword,
+          onTap: () async {
+            if (_old.isEmpty) return toast(context, tr.enterYourCurrentPassword);
+            if (_new.length < 8) return toast(context, tr.useAtLeast8Characters);
+            if (_new != _again) return toast(context, tr.theTwoNewPasswordsDoNot);
+            final l = live;
+            if (l == null) {
+              toast(context, tr.nothingIsSavedInThisSample);
+              return Navigator.pop(context);
+            }
+            // docs/app-issues.md U49: really changed on the server now
+            if (!await serverCall(context, () => l.session.api.changePassword(_old, _new))) return;
+            if (!context.mounted) return;
+            toast(context, tr.passwordChanged);
             Navigator.pop(context);
           },
         ),
@@ -784,12 +996,12 @@ class _PrivacyScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return const InfoScreen(
-      title: 'How your data is used',
+    return InfoScreen(
+      title: tr.howYourDataIsUsed,
       lines: [
-        'Videos of walks are analysed, then deleted.',
-        'If you turn on alert recordings, only the walk that raised an alert is kept, for 7 days.',
-        'Only family on this account can see the results.',
+        tr.eachWalkIsRecordedByThe,
+        tr.walkRecordingsText(demo.retentionText.toLowerCase()),
+        tr.onlyFamilyOnThisAccountCan,
       ],
     );
   }
@@ -801,11 +1013,11 @@ class AboutScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return InfoScreen(
-      title: 'About these results',
+      title: tr.aboutTheseResults,
       lines: [
-        say('The app looks for changes in how he walks and tells you when it is worth checking on him.'),
-        'It is not a diagnosis. It cannot detect, predict or rule out a stroke or a fall.',
-        'Numbers marked ≈ are estimates. Measuring from the front is still being tested.',
+        say(tr.theAppLooksForChangesIn),
+        tr.itIsNotADiagnosisIt,
+        tr.numbersThatStartWithAboutAre,
       ],
     );
   }

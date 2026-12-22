@@ -9,4 +9,4 @@ Finds out why the HC-SR501 triggers with nobody in front of it.
    - **Triggers with Wi-Fi off too** → turn the **Sx** (sensitivity) knob anticlockwise, set **Tx** (delay) to minimum, look for heat or air sources (fans, AC, sun, PC vents), add 10–100 µF across the PIR's VCC/GND.
 4. Finally walk past the PIR: `[live] PIR HIGH` must still appear.
 
-Flash `papa_go_cam` again afterwards.
+Flash `gaitsafe_cam` again afterwards.

@@ -9,7 +9,7 @@
 #include <Arduino.h>
 #include <WiFi.h>
 
-#define PIR_PIN    1          // same as papa_go_cam
+#define PIR_PIN    1          // same as gaitsafe_cam
 #define WARMUP_MS  60000      // HC-SR501 settles ~30-60 s after power-up
 #define PHASE_MS   120000
 

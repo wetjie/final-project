@@ -1,7 +1,7 @@
 {
   "openapi": "3.0.3",
   "info": {
-    "title": "Papa Go v2 API",
+    "title": "GaitSafe AI API",
     "version": "0.1.0",
     "description": "Abnormal-gait awareness prototype. It does not diagnose, predict or rule out stroke. Every response uses the envelope {data, error, meta}; timestamps are UTC ISO 8601 with 'Z'; ids are UUID4 strings. Metrics carry status measured / estimated / unavailable; distances and speed are always unavailable (one uncalibrated camera)."
   },

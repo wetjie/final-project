@@ -1,4 +1,4 @@
-"""Papa Go v2 backend: Flask application factory."""
+"""GaitSafe AI backend: Flask application factory."""
 from __future__ import annotations
 
 import logging
@@ -24,7 +24,8 @@ def create_app(overrides: dict | None = None) -> Flask:
     if (overrides or {}).get("APP_ENV") != "test":
         load_dotenv(Path(__file__).resolve().parent.parent / ".env", override=False)
 
-    app = Flask(__name__, instance_relative_config=True)
+    # INSTANCE_DIR: a writable folder where the code folder is read-only (the Azure Function: docs/azure-functions.md)
+    app = Flask(__name__, instance_relative_config=True, instance_path=os.environ.get("INSTANCE_DIR") or None)
     app.config.update(load_config(app.instance_path, overrides))
 
     os.makedirs(app.instance_path, exist_ok=True)
@@ -37,9 +38,14 @@ def create_app(overrides: dict | None = None) -> Flask:
 
     register_error_handlers(app)
     app.register_blueprint(api_v1)
+    from .cli import register_cli
+    register_cli(app)
     _enable_cors(app)
 
     from . import models  # noqa: F401  (register tables with SQLAlchemy / Alembic)
+    if app.config["PUSH_PROVIDER"] == "fcm" and "push_sender" not in app.extensions:
+        from .push_fcm import FcmSender
+        app.extensions["push_sender"] = FcmSender(app.config["FCM_SERVICE_ACCOUNT_FILE"])
     if app.config["ANALYSIS_MODE"] == "thread" and not app.config["TESTING"]:
         from .analysis import start_worker
         from sqlalchemy import inspect

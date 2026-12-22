@@ -17,7 +17,7 @@ from sqlalchemy.exc import IntegrityError
 
 from .daily import SIMULATED, local_date, steady_variability
 from .extensions import db
-from .models import DayAssessment, ElderlyUser, GaitAnalysis, GaitStride, MonitoringSession, utcnow
+from .models import DayAssessment, Device, ElderlyUser, GaitAnalysis, GaitStride, MonitoringSession, utcnow
 
 log = logging.getLogger(__name__)
 
@@ -153,8 +153,15 @@ def assess_day(elderly: ElderlyUser, day: date, view: str, simulated: bool) -> d
 
 def today_so_far(elderly: ElderlyUser) -> list[dict]:
     """Provisional assessments of the current local day: shown, never stored, never alerting."""
+    from . import attention
     day = local_date(utcnow())
-    return [{**assess_day(elderly, day, v, sim), "final": False} for v, sim in groups(elderly.id, day)]
+    out = []
+    for v, sim in groups(elderly.id, day):
+        r = {**assess_day(elderly, day, v, sim), "final": False}
+        if attention.enabled():                            # docs/yellow-walk-plan.md: Home's colour, no push
+            r["attention"] = attention.day_attention(elderly.id, v, sim, day, r["outcome"])
+        out.append(r)
+    return out
 
 
 def finalize(now: datetime | None = None) -> list[DayAssessment]:
@@ -184,6 +191,7 @@ def finalize(now: datetime | None = None) -> list[DayAssessment]:
                         for k in ("walks", "strides", "method", "outcome", "reasons", "model_version",
                                   "model_score", "disclaimer"):
                             setattr(done, k, r[k])
+                        done.attention = None                # worked out again by check_day
                         db.session.commit()
                         created.append(done)
                     continue
@@ -208,4 +216,52 @@ def finalize(now: datetime | None = None) -> list[DayAssessment]:
         except Exception:
             log.exception("day alert failed for %s %s %s", row.elderly_id, row.day, row.view)
             db.session.rollback()
+    try:
+        days_without_result(now)
+    except Exception:
+        log.exception("day-without-result notice failed")
+        db.session.rollback()
+    return created
+
+
+def _why(s: MonitoringSession) -> str:
+    """The upload's error code, else the analysis's first quality issue."""
+    if s.error_code:
+        return s.error_code
+    issues = s.analysis.quality_issues if s.analysis is not None else None
+    return (issues[0] or {}).get("code") or "other" if issues else "other"
+
+
+def days_without_result(now: datetime) -> list:
+    """The local day just ended, for each person with a real camera registered before it ended: when no real day
+    result (the model's, or against his own usual walking) exists and none of that day's real recordings is still busy, tell the family
+    why (docs/m8-protocol.md `day_result` (not assessed)). Only that day, so an outage never sends a late batch."""
+    from collections import Counter
+
+    from .alerts import day_without_result
+    from .attention import own_range_level
+    day = local_date(now) - timedelta(days=1)
+    start, end = _utc_range(day)
+    if now < end + FINALIZE_AFTER:
+        return []
+    created = []
+    people = {eid for (eid,) in db.session.query(Device.elderly_id)
+              .filter(Device.is_simulated.is_(False), Device.created_at < end).distinct()}
+    for eid in sorted(people):
+        real = _sessions(eid, day, simulated=False, passed=False)
+        if real.filter(MonitoringSession.status.in_(BUSY)).count():
+            continue
+        days = DayAssessment.query.filter(DayAssessment.elderly_id == eid, DayAssessment.day == day,
+                                          DayAssessment.simulated.is_(False)).all()
+        if any(d.outcome in ("flagged", "no_flag_raised") or own_range_level(d.attention) for d in days):
+            continue                                    # the model or his own usual walking gave a result
+        rows = real.all()
+        usable = _sessions(eid, day, simulated=False).filter(GaitAnalysis.view.in_(VIEWS)).count()
+        if not rows:
+            case, reason = "no_recordings", None
+        elif usable == 0:
+            case, reason = "none_usable", Counter(_why(s) for s in rows).most_common(1)[0][0]
+        else:
+            case, reason = "too_few", None
+        created += day_without_result(db.session.get(ElderlyUser, eid), day, case, len(rows), usable, reason)
     return created

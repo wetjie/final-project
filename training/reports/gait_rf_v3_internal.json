@@ -1,0 +1,47 @@
+{
+ "protocol": "docs/m4-v3-protocol.md",
+ "internal_cv": {
+  "v3": {
+   "auc": 0.925,
+   "sensitivity": 0.773,
+   "specificity": 0.955,
+   "balanced_accuracy": 0.864,
+   "sd_balanced_accuracy": 0.018,
+   "n_rows": 406,
+   "n_stroke": 48,
+   "SM_flag_rate_by_speed": {
+    "C1": 0.0,
+    "C2": 0.043,
+    "C3": 0.067,
+    "C4": 0.035,
+    "C5": 0.0
+   }
+  },
+  "v3_noage": {
+   "auc": 0.894,
+   "sensitivity": 0.637,
+   "specificity": 0.953,
+   "balanced_accuracy": 0.795,
+   "sd_balanced_accuracy": 0.013,
+   "n_rows": 411,
+   "n_stroke": 48,
+   "SM_flag_rate_by_speed": {
+    "C1": 0.275,
+    "C2": 0.082,
+    "C3": 0.102,
+    "C4": 0.04,
+    "C5": 0.0
+   }
+  }
+ },
+ "thresholds": {
+  "gait_rf_v3": 0.25388862513446586,
+  "gait_rf_v3_noage": 0.26460992042096165
+ },
+ "sklearn": "1.5.2",
+ "rows": {
+  "VC": 186,
+  "SM": 204,
+  "FR": 21
+ }
+}

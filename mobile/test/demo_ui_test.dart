@@ -3,17 +3,17 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:papa_go/main_demo.dart';
-import 'package:papa_go/ui/alert_screens.dart';
-import 'package:papa_go/ui/auth_screens.dart';
-import 'package:papa_go/ui/home_screen.dart';
-import 'package:papa_go/ui/loading_screen.dart';
-import 'package:papa_go/ui/pixel_frames.dart';
-import 'package:papa_go/ui/profile_screens.dart';
-import 'package:papa_go/ui/sample_data.dart';
-import 'package:papa_go/ui/shell.dart';
-import 'package:papa_go/ui/tokens.dart';
-import 'package:papa_go/ui/walk_screens.dart';
+import 'package:gaitsafe/main_demo.dart';
+import 'package:gaitsafe/ui/alert_screens.dart';
+import 'package:gaitsafe/ui/auth_screens.dart';
+import 'package:gaitsafe/ui/home_screen.dart';
+import 'package:gaitsafe/ui/loading_screen.dart';
+import 'package:gaitsafe/ui/pixel_frames.dart';
+import 'package:gaitsafe/ui/profile_screens.dart';
+import 'package:gaitsafe/ui/sample_data.dart';
+import 'package:gaitsafe/ui/shell.dart';
+import 'package:gaitsafe/ui/tokens.dart';
+import 'package:gaitsafe/ui/walk_screens.dart';
 
 Future<void> show(WidgetTester t, Widget page, {Size size = const Size(390, 844)}) async {
   t.view.physicalSize = size;
@@ -135,7 +135,7 @@ void main() {
       expect(walks.where((w) => w.tag == WalkTag.bigSway).isNotEmpty, s == HomeState.red);
       expect(demo.alerts.any((a) => a.group == 'Today'), s != HomeState.green);
     }
-    expect(demo.walksOn('Mon 26 Oct').single.tag, WalkTag.tooShort);
+    expect(demo.walksOn('Mon 26 Oct').single.tag, WalkTag.noResult);
     expect(demo.walksOn('Sat 3 Jan'), isEmpty);
   });
 
@@ -161,7 +161,7 @@ void main() {
   testWidgets('estimates carry the approx sign and are never plain', (t) async {
     await show(t, const HomeScreen(), size: const Size(390, 2000));
     for (final m in [speed, strideLength, stepWidth]) {
-      expect(find.textContaining('≈ ${m.today}', findRichText: true), findsOneWidget);
+      expect(find.textContaining('about ${m.today}', findRichText: true), findsOneWidget);
     }
   });
 

@@ -140,5 +140,92 @@ class FallTests(unittest.TestCase):
         self.assertIsNone(detect_fall(PoseSequence(seq.source, frames)))
 
 
+def standing_then_low(knee_y, ankle_y, fps=30.0, seconds=4.0, at=2.0, until=None, leg_visibility=0.9):
+    """Standing (legs reach 1.2 torso lengths below the hips), then from `at` (to `until`) the knees and ankles
+    at the given image heights: near the hips = sitting or kneeling on the floor (§6 "low on the floor")."""
+    info = SourceInfo("video", "sim", fps, int(seconds * fps), 1280, 720)
+    frames = []
+    for i in range(int(seconds * fps)):
+        t = i / fps
+        lm = landmarks()                                    # hips 0.55, shoulders 0.30: torso 0.25 of the height
+        if at <= t < (until if until is not None else math.inf):
+            lm[[25, 26], 1] = knee_y
+            lm[[27, 28], 1] = ankle_y
+            lm[[25, 26, 27, 28], 0] = [0.42, 0.58, 0.40, 0.60]   # legs spread sideways, still narrow overall
+            lm[25:29, 3] = leg_visibility
+        frames.append(PoseFrame(i, int(t * 1000), True, 120.0, 1, lm))
+    return PoseSequence(info, frames)
+
+
+class LowOnTheFloorTests(unittest.TestCase):           # docs/stability-protocol.md §6: L 0.2, H 1 s, U off
+    def test_sitting_on_the_floor_is_a_fall(self):
+        ev = detect_fall(standing_then_low(0.57, 0.58))     # low = (0.58 - 0.55) / 0.25 = 0.12
+        self.assertIsNotNone(ev)
+        self.assertEqual(ev.reason, "low on the floor (sitting or kneeling)")
+        self.assertLessEqual(ev.low, 0.2)
+        self.assertAlmostEqual(ev.time_s, 2.0, delta=0.2)
+
+    def test_sitting_on_a_chair_is_not(self):
+        self.assertIsNone(detect_fall(standing_then_low(0.56, 0.80)))   # ankles 1.0 torso below the hips
+
+    def test_just_above_the_threshold_is_not(self):
+        self.assertIsNone(detect_fall(standing_then_low(0.57, 0.62)))   # low = 0.28 > 0.2
+
+    def test_half_a_second_low_is_not(self):
+        self.assertIsNone(detect_fall(standing_then_low(0.57, 0.58, at=2.0, until=2.5)))
+
+    def test_hidden_legs_cannot_fire_it(self):
+        self.assertIsNone(detect_fall(standing_then_low(0.57, 0.58, leg_visibility=0.3)))
+
+    def test_standing_low_value_and_lying_reasons_are_kept(self):
+        ev = detect_fall(standing_then("across"))
+        self.assertEqual(ev.reason, "lying across the picture (body wider than tall)")
+
+
+def standing_then_collapse(fps=10.0, seconds=8.0, at=2.0, floor_y=0.85, up_at=None):
+    """§9: standing, then at `at` one pose with the whole body squashed near `floor_y` (on the floor, seen along the
+    camera's view), then no pose at all (the pose model loses the person), standing again from `up_at` if given."""
+    info = SourceInfo("video", "sim", fps, int(seconds * fps), 1280, 720)
+    frames = []
+    for i in range(int(seconds * fps)):
+        t = i / fps
+        lm = landmarks()                                    # standing: nose 0.15, hips 0.55, ankles 0.85
+        if up_at is not None and t >= up_at:
+            pass
+        elif abs(t - at) < 0.5 / fps:
+            lm[:, 1] = floor_y + (lm[:, 1] - 0.5) * 0.08    # body height about 0.06 of the picture
+        elif t > at:
+            lm = None
+        frames.append(PoseFrame(i, int(t * 1000), True, 120.0, 1, lm))
+    return PoseSequence(info, frames)
+
+
+class CollapseTests(unittest.TestCase):                 # docs/stability-protocol.md §9: C 0.35, D 0.3, H 4 s
+    def test_a_drop_then_lost_is_a_fall(self):
+        ev = detect_fall(standing_then_collapse())
+        self.assertIsNotNone(ev)
+        self.assertEqual(ev.reason, "sudden drop to the floor (fell towards or away from the camera)")
+        self.assertAlmostEqual(ev.time_s, 2.0, delta=0.11)
+        self.assertIsNone(ev.aspect)
+
+    def test_at_one_frame_a_second_too(self):           # the live check
+        ev = detect_fall(standing_then_collapse(fps=1.0, seconds=8.0, at=3.0))
+        self.assertIsNotNone(ev)
+        self.assertAlmostEqual(ev.time_s, 3.0, delta=0.01)
+
+    def test_back_up_within_4_s_is_not(self):
+        self.assertIsNone(detect_fall(standing_then_collapse(up_at=4.0)))
+
+    def test_too_soon_to_tell_is_not(self):             # the recording ends 3 s after the drop
+        self.assertIsNone(detect_fall(standing_then_collapse(seconds=5.0)))
+
+    def test_hips_not_lower_is_not(self):               # squashed around the hips: hips did not drop
+        self.assertIsNone(detect_fall(standing_then_collapse(floor_y=0.55)))
+
+    def test_the_earlier_posture_wins(self):
+        ev = detect_fall(standing_then("across", fps=10.0, seconds=8.0, at=2.0))
+        self.assertEqual(ev.reason, "lying across the picture (body wider than tall)")
+
+
 if __name__ == "__main__":
     unittest.main()
